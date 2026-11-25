@@ -2402,33 +2402,10 @@ def build_job_billing_context(job, request=None):
 
 def _get_post_login_redirect(user):
     if user.is_staff:
-        access = get_staff_access(user)
-        if access.get("staff_dashboard"):
-            return redirect('staff_dashboard')
-        if access.get("crm"):
-            return redirect('crm_pipeline')
-        if access.get("whatsapp_desk"):
-            return redirect('whatsapp_inbox')
-        if access.get("client_management"):
-            return redirect('client_dashboard')
-        if access.get("vendor_management"):
-            return redirect('vendor_dashboard')
-        if access.get("task_management"):
-            return redirect('task_dashboard')
-        if access.get("reports_dashboard"):
-            return redirect('reports_dashboard')
-        if access.get("inventory"):
-            return redirect('inventory_dashboard')
-        if access.get("expense_management"):
-            return redirect('expense_dashboard')
-        if access.get("account_management"):
-            return redirect('accounts_dashboard')
-        if access.get("team_management"):
-            return redirect('staff_technicians')
-        if access.get("feedback_analytics"):
-            return redirect('feedback_analytics')
-        if access.get("company_settings"):
-            return redirect('company_profile_settings')
+        from ..access_control import get_staff_landing_route
+        route_name = get_staff_landing_route(user)
+        if route_name:
+            return redirect(route_name)
         return redirect('unauthorized')
     if user.groups.filter(name='Technicians').exists():
         return redirect('technician_dashboard')
@@ -4838,21 +4815,12 @@ def _build_inventory_credit_summary(workspace=None):
     }
 
 
-def _record_inventory_credit_payment(request):
-    bill_id_raw = (request.POST.get('bill_id') or '').strip()
-    amount_raw = (request.POST.get('amount') or '').strip()
+def _resolve_inventory_payment_target(request, workspace):
+    """Parse payment_method, target FinancialAccount, payment_date, reference_no, and notes from POST."""
     payment_date_raw = (request.POST.get('payment_date') or '').strip()
     reference_no = (request.POST.get('reference_no') or '').strip()
     notes = (request.POST.get('notes') or '').strip()
 
-    if not bill_id_raw.isdigit():
-        raise ValueError('Select a valid credit bill.')
-
-    amount = _parse_inventory_decimal(amount_raw, 'Enter a valid payment amount.')
-    if amount <= Decimal('0.00'):
-        raise ValueError('Payment amount must be greater than zero.')
-
-    workspace = getattr(request, 'current_workspace', None)
     financial_account_id = (request.POST.get('financial_account') or '').strip()
     target_account = None
     if financial_account_id.isdigit():
@@ -4867,8 +4835,6 @@ def _record_inventory_credit_payment(request):
             payment_method = InventoryCreditPayment.METHOD_CASH
         elif target_account.account_type == FinancialAccount.ACCOUNT_TYPE_UPI:
             payment_method = InventoryCreditPayment.METHOD_UPI
-        elif target_account.account_type == FinancialAccount.ACCOUNT_TYPE_BANK:
-            payment_method = InventoryCreditPayment.METHOD_TRANSFER
         else:
             payment_method = InventoryCreditPayment.METHOD_TRANSFER
     elif raw_method and raw_method in {choice[0] for choice in InventoryCreditPayment.METHOD_CHOICES}:
@@ -4885,111 +4851,247 @@ def _record_inventory_credit_payment(request):
         except ValueError:
             raise ValueError('Payment date is invalid.')
 
+    return {
+        'target_account': target_account,
+        'payment_method': payment_method,
+        'payment_date': payment_date,
+        'reference_no': reference_no,
+        'notes': notes,
+    }
+
+
+def _inventory_bill_remaining_balance(bill):
+    """Return (direction, bill_total, paid_total, balance_before) for a locked InventoryBill."""
+    if bill.is_reversed:
+        raise ValueError('Cannot record payment for a reversed bill.')
+    direction = _inventory_credit_direction_for_entry_type(bill.entry_type)
+    if not direction:
+        raise ValueError('Credit payment is available only for purchase and sales bills.')
+    if getattr(bill, 'job_ticket_id', None) and bill.job_ticket and bill.job_ticket.payment_status == 'paid':
+        raise ValueError('This bill is already fully settled.')
+    bill_total = _inventory_bill_total(bill)
+    paid_total = _inventory_bill_paid_total(bill)
+    vendor_credit_applied = (
+        _inventory_bill_vendor_credit_applied_total(bill)
+        if bill.entry_type == 'purchase'
+        else Decimal('0.00')
+    )
+    balance_before = max(Decimal('0.00'), bill_total - paid_total - vendor_credit_applied)
+    return direction, bill_total, paid_total, balance_before
+
+
+def _apply_credit_payment_to_bill(
+    bill,
+    amount,
+    *,
+    workspace,
+    target_account,
+    payment_method,
+    payment_date,
+    reference_no,
+    notes,
+    user,
+):
+    """Apply a validated credit payment to a single locked InventoryBill."""
+    direction, _bill_total, paid_total, balance_before = _inventory_bill_remaining_balance(bill)
+    if balance_before <= Decimal('0.00'):
+        raise ValueError('This bill is already fully settled.')
+    if amount > balance_before:
+        raise ValueError(f"Payment cannot exceed current balance Rs.{_money_text(balance_before)}.")
+
+    amount_q = amount.quantize(Decimal('0.01'))
+    balance_after = (balance_before - amount_q).quantize(Decimal('0.01'))
+    auth_user = user if (user and getattr(user, 'is_authenticated', False)) else None
+
+    payment = InventoryCreditPayment.objects.create(
+        workspace=bill.workspace or workspace,
+        party=bill.party,
+        bill=bill,
+        direction=direction,
+        payment_date=payment_date,
+        payment_method=payment_method,
+        financial_account=target_account,
+        amount=amount_q,
+        balance_before=balance_before.quantize(Decimal('0.01')),
+        balance_after=balance_after,
+        reference_no=reference_no,
+        notes=notes,
+        created_by=auth_user,
+    )
+
+    if target_account and amount_q > Decimal('0.00'):
+        party_name = bill.party.name if bill.party else 'Direct'
+        ref_text = f" [Ref: {reference_no}]" if reference_no else ""
+        if direction in {'in', InventoryCreditPayment.DIRECTION_RECEIVABLE}:
+            target_account.deposit(
+                amount=amount_q,
+                description=f"Sales Bill {bill.invoice_number or bill.bill_number}: {party_name}{ref_text}",
+                reference_no=reference_no or (bill.invoice_number or bill.bill_number),
+                transaction_date=payment_date,
+                inventory_credit_payment=payment,
+                job_ticket=bill.job_ticket if getattr(bill, 'job_ticket_id', None) else None,
+                user=auth_user,
+            )
+        elif direction in {'out', InventoryCreditPayment.DIRECTION_PAYABLE}:
+            target_account.withdraw(
+                amount=amount_q,
+                description=f"Purchase Bill {bill.invoice_number or bill.bill_number}: {party_name}{ref_text}",
+                reference_no=reference_no or (bill.invoice_number or bill.bill_number),
+                transaction_date=payment_date,
+                inventory_credit_payment=payment,
+                job_ticket=bill.job_ticket if getattr(bill, 'job_ticket_id', None) else None,
+                user=auth_user,
+            )
+
+    if getattr(bill, 'job_ticket_id', None) and bill.job_ticket:
+        job = bill.job_ticket
+        job.amount_paid = (paid_total + amount_q).quantize(Decimal('0.01'))
+        job.payment_status = 'paid' if balance_after <= Decimal('0.00') else 'part_paid'
+        job.payment_method = dict(InventoryCreditPayment.METHOD_CHOICES).get(payment_method, payment_method)
+        if target_account:
+            job.financial_account = target_account
+        if reference_no:
+            job.payment_reference = reference_no
+        job.payment_date = timezone.now()
+        job.save(update_fields=[
+            'amount_paid', 'payment_status', 'payment_method',
+            'financial_account', 'payment_reference', 'payment_date', 'updated_at',
+        ])
+        JobTicketLog.objects.create(
+            job_ticket=job,
+            user=auth_user,
+            action='PAYMENT_RECEIVED',
+            details=(
+                f"Payment of Rs.{_money_text(amount_q)} recorded via Inventory Dashboard "
+                f"({job.payment_method}{' to ' + target_account.name if target_account else ''}). "
+                f"New balance: Rs.{_money_text(balance_after)} ({job.get_payment_status_display()})."
+            ),
+        )
+
+    return payment, direction
+
+
+def _record_inventory_credit_payment(request):
+    bill_id_raw = (request.POST.get('bill_id') or '').strip()
+    amount_raw = (request.POST.get('amount') or '').strip()
+
+    if not bill_id_raw.isdigit():
+        raise ValueError('Select a valid credit bill.')
+
+    amount = _parse_inventory_decimal(amount_raw, 'Enter a valid payment amount.')
+    if amount <= Decimal('0.00'):
+        raise ValueError('Payment amount must be greater than zero.')
+
+    workspace = getattr(request, 'current_workspace', None)
+    opts = _resolve_inventory_payment_target(request, workspace)
+
     with transaction.atomic():
         bill = (
             scope_to_workspace(InventoryBill.objects.select_for_update(), workspace)
-            .select_related('party')
+            .select_related('party', 'job_ticket')
             .filter(pk=int(bill_id_raw))
             .first()
         )
         if not bill:
             raise ValueError('Selected bill was not found.')
 
-        if bill.is_reversed:
-            raise ValueError('Cannot record payment for a reversed bill.')
-
-        direction = _inventory_credit_direction_for_entry_type(bill.entry_type)
-        if not direction:
-            raise ValueError('Credit payment is available only for purchase and sales bills.')
-
-        if getattr(bill, 'job_ticket_id', None) and bill.job_ticket and bill.job_ticket.payment_status == 'paid':
-            raise ValueError('This bill is already fully settled.')
-
-        bill_total = _inventory_bill_total(bill)
-        paid_total = _inventory_bill_paid_total(bill)
-        vendor_credit_applied = (
-            _inventory_bill_vendor_credit_applied_total(bill)
-            if bill.entry_type == 'purchase'
-            else Decimal('0.00')
+        payment, direction = _apply_credit_payment_to_bill(
+            bill,
+            amount,
+            workspace=workspace,
+            user=request.user,
+            **opts,
         )
-        balance_before = max(Decimal('0.00'), bill_total - paid_total - vendor_credit_applied)
-        if balance_before <= Decimal('0.00'):
-            raise ValueError('This bill is already fully settled.')
-        if amount > balance_before:
-            raise ValueError(f"Payment cannot exceed current balance Rs.{_money_text(balance_before)}.")
-
-        balance_after = (balance_before - amount).quantize(Decimal('0.01'))
-        payment = InventoryCreditPayment.objects.create(
-            workspace=bill.workspace or workspace,
-            party=bill.party,
-            bill=bill,
-            direction=direction,
-            payment_date=payment_date,
-            payment_method=payment_method,
-            financial_account=target_account,
-            amount=amount.quantize(Decimal('0.01')),
-            balance_before=balance_before.quantize(Decimal('0.01')),
-            balance_after=balance_after,
-            reference_no=reference_no,
-            notes=notes,
-            created_by=request.user if request.user.is_authenticated else None,
-        )
-
-        # Deposit or withdraw into financial account
-        if target_account and amount > Decimal('0.00'):
-            party_name = bill.party.name if bill.party else 'Direct'
-            ref_text = f" [Ref: {reference_no}]" if reference_no else ""
-            if direction in {'in', InventoryCreditPayment.DIRECTION_RECEIVABLE}:
-                target_account.deposit(
-                    amount=amount.quantize(Decimal('0.01')),
-                    description=f"Sales Bill {bill.invoice_number or bill.bill_number}: {party_name}{ref_text}",
-                    reference_no=reference_no or (bill.invoice_number or bill.bill_number),
-                    transaction_date=payment_date,
-                    inventory_credit_payment=payment,
-                    job_ticket=bill.job_ticket if getattr(bill, 'job_ticket_id', None) else None,
-                    user=request.user if request.user.is_authenticated else None,
-                )
-            elif direction in {'out', InventoryCreditPayment.DIRECTION_PAYABLE}:
-                target_account.withdraw(
-                    amount=amount.quantize(Decimal('0.01')),
-                    description=f"Purchase Bill {bill.invoice_number or bill.bill_number}: {party_name}{ref_text}",
-                    reference_no=reference_no or (bill.invoice_number or bill.bill_number),
-                    transaction_date=payment_date,
-                    inventory_credit_payment=payment,
-                    job_ticket=bill.job_ticket if getattr(bill, 'job_ticket_id', None) else None,
-                    user=request.user if request.user.is_authenticated else None,
-                )
-
-        # Synchronize JobTicket if this bill is linked to a repair job
-        if getattr(bill, 'job_ticket_id', None) and bill.job_ticket:
-            job = bill.job_ticket
-            new_amount_paid = (paid_total + amount).quantize(Decimal('0.01'))
-            job.amount_paid = new_amount_paid
-            job.payment_status = 'paid' if balance_after <= Decimal('0.00') else 'part_paid'
-            job.payment_method = dict(InventoryCreditPayment.METHOD_CHOICES).get(payment_method, payment_method)
-            if target_account:
-                job.financial_account = target_account
-            if reference_no:
-                job.payment_reference = reference_no
-            job.payment_date = timezone.now()
-            job.save(update_fields=['amount_paid', 'payment_status', 'payment_method', 'financial_account', 'payment_reference', 'payment_date', 'updated_at'])
-
-            JobTicketLog.objects.create(
-                job_ticket=job,
-                user=request.user if request.user.is_authenticated else None,
-                action='PAYMENT_RECEIVED',
-                details=(
-                    f"Payment of Rs.{_money_text(amount)} recorded via Inventory Dashboard "
-                    f"({job.payment_method}{' to ' + target_account.name if target_account else ''}). "
-                    f"New balance: Rs.{_money_text(balance_after)} ({job.get_payment_status_display()})."
-                ),
-            )
 
     return {
         'payment': payment,
         'message': (
             f"{_inventory_credit_action_label(direction)} recorded for "
             f"{bill.party.name if bill.party else 'party'}: Rs.{_money_text(payment.amount)}."
+        ),
+    }
+
+
+def _record_inventory_bulk_credit_payment(request, party):
+    """Settle one or more unpaid bills for a party (full or partial lump-sum oldest-first)."""
+    raw_ids = request.POST.getlist('bill_ids')
+    if len(raw_ids) == 1 and ',' in raw_ids[0]:
+        raw_ids = [part.strip() for part in raw_ids[0].split(',') if part.strip()]
+    bill_ids = []
+    for raw in raw_ids:
+        s = str(raw).strip()
+        if s.isdigit():
+            val = int(s)
+            if val not in bill_ids:
+                bill_ids.append(val)
+
+    if not bill_ids:
+        raise ValueError('Select at least one unpaid bill to mark as paid/received.')
+
+    amount_raw = (request.POST.get('amount') or '').strip()
+    requested_amount = None
+    if amount_raw:
+        requested_amount = _parse_inventory_decimal(amount_raw, 'Enter a valid payment amount.')
+        if requested_amount <= Decimal('0.00'):
+            raise ValueError('Payment amount must be greater than zero.')
+
+    workspace = getattr(request, 'current_workspace', None)
+    opts = _resolve_inventory_payment_target(request, workspace)
+
+    with transaction.atomic():
+        bills = list(
+            scope_to_workspace(InventoryBill.objects.select_for_update(), workspace)
+            .select_related('party', 'job_ticket')
+            .filter(pk__in=bill_ids, party=party)
+            .order_by('entry_date', 'id')
+        )
+        if len(bills) != len(bill_ids):
+            raise ValueError('One or more selected bills were not found for this party.')
+
+        entry_types = {b.entry_type for b in bills}
+        if len(entry_types) > 1:
+            raise ValueError('Please select either Purchase bills (To Pay) or Sales bills (To Receive) separately.')
+
+        bill_balances = []
+        total_balance = Decimal('0.00')
+        direction_final = None
+        for bill in bills:
+            direction, _tot, _paid, bal = _inventory_bill_remaining_balance(bill)
+            if bal <= Decimal('0.00'):
+                raise ValueError(f"Bill {bill.invoice_number or bill.bill_number} is already fully settled.")
+            direction_final = direction
+            bill_balances.append((bill, bal))
+            total_balance += bal
+
+        total_to_apply = requested_amount if requested_amount is not None else total_balance
+        if total_to_apply > total_balance:
+            raise ValueError(f"Payment cannot exceed combined balance Rs.{_money_text(total_balance)}.")
+
+        remaining = total_to_apply.quantize(Decimal('0.01'))
+        created_payments = []
+        for bill, bal in bill_balances:
+            if remaining <= Decimal('0.00'):
+                break
+            apply_amt = min(bal, remaining).quantize(Decimal('0.01'))
+            payment, _ = _apply_credit_payment_to_bill(
+                bill,
+                apply_amt,
+                workspace=workspace,
+                user=request.user,
+                **opts,
+            )
+            created_payments.append(payment)
+            remaining = (remaining - apply_amt).quantize(Decimal('0.01'))
+
+    total_applied = sum((p.amount for p in created_payments), Decimal('0.00'))
+    action_label = _inventory_credit_action_label(direction_final)
+    return {
+        'payments': created_payments,
+        'count': len(created_payments),
+        'total_amount': total_applied,
+        'message': (
+            f"{action_label} recorded for {len(created_payments)} "
+            f"bill{'s' if len(created_payments) != 1 else ''} ({party.name}): Rs.{_money_text(total_applied)}."
         ),
     }
 

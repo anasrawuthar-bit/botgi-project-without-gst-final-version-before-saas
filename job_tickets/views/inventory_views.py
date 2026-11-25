@@ -576,10 +576,16 @@ def inventory_party_ledger(request, party_id):
         Decimal('0.00'),
     )
 
+    financial_accounts = list(
+        scope_to_workspace(FinancialAccount.objects.filter(is_active=True), current_workspace).order_by('id')
+    )
+
     context = {
         'party': party,
         'bill_rows': bill_rows,
         'payments': payments,
+        'financial_accounts': financial_accounts,
+        'today_iso': timezone.localdate().isoformat(),
         'start_date': start_date.isoformat() if start_date else '',
         'end_date': end_date.isoformat() if end_date else '',
         'payable_balance': payable_balance,
@@ -590,6 +596,25 @@ def inventory_party_ledger(request, party_id):
         'received_total': received_total,
     }
     return render(request, 'job_tickets/inventory_party_ledger.html', context)
+
+
+@login_required
+@require_POST
+def inventory_party_record_payment(request, party_id):
+    denied = _staff_access_required(request, "inventory")
+    if denied:
+        return denied
+
+    current_workspace = getattr(request, 'current_workspace', None)
+    party = get_object_or_404(scope_to_workspace(InventoryParty.objects.filter(pk=party_id), current_workspace))
+
+    try:
+        result = _record_inventory_bulk_credit_payment(request, party)
+        messages.success(request, result['message'])
+    except ValueError as exc:
+        messages.error(request, str(exc))
+
+    return redirect('inventory_party_ledger', party_id=party.id)
 
 @login_required
 @require_POST

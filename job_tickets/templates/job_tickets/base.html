@@ -301,11 +301,17 @@
             <ul class="sidebar-menu">
                 {% if request.resolver_match.url_name|slice:":10" == "inventory_" or request.resolver_match.url_name == "product_dashboard" %}
                 {# ── Dedicated Inventory Full-Height Sidebar ── #}
-                {% if user.is_staff and staff_access.staff_dashboard %}
+                {% if user.is_staff %}
                 <li>
+                    {% if staff_access.staff_dashboard %}
                     <a class="sidebar-link sidebar-return-link" href="{% url 'staff_dashboard' %}" data-tooltip="Back to Main Dashboard">
                         <i class="fa-solid fa-arrow-left"></i><span class="sidebar-link-label">Main Dashboard</span>
                     </a>
+                    {% else %}
+                    <a class="sidebar-link sidebar-return-link" href="{{ staff_back_url|default:'/chat/' }}" data-tooltip="Back to ZynDesk">
+                        <i class="fa-solid fa-arrow-left"></i><span class="sidebar-link-label">Back</span>
+                    </a>
+                    {% endif %}
                 </li>
                 <li class="sidebar-menu-divider"></li>
                 {% endif %}
@@ -354,11 +360,17 @@
                 </li>
                 {% elif request.resolver_match.url_name == "company_profile_settings" %}
                 {# ── Dedicated Settings Full-Height Sidebar ── #}
-                {% if user.is_staff and staff_access.staff_dashboard %}
+                {% if user.is_staff %}
                 <li>
+                    {% if staff_access.staff_dashboard %}
                     <a class="sidebar-link sidebar-return-link" href="{% url 'staff_dashboard' %}" data-tooltip="Back to Main Dashboard">
                         <i class="fa-solid fa-arrow-left"></i><span class="sidebar-link-label">Main Dashboard</span>
                     </a>
+                    {% else %}
+                    <a class="sidebar-link sidebar-return-link" href="{{ staff_back_url|default:'/chat/' }}" data-tooltip="Back to ZynDesk">
+                        <i class="fa-solid fa-arrow-left"></i><span class="sidebar-link-label">Back</span>
+                    </a>
+                    {% endif %}
                 </li>
                 <li class="sidebar-menu-divider"></li>
                 {% endif %}

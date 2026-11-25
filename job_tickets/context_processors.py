@@ -1,7 +1,8 @@
 # job_tickets/context_processors.py
 from django.conf import settings
+from django.urls import reverse
 
-from .access_control import get_staff_access
+from .access_control import get_staff_access, get_staff_landing_route
 from .models import CompanyProfile, PlatformSettings
 from .workspaces import get_current_workspace
 
@@ -50,6 +51,14 @@ def company_profile(request):
         except Exception:
             pass
     
+    staff_back_url = ''
+    if user and user.is_authenticated and getattr(user, 'is_staff', False):
+        back_route = get_staff_landing_route(user, exclude_inventory=True) or 'team_chat_dashboard'
+        try:
+            staff_back_url = reverse(back_route)
+        except Exception:
+            staff_back_url = ''
+
     return {
         'app_name': getattr(settings, 'APP_NAME', 'ZynDesk'),
         'platform_company_name': getattr(settings, 'PLATFORM_COMPANY_NAME', 'CoreZyn'),
@@ -58,6 +67,7 @@ def company_profile(request):
         'company': company,
         'platform': PlatformSettings.get_settings(),
         'staff_access': get_staff_access(getattr(request, 'user', None)),
+        'staff_back_url': staff_back_url,
         'unread_chat_count': unread_chat_count,
         'open_pool_task_count': open_pool_task_count,
         'my_tasks_count': my_tasks_count,

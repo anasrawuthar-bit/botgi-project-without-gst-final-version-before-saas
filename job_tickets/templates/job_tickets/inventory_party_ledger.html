@@ -96,10 +96,32 @@
                     </form>
                 </div>
 
+                <!-- Bulk Payment Selection Bar -->
+                <div id="partyBulkPaymentBar" class="d-none alert alert-primary border d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3 mb-3 rounded-3">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span class="badge bg-primary rounded-pill px-2.5 py-1" id="partyBulkSelectedCount">0 selected</span>
+                        <span class="small fw-semibold text-dark">
+                            Total Balance: <span class="font-monospace text-primary" id="partyBulkSelectedTotal">&#8377;0.00</span>
+                        </span>
+                        <span class="small text-danger fw-semibold d-none" id="partyBulkMixedWarning">
+                            <i class="fas fa-triangle-exclamation me-1"></i>Select either Purchase or Sales bills separately.
+                        </span>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="partyBulkClearBtn">Clear</button>
+                        <button type="button" class="btn btn-sm btn-primary fw-semibold" id="partyBulkSettleBtn">
+                            <i class="fas fa-check-double me-1"></i><span id="partyBulkSettleLabel">Mark Selected as Paid</span>
+                        </button>
+                    </div>
+                </div>
+
                 <div class="table-responsive inventory-scroll-region border rounded-2">
                     <table class="table table-hover align-middle mb-0">
                         <thead>
                             <tr>
+                                <th style="width: 36px;" class="text-center">
+                                    <input type="checkbox" class="form-check-input" id="selectAllUnpaidBills" title="Select all unpaid bills">
+                                </th>
                                 <th>Date</th>
                                 <th>Type</th>
                                 <th>Invoice</th>
@@ -109,11 +131,27 @@
                                 <th class="text-end">Paid</th>
                                 <th class="text-end">Balance</th>
                                 <th>Status</th>
+                                <th class="text-end">Action</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for bill in bill_rows %}
                             <tr>
+                                <td class="text-center">
+                                    {% if bill.bill_id and bill.credit_direction and bill.credit_balance_amount > 0 %}
+                                    <input
+                                        type="checkbox"
+                                        class="form-check-input party-bill-checkbox"
+                                        value="{{ bill.bill_id }}"
+                                        data-bill-id="{{ bill.bill_id }}"
+                                        data-entry-type="{{ bill.entry_type }}"
+                                        data-invoice="{{ bill.invoice_display }}"
+                                        data-balance="{{ bill.credit_balance_amount|floatformat:2 }}"
+                                    >
+                                    {% else %}
+                                    <span class="text-muted small">-</span>
+                                    {% endif %}
+                                </td>
                                 <td>{% if bill.entry_type == 'purchase' %}{{ bill.invoice_date|date:"Y-m-d" }}{% else %}{{ bill.entry_date|date:"Y-m-d" }}{% endif %}</td>
                                 <td><span class="inv-entry-type inv-entry-type--{{ bill.entry_type }}">{{ bill.entry_type_label }}</span></td>
                                 <td>{{ bill.invoice_display }}</td>
@@ -137,16 +175,34 @@
                                     {% endif %}
                                 </td>
                                 <td>{{ bill.credit_payment_status|default:"-" }}</td>
+                                <td class="text-end">
+                                    {% if bill.bill_id and bill.credit_direction and bill.credit_balance_amount > 0 %}
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm {% if bill.entry_type == 'sale' %}btn-outline-success{% else %}btn-outline-primary{% endif %} py-0.5 px-2 fw-semibold single-bill-settle-btn"
+                                        data-bill-id="{{ bill.bill_id }}"
+                                        data-entry-type="{{ bill.entry_type }}"
+                                        data-invoice="{{ bill.invoice_display }}"
+                                        data-balance="{{ bill.credit_balance_amount|floatformat:2 }}"
+                                    >
+                                        <i class="fas fa-check me-1"></i>{% if bill.entry_type == 'sale' %}Mark Received{% else %}Mark Paid{% endif %}
+                                    </button>
+                                    {% elif bill.credit_direction %}
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Settled</span>
+                                    {% else %}
+                                    <span class="text-muted small">-</span>
+                                    {% endif %}
+                                </td>
                             </tr>
                             {% empty %}
                             <tr>
-                                <td colspan="9" class="text-center text-muted py-4">No bills found.</td>
+                                <td colspan="11" class="text-center text-muted py-4">No bills found.</td>
                             </tr>
                             {% endfor %}
                         </tbody>
                         <tfoot class="table-light border-top">
                             <tr class="fw-bold">
-                                <td colspan="4" class="text-muted small text-uppercase py-2.5 ps-3">Total Summary ({{ bill_rows|length }} bills)</td>
+                                <td colspan="5" class="text-muted small text-uppercase py-2.5 ps-3">Total Summary ({{ bill_rows|length }} bills)</td>
                                 <td class="text-end py-2.5 font-monospace"></td>
                                 <td class="text-end py-2.5 font-monospace text-primary">&#8377;{{ purchase_total|add:sales_total|floatformat:2 }}</td>
                                 <td class="text-end py-2.5 font-monospace text-muted">&#8377;{{ paid_total|add:received_total|floatformat:2 }}</td>
@@ -155,7 +211,7 @@
                                         {% if payable_balance > 0 %}&#8377;{{ payable_balance|floatformat:2 }}{% elif receivable_balance > 0 %}&#8377;{{ receivable_balance|floatformat:2 }}{% else %}&#8377;0.00{% endif %}
                                     </span>
                                 </td>
-                                <td></td>
+                                <td colspan="2"></td>
                             </tr>
                         </tfoot>
                     </table>
@@ -215,4 +271,201 @@
         </div>
     </div>
 </div>
+
+<!-- Single / Bulk Bill Payment Modal -->
+<div class="modal fade" id="partyLedgerPaymentModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <form method="post" action="{% url 'inventory_party_record_payment' party_id=party.id %}" id="partyLedgerPaymentForm">
+                {% csrf_token %}
+                <div class="modal-header border-bottom px-4 py-3">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0" id="partyPaymentModalTitle">Record Payment</h5>
+                        <div class="small text-muted">{{ party.name }}</div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body px-4 py-3">
+                    <div id="partyPaymentBillIdsContainer"></div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold text-muted mb-1">Selected Bill(s)</label>
+                        <div id="partyPaymentSelectedList" class="border rounded-3 bg-light p-2 small" style="max-height: 130px; overflow-y: auto;"></div>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Amount (&#8377;) <span class="text-danger">*</span></label>
+                            <input type="number" step="0.01" min="0.01" name="amount" id="partyPaymentAmountInput" class="form-control font-monospace fw-bold" required>
+                            <div class="form-text small" id="partyPaymentMaxHint"></div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Payment Date</label>
+                            <input type="date" name="payment_date" class="form-control" value="{{ today_iso }}" required>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Account / Payment Method</label>
+                            {% if financial_accounts %}
+                            <select name="financial_account" class="form-select">
+                                {% for acc in financial_accounts %}
+                                <option value="{{ acc.id }}">{{ acc.name }} ({{ acc.get_account_type_display }})</option>
+                                {% endfor %}
+                            </select>
+                            {% else %}
+                            <select name="payment_method" class="form-select">
+                                <option value="cash">Cash</option>
+                                <option value="upi">UPI</option>
+                                <option value="transfer">Bank Transfer</option>
+                            </select>
+                            {% endif %}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Reference No</label>
+                            <input type="text" name="reference_no" class="form-control" placeholder="UTR / Receipt / Ref">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Notes</label>
+                            <input type="text" name="notes" class="form-control" placeholder="Optional notes">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-top px-4 py-2.5">
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-semibold px-4" id="partyPaymentSubmitBtn">
+                        <i class="fas fa-check me-1"></i>Confirm Payment
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const selectAllEl = document.getElementById('selectAllUnpaidBills');
+    const checkboxes = Array.from(document.querySelectorAll('.party-bill-checkbox'));
+    const bulkBar = document.getElementById('partyBulkPaymentBar');
+    const bulkCountEl = document.getElementById('partyBulkSelectedCount');
+    const bulkTotalEl = document.getElementById('partyBulkSelectedTotal');
+    const bulkMixedWarn = document.getElementById('partyBulkMixedWarning');
+    const bulkSettleBtn = document.getElementById('partyBulkSettleBtn');
+    const bulkSettleLabel = document.getElementById('partyBulkSettleLabel');
+    const bulkClearBtn = document.getElementById('partyBulkClearBtn');
+
+    const modalEl = document.getElementById('partyLedgerPaymentModal');
+    const modalTitleEl = document.getElementById('partyPaymentModalTitle');
+    const billIdsContainer = document.getElementById('partyPaymentBillIdsContainer');
+    const selectedListEl = document.getElementById('partyPaymentSelectedList');
+    const amountInput = document.getElementById('partyPaymentAmountInput');
+    const maxHintEl = document.getElementById('partyPaymentMaxHint');
+    const submitBtn = document.getElementById('partyPaymentSubmitBtn');
+
+    function updateBulkBar() {
+        const selected = checkboxes.filter(cb => cb.checked);
+        if (!selected.length) {
+            bulkBar.classList.add('d-none');
+            if (selectAllEl) selectAllEl.checked = false;
+            return;
+        }
+        bulkBar.classList.remove('d-none');
+        if (selectAllEl) {
+            selectAllEl.checked = selected.length === checkboxes.length;
+        }
+        let total = 0;
+        const types = new Set();
+        selected.forEach(cb => {
+            total += parseFloat(cb.dataset.balance || '0') || 0;
+            types.add(cb.dataset.entryType);
+        });
+        bulkCountEl.textContent = selected.length + (selected.length === 1 ? ' bill selected' : ' bills selected');
+        bulkTotalEl.textContent = '\u20B9' + total.toFixed(2);
+
+        const isMixed = types.size > 1;
+        bulkMixedWarn.classList.toggle('d-none', !isMixed);
+        bulkSettleBtn.disabled = isMixed;
+        if (!isMixed) {
+            const isSale = types.has('sale');
+            bulkSettleLabel.textContent = isSale ? 'Mark Selected as Received' : 'Mark Selected as Paid';
+            bulkSettleBtn.className = 'btn btn-sm fw-semibold ' + (isSale ? 'btn-success' : 'btn-primary');
+        }
+    }
+
+    function openSettlementModal(items) {
+        if (!items.length || !modalEl) return;
+        billIdsContainer.innerHTML = '';
+        selectedListEl.innerHTML = '';
+        let total = 0;
+        const isSale = items[0].entryType === 'sale';
+
+        items.forEach(item => {
+            const hidden = document.createElement('input');
+            hidden.type = 'hidden';
+            hidden.name = 'bill_ids';
+            hidden.value = item.billId;
+            billIdsContainer.appendChild(hidden);
+
+            const bal = parseFloat(item.balance || '0') || 0;
+            total += bal;
+
+            const row = document.createElement('div');
+            row.className = 'd-flex justify-content-between align-items-center py-1 border-bottom border-light-subtle';
+            const invSpan = document.createElement('span');
+            invSpan.className = 'fw-semibold text-dark';
+            invSpan.textContent = item.invoice || '';
+            const balSpan = document.createElement('span');
+            balSpan.className = 'font-monospace text-primary';
+            balSpan.textContent = '\u20B9' + bal.toFixed(2);
+            row.appendChild(invSpan);
+            row.appendChild(balSpan);
+            selectedListEl.appendChild(row);
+        });
+
+        modalTitleEl.textContent = isSale
+            ? (items.length > 1 ? `Mark ${items.length} Sales Bills Received` : 'Mark Sales Bill Received')
+            : (items.length > 1 ? `Mark ${items.length} Purchase Bills Paid` : 'Mark Purchase Bill Paid');
+        submitBtn.className = 'btn fw-semibold px-4 ' + (isSale ? 'btn-success' : 'btn-primary');
+        submitBtn.innerHTML = `<i class="fas fa-check me-1"></i>${isSale ? 'Mark Received' : 'Mark Paid'}`;
+
+        amountInput.value = total.toFixed(2);
+        amountInput.max = total.toFixed(2);
+        maxHintEl.textContent = `Max combined balance: \u20B9${total.toFixed(2)} (partial payments allocate oldest-first)`;
+
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+
+    if (selectAllEl) {
+        selectAllEl.addEventListener('change', function () {
+            checkboxes.forEach(cb => { cb.checked = selectAllEl.checked; });
+            updateBulkBar();
+        });
+    }
+    checkboxes.forEach(cb => cb.addEventListener('change', updateBulkBar));
+
+    if (bulkClearBtn) {
+        bulkClearBtn.addEventListener('click', function () {
+            checkboxes.forEach(cb => { cb.checked = false; });
+            updateBulkBar();
+        });
+    }
+    if (bulkSettleBtn) {
+        bulkSettleBtn.addEventListener('click', function () {
+            const selected = checkboxes.filter(cb => cb.checked).map(cb => ({
+                billId: cb.dataset.billId,
+                entryType: cb.dataset.entryType,
+                invoice: cb.dataset.invoice,
+                balance: cb.dataset.balance,
+            }));
+            openSettlementModal(selected);
+        });
+    }
+    document.querySelectorAll('.single-bill-settle-btn').forEach(btn => {
+        btn.addEventListener('click', function () {
+            openSettlementModal([{
+                billId: this.dataset.billId,
+                entryType: this.dataset.entryType,
+                invoice: this.dataset.invoice,
+                balance: this.dataset.balance,
+            }]);
+        });
+    });
+})();
+</script>
 {% endblock %}

@@ -82,6 +82,10 @@ class PushMessagingService {
 
   bool get isFirebaseReady => _firebaseReady;
   String? get cachedFcmToken => _cachedFcmToken;
+  String _lastSyncStatus = 'Not synced yet';
+  String? _lastSyncError;
+  String get lastSyncStatus => _lastSyncStatus;
+  String? get lastSyncError => _lastSyncError;
 
   /// Pure helper: normalizes arbitrary dynamic maps (from FCM or JSON payload) to String keys.
   static Map<String, dynamic> normalizePayload(Map<dynamic, dynamic>? raw) {
@@ -229,39 +233,60 @@ class PushMessagingService {
 
   /// Request OS permissions, fetch current FCM device token, and sync it to Django backend.
   Future<void> syncTokenWithBackend(AuthService authService) async {
-    if (!_firebaseReady || !authService.isAuthenticated) return;
+    if (!_firebaseReady) {
+      _lastSyncStatus = 'Firebase not initialized';
+      return;
+    }
+    if (!authService.isAuthenticated) {
+      _lastSyncStatus = 'Not authenticated';
+      return;
+    }
 
     try {
-      await FirebaseMessaging.instance.requestPermission(
+      _lastSyncError = null;
+      final settings = await FirebaseMessaging.instance.requestPermission(
         alert: true,
         badge: true,
         sound: true,
         provisional: false,
       );
+      if (settings.authorizationStatus == AuthorizationStatus.denied) {
+        _lastSyncStatus = 'Permission denied by Android';
+        return;
+      }
 
+      bool uploaded = false;
       _tokenRefreshSub ??= FirebaseMessaging.instance.onRegistered.listen((newToken) {
         final activeAuth = _attachedAuthService ?? authService;
         if (newToken.isNotEmpty && activeAuth.isAuthenticated) {
+          uploaded = true;
           _persistAndUploadToken(activeAuth, newToken);
         }
       });
 
       await FirebaseMessaging.instance.register();
 
-      // Fallback: if onRegistered didn't emit immediately (common on some Android builds),
-      // fetch token directly via getToken().
-      if (_cachedFcmToken == null || _cachedFcmToken!.isEmpty) {
+      // Always ensure token is fetched and uploaded even if onRegistered didn't fire
+      if (!uploaded) {
         try {
           // ignore: deprecated_member_use
           final token = await FirebaseMessaging.instance.getToken();
           if (token != null && token.isNotEmpty && authService.isAuthenticated) {
             await _persistAndUploadToken(authService, token);
+          } else if (_cachedFcmToken != null && _cachedFcmToken!.isNotEmpty) {
+            await _persistAndUploadToken(authService, _cachedFcmToken!);
+          } else {
+            _lastSyncStatus = 'FCM getToken() returned empty';
           }
         } catch (e) {
+          _lastSyncError = e.toString();
+          _lastSyncStatus = 'FCM getToken failed';
           debugPrint('FCM getToken fallback warning: $e');
         }
       }
     } catch (e) {
+      _lastSyncError = e.toString();
+      _lastSyncStatus = 'Sync failed';
       debugPrint('FCM token sync failed: $e');
     }
   }
@@ -292,7 +317,11 @@ class PushMessagingService {
           'device_name': deviceLabel,
         }),
       );
+      _lastSyncStatus = 'Registered on server';
+      _lastSyncError = null;
     } catch (e) {
+      _lastSyncStatus = 'Server upload failed';
+      _lastSyncError = e.toString();
       debugPrint('Backend FCM push-token upload failed: $e');
     }
   }

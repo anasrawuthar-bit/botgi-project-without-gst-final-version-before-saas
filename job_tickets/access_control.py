@@ -173,3 +173,33 @@ def get_staff_access(user, group_names=None):
 
 def user_has_staff_access(user, key):
     return bool(get_staff_access(user).get(key))
+
+
+STAFF_LANDING_ORDER = (
+    ("staff_dashboard", "staff_dashboard"),
+    ("crm", "crm_pipeline"),
+    ("whatsapp_desk", "whatsapp_inbox"),
+    ("client_management", "client_dashboard"),
+    ("vendor_management", "vendor_dashboard"),
+    ("task_management", "task_dashboard"),
+    ("reports_dashboard", "reports_dashboard"),
+    ("inventory", "inventory_dashboard"),
+    ("expense_management", "expense_dashboard"),
+    ("account_management", "accounts_dashboard"),
+    ("team_management", "staff_technicians"),
+    ("feedback_analytics", "feedback_analytics"),
+    ("company_settings", "company_profile_settings"),
+)
+
+
+def get_staff_landing_route(user, *, exclude_inventory=False):
+    """Return the URL name of the first module the staff user has access to."""
+    if not user or not getattr(user, "is_staff", False):
+        return None
+    access = get_staff_access(user)
+    for key, route_name in STAFF_LANDING_ORDER:
+        if exclude_inventory and key == "inventory":
+            continue
+        if access.get(key):
+            return route_name
+    return None

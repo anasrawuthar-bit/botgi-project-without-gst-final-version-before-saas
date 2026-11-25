@@ -40,6 +40,7 @@ urlpatterns = [
     path('staff/inventory/credit-payment/', views.inventory_record_credit_payment, name='inventory_record_credit_payment'),
     path('staff/inventory/parties/', views.inventory_party_dashboard, name='inventory_party_dashboard'),
     path('staff/inventory/parties/<int:party_id>/ledger/', views.inventory_party_ledger, name='inventory_party_ledger'),
+    path('staff/inventory/parties/<int:party_id>/record-payment/', views.inventory_party_record_payment, name='inventory_party_record_payment'),
     path('staff/inventory/parties/quick-add/', views.inventory_quick_add_party, name='inventory_quick_add_party'),
     path('staff/inventory/pincode-lookup/<str:pincode>/', views.inventory_pincode_lookup, name='inventory_pincode_lookup'),
     path('staff/inventory/invoice-preview/', views.inventory_invoice_preview, name='inventory_invoice_preview'),

@@ -16,8 +16,8 @@ class AppUpdateService extends ChangeNotifier {
   AppUpdateService._internal();
   static final AppUpdateService instance = AppUpdateService._internal();
 
-  static const int currentVersionCode = 18;
-  static const String currentVersionName = '1.0.17';
+  static const int currentVersionCode = 19;
+  static const String currentVersionName = '1.0.18';
   static const MethodChannel _channel = MethodChannel('com.corezyn.zyndesk/app_installer');
 
   bool _isChecking = false;

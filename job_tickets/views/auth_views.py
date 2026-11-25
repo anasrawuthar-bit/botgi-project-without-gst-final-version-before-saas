@@ -7,6 +7,11 @@ from .helpers import (
 
 
 def home(request):
+    if request.user.is_authenticated and (
+        request.user.is_staff or request.user.groups.filter(name='Technicians').exists()
+    ):
+        return _get_post_login_redirect(request.user)
+
     context = {
         'total_jobs': JobTicket.objects.count(),
         'total_clients': Client.objects.count(),

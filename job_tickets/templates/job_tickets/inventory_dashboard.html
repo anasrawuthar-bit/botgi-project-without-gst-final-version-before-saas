@@ -53,9 +53,31 @@
 
                     <!-- Right Controls: Date Range Selector & Custom Inputs -->
                     <div class="d-flex align-items-center gap-2 flex-wrap">
-                        <div class="d-flex align-items-center gap-2 bg-light border rounded-pill px-2.5 py-1">
-                            <span class="small text-muted fw-medium"><i class="fa-regular fa-calendar me-1"></i>Period:</span>
-                            <select id="cashFlowRangeSelect" class="form-select form-select-sm border-0 bg-transparent fw-semibold text-dark shadow-none p-0 pe-4" style="cursor: pointer; font-size: 0.84rem;">
+                        <div class="dropdown">
+                            <button
+                                type="button"
+                                id="cashFlowRangeDropdownBtn"
+                                class="btn btn-light border rounded-pill d-inline-flex align-items-center gap-2 px-3 py-1.5 shadow-xs text-nowrap"
+                                data-bs-toggle="dropdown"
+                                aria-expanded="false"
+                                style="font-size: 0.84rem; background-color: #f8fafc; border-color: #e2e8f0 !important;"
+                            >
+                                <i class="fa-regular fa-calendar text-primary"></i>
+                                <span class="text-muted fw-medium">Period:</span>
+                                <span id="cashFlowRangeDropdownText" class="fw-semibold text-dark">This Month</span>
+                                <i class="fa-solid fa-chevron-down text-muted ms-1" style="font-size: 0.7rem;"></i>
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow-sm border rounded-3 py-1.5 mt-1" aria-labelledby="cashFlowRangeDropdownBtn" style="min-width: 195px; font-size: 0.84rem;">
+                                <li><button type="button" class="dropdown-item d-flex align-items-center justify-content-between py-1.5 px-3 cashflow-range-opt active" data-value="this_month" data-label="This Month"><span>This Month</span><i class="fa-solid fa-check text-primary small"></i></button></li>
+                                <li><button type="button" class="dropdown-item d-flex align-items-center justify-content-between py-1.5 px-3 cashflow-range-opt" data-value="last_month" data-label="Last Month"><span>Last Month</span><i class="fa-solid fa-check text-primary small d-none"></i></button></li>
+                                <li><button type="button" class="dropdown-item d-flex align-items-center justify-content-between py-1.5 px-3 cashflow-range-opt" data-value="this_quarter" data-label="This Quarter"><span>This Quarter</span><i class="fa-solid fa-check text-primary small d-none"></i></button></li>
+                                <li><button type="button" class="dropdown-item d-flex align-items-center justify-content-between py-1.5 px-3 cashflow-range-opt" data-value="last_quarter" data-label="Last Quarter"><span>Last Quarter</span><i class="fa-solid fa-check text-primary small d-none"></i></button></li>
+                                <li><button type="button" class="dropdown-item d-flex align-items-center justify-content-between py-1.5 px-3 cashflow-range-opt" data-value="this_year" data-label="This Year"><span>This Year</span><i class="fa-solid fa-check text-primary small d-none"></i></button></li>
+                                <li><button type="button" class="dropdown-item d-flex align-items-center justify-content-between py-1.5 px-3 cashflow-range-opt" data-value="last_year" data-label="Last Year"><span>Last Year</span><i class="fa-solid fa-check text-primary small d-none"></i></button></li>
+                                <li><hr class="dropdown-divider my-1"></li>
+                                <li><button type="button" class="dropdown-item d-flex align-items-center justify-content-between py-1.5 px-3 cashflow-range-opt" data-value="custom" data-label="Custom Date Range"><span><i class="fa-regular fa-calendar-days me-1.5 text-muted"></i>Custom Date Range</span><i class="fa-solid fa-check text-primary small d-none"></i></button></li>
+                            </ul>
+                            <select id="cashFlowRangeSelect" class="d-none" aria-hidden="true">
                                 <option value="this_month" selected>This Month</option>
                                 <option value="last_month">Last Month</option>
                                 <option value="this_quarter">This Quarter</option>
@@ -781,6 +803,25 @@ if (document.readyState === 'loading') {
         const startInput = document.getElementById('cashFlowCustomStart');
         const endInput = document.getElementById('cashFlowCustomEnd');
         const applyBtn = document.getElementById('cashFlowCustomApplyBtn');
+
+        const dropdownLabel = document.getElementById('cashFlowRangeDropdownText');
+        const rangeOpts = document.querySelectorAll('.cashflow-range-opt');
+        if (rangeSelect && rangeOpts.length) {
+            rangeOpts.forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    const val = this.dataset.value;
+                    const label = this.dataset.label || this.textContent.trim();
+                    rangeSelect.value = val;
+                    if (dropdownLabel) dropdownLabel.textContent = label;
+                    rangeOpts.forEach(function (other) {
+                        other.classList.toggle('active', other === btn);
+                        const chk = other.querySelector('.fa-check');
+                        if (chk) chk.classList.toggle('d-none', other !== btn);
+                    });
+                    rangeSelect.dispatchEvent(new Event('change'));
+                });
+            });
+        }
 
         if (rangeSelect) {
             rangeSelect.addEventListener('change', function () {
