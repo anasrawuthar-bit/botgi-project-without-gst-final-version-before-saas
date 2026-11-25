@@ -2,6 +2,7 @@
 {% load static %}
 
 {% block title %}Expense Management - Staff Dashboard{% endblock %}
+{% block auto_page_title %}{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -36,19 +37,21 @@
 {% endblock %}
 
 {% block content %}
-<div class="section-container">
+<div class="workspace-page-shell">
     <!-- Header -->
-    <div class="card-box mb-3 py-3 px-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+    <div class="unified-page-header">
         <div>
-            <h1 class="h5 fw-bold text-dark mb-1">Expense Management</h1>
-            <p class="text-muted mb-0" style="font-size: 0.8125rem;">
-                Record and monitor direct job repair costs and general shop operational overhead.
-            </p>
+            <div class="page-title-wrap mb-1">
+                <h1 class="page-main-title">
+                    <i class="fa-solid fa-receipt text-primary me-2"></i>Expense Management
+                </h1>
+                <span class="badge bg-light text-secondary border">Shop &amp; Job Costs</span>
+            </div>
+            <p class="page-subtitle">Record and monitor direct job repair costs, vendor parts, and shop operational overhead.</p>
         </div>
-        <div class="d-flex align-items-center gap-2 flex-wrap">
-            <button type="button" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1.5 px-3 py-1.5 fw-semibold shadow-xs" data-bs-toggle="modal" data-bs-target="#recordExpenseModal">
-                <i class="fas fa-plus small"></i>
-                <span>Record Expense</span>
+        <div class="page-actions-wrap">
+            <button type="button" class="btn btn-primary btn-sm fw-semibold shadow-xs" data-bs-toggle="modal" data-bs-target="#recordExpenseModal">
+                <i class="fas fa-plus me-1"></i> Record Expense
             </button>
         </div>
     </div>
@@ -242,7 +245,10 @@
                             {% endif %}
                         </td>
                         <td class="text-end pe-3">
-                            <form method="post" action="{% url 'expense_delete' exp.id %}" class="d-inline" onsubmit="return confirm('Are you sure you want to delete this expense record ({{ exp.title }})?');">
+                            <form method="post" action="{% url 'expense_delete' exp.id %}" class="d-inline"
+                                  data-confirm="Are you sure you want to delete this expense record ({{ exp.title }})?"
+                                  data-confirm-title="Delete Expense"
+                                  data-confirm-btn="Delete">
                                 {% csrf_token %}
                                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
                                 <button type="submit" class="btn btn-sm btn-outline-danger py-0.5 px-2" style="font-size: 0.72rem;" title="Delete">

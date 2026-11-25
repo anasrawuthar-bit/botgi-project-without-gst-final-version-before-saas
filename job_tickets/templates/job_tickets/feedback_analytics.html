@@ -1,5 +1,6 @@
 {% extends "job_tickets/base.html" %}
 {% block title %}Feedback Center & Quality Analytics{% endblock %}
+{% block auto_page_title %}{% endblock %}
 
 {% block content %}
 <div class="section-container" id="feedback-analytics-page">
@@ -105,31 +106,29 @@
         }
     </style>
 
-    <!-- 1. Header Toolbar -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <!-- Unified Header -->
+    <div class="unified-page-header">
         <div>
-            <div class="d-inline-flex align-items-center gap-2 px-2.5 py-1 rounded-pill bg-primary-subtle text-primary border border-primary-subtle small fw-semibold mb-2" style="font-size: 0.78rem;">
-                <i class="fa-solid fa-headset"></i> Service Quality
+            <div class="page-title-wrap mb-1">
+                <h1 class="page-main-title">
+                    <i class="fa-solid fa-headset text-primary me-2"></i>Feedback &amp; Quality Center
+                </h1>
+                <span class="badge bg-light text-secondary border">Customer Satisfaction</span>
             </div>
-            <h1 class="h3 fw-bold text-dark mb-1">Feedback &amp; Quality Center</h1>
-            <p class="text-muted mb-0 small">Follow up with recently served clients, record satisfaction feedback, and monitor technician quality.</p>
+            <p class="page-subtitle">Follow up with delivered clients, record satisfaction feedback, and monitor technician quality ratings.</p>
         </div>
-        <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="page-actions-wrap">
             {% if auto_whatsapp_enabled %}
-            <span class="badge bg-success-subtle text-success border border-success-subtle py-1.5 px-2.5 d-inline-flex align-items-center gap-1.5" title="WhatsApp feedback message will automatically send on Day 7 after delivery">
+            <span class="badge bg-success-subtle text-success border border-success-subtle py-1 px-2.5 d-inline-flex align-items-center gap-1.5" title="WhatsApp feedback message automatically sends on Day 7 after delivery">
                 <i class="fa-brands fa-whatsapp"></i> Auto-WhatsApp Day 7: Active
             </span>
             {% else %}
-            <span class="badge bg-light text-secondary border py-1.5 px-2.5 d-inline-flex align-items-center gap-1.5" title="Automatic WhatsApp sending is turned off; manual sending only">
+            <span class="badge bg-light text-secondary border py-1 px-2.5 d-inline-flex align-items-center gap-1.5" title="Automatic WhatsApp sending is turned off; manual sending only">
                 <i class="fa-brands fa-whatsapp text-muted"></i> Auto-WhatsApp Day 7: Manual
             </span>
             {% endif %}
-            <a href="{% url 'company_profile_settings' %}" class="btn btn-outline-secondary btn-sm shadow-sm" title="Configure WhatsApp Settings">
+            <a href="{% url 'company_profile_settings' %}" class="btn btn-outline-secondary btn-sm shadow-sm" title="Configure Feedback Settings">
                 <i class="fa-solid fa-gear"></i>
-            </a>
-            <a href="{% url 'staff_dashboard' %}" class="btn btn-outline-secondary btn-sm shadow-sm d-inline-flex align-items-center gap-1.5" data-no-loader="true">
-                <i class="fa-solid fa-arrow-left"></i>
-                <span>Back to Dashboard</span>
             </a>
         </div>
     </div>

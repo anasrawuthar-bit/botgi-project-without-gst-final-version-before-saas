@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_config.dart';
+import '../services/app_update_service.dart';
 import '../services/auth_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_exceptions.dart';
+import '../widgets/app_snackbar.dart';
 import '../widgets/app_surface_card.dart';
 import 'qr_scan_login_screen.dart';
 
@@ -29,10 +33,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _obscurePassword = true;
   bool _rememberUsername = true;
+  bool _keepSignedIn = true;
   bool _isSubmitting = false;
   String? _errorText;
 
   static const String _rememberUsernameKey = 'saved_login_username';
+  static const String _keepSignedInKey = 'keep_signed_in';
 
   @override
   void initState() {
@@ -52,10 +58,14 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedUser = prefs.getString(_rememberUsernameKey) ?? '';
-      if (savedUser.isNotEmpty && mounted) {
+      final savedKeep = prefs.getBool(_keepSignedInKey) ?? true;
+      if (mounted) {
         setState(() {
-          _usernameController.text = savedUser;
-          _rememberUsername = true;
+          if (savedUser.isNotEmpty && _usernameController.text.isEmpty) {
+            _usernameController.text = savedUser;
+            _rememberUsername = true;
+          }
+          _keepSignedIn = savedKeep;
         });
       }
     } catch (_) {}
@@ -69,6 +79,7 @@ class _LoginScreenState extends State<LoginScreen> {
       } else {
         await prefs.remove(_rememberUsernameKey);
       }
+      await prefs.setBool(_keepSignedInKey, _keepSignedIn);
     } catch (_) {}
   }
 
@@ -92,16 +103,20 @@ class _LoginScreenState extends State<LoginScreen> {
       await widget.authService.login(
         username: username,
         password: password,
+        keepSignedIn: _keepSignedIn,
       );
 
       await _saveUsernamePreference(username);
+
+      // Signal Android / Google Password Manager to prompt saving credentials
+      TextInput.finishAutofillContext(shouldSave: true);
 
       if (!mounted) return;
       widget.onLoginSuccess();
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _errorText = error.toString().replaceFirst('Exception: ', '');
+        _errorText = AppException.getDisplayMessage(error);
       });
     } finally {
       if (mounted) {
@@ -316,115 +331,130 @@ class _LoginScreenState extends State<LoginScreen> {
                                     const SizedBox(height: 16),
                                   ],
 
-                                  // Username Field
-                                  const Text(
-                                    'Username',
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  TextFormField(
-                                    controller: _usernameController,
-                                    textInputAction: TextInputAction.next,
-                                    onFieldSubmitted: (_) {
-                                      FocusScope.of(context).requestFocus(_passwordFocusNode);
-                                    },
-                                    decoration: InputDecoration(
-                                      prefixIcon: const Icon(Icons.person_outline_rounded, size: 20),
-                                      filled: true,
-                                      fillColor: Colors.grey.shade50,
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                        borderSide: BorderSide(color: Colors.grey.shade300),
-                                      ),
-                                    ),
-                                    validator: (val) {
-                                      if ((val ?? '').trim().isEmpty) {
-                                        return 'Please enter your username';
-                                      }
-                                      return null;
-                                    },
-                                  ),
-
-                                  const SizedBox(height: 16),
-
-                                  // Password Field with Eye Toggle
-                                  const Text(
-                                    'Password',
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  TextFormField(
-                                    controller: _passwordController,
-                                    focusNode: _passwordFocusNode,
-                                    obscureText: _obscurePassword,
-                                    textInputAction: TextInputAction.done,
-                                    onFieldSubmitted: (_) => _submit(),
-                                    decoration: InputDecoration(
-                                      prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
-                                      suffixIcon: IconButton(
-                                        icon: Icon(
-                                          _obscurePassword
-                                              ? Icons.visibility_off_outlined
-                                              : Icons.visibility_outlined,
-                                          size: 20,
-                                          color: Colors.grey.shade600,
+                                  AutofillGroup(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        // Username Field
+                                        const Text(
+                                          'Username',
+                                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                                         ),
-                                        onPressed: () {
-                                          setState(() {
-                                            _obscurePassword = !_obscurePassword;
-                                          });
-                                        },
-                                      ),
-                                      filled: true,
-                                      fillColor: Colors.grey.shade50,
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                        borderSide: BorderSide(color: Colors.grey.shade300),
-                                      ),
-                                    ),
-                                    validator: (val) {
-                                      if ((val ?? '').isEmpty) {
-                                        return 'Please enter your password';
-                                      }
-                                      return null;
-                                    },
-                                  ),
-
-                                  const SizedBox(height: 8),
-
-                                  // Remember Username Checkbox
-                                  Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 24,
-                                        height: 24,
-                                        child: Checkbox(
-                                          value: _rememberUsername,
-                                          visualDensity: VisualDensity.compact,
-                                          onChanged: (val) {
-                                            setState(() {
-                                              _rememberUsername = val ?? true;
-                                            });
+                                        const SizedBox(height: 6),
+                                        TextFormField(
+                                          controller: _usernameController,
+                                          keyboardType: TextInputType.text,
+                                          autofillHints: const [AutofillHints.username],
+                                          textInputAction: TextInputAction.next,
+                                          onFieldSubmitted: (_) {
+                                            FocusScope.of(context).requestFocus(_passwordFocusNode);
+                                          },
+                                          decoration: InputDecoration(
+                                            prefixIcon: const Icon(Icons.person_outline_rounded, size: 20),
+                                            filled: true,
+                                            fillColor: Colors.grey.shade50,
+                                            border: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                              borderSide: BorderSide(color: Colors.grey.shade300),
+                                            ),
+                                          ),
+                                          validator: (val) {
+                                            if ((val ?? '').trim().isEmpty) {
+                                              return 'Please enter your username';
+                                            }
+                                            return null;
                                           },
                                         ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      GestureDetector(
-                                        onTap: () {
-                                          setState(() {
-                                            _rememberUsername = !_rememberUsername;
-                                          });
-                                        },
-                                        child: Text(
-                                          'Remember username',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: Colors.grey.shade700,
-                                            fontWeight: FontWeight.w500,
-                                          ),
+
+                                        const SizedBox(height: 16),
+
+                                        // Password Field with Eye Toggle
+                                        const Text(
+                                          'Password',
+                                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                                         ),
+                                        const SizedBox(height: 6),
+                                        TextFormField(
+                                          controller: _passwordController,
+                                          focusNode: _passwordFocusNode,
+                                          obscureText: _obscurePassword,
+                                          autofillHints: const [AutofillHints.password],
+                                          textInputAction: TextInputAction.done,
+                                          onFieldSubmitted: (_) => _submit(),
+                                          decoration: InputDecoration(
+                                            prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                                            suffixIcon: IconButton(
+                                              icon: Icon(
+                                                _obscurePassword
+                                                    ? Icons.visibility_off_outlined
+                                                    : Icons.visibility_outlined,
+                                                size: 20,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                              onPressed: () {
+                                                setState(() {
+                                                  _obscurePassword = !_obscurePassword;
+                                                });
+                                              },
+                                            ),
+                                            filled: true,
+                                            fillColor: Colors.grey.shade50,
+                                            border: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                              borderSide: BorderSide(color: Colors.grey.shade300),
+                                            ),
+                                          ),
+                                          validator: (val) {
+                                            if ((val ?? '').isEmpty) {
+                                              return 'Please enter your password';
+                                            }
+                                            return null;
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+
+                                  const SizedBox(height: 12),
+
+                                  // Keep me signed in
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: () {
+                                      setState(() {
+                                        _keepSignedIn = !_keepSignedIn;
+                                      });
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 2),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: Checkbox(
+                                              value: _keepSignedIn,
+                                              visualDensity: VisualDensity.compact,
+                                              onChanged: (val) {
+                                                setState(() {
+                                                  _keepSignedIn = val ?? true;
+                                                });
+                                              },
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            'Keep me signed in',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: Colors.grey.shade800,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ],
+                                    ),
                                   ),
 
                                   const SizedBox(height: 22),
@@ -551,7 +581,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'ZynDesk • Every Service. One Desk • v1.0.1',
+                            'ZynDesk • Every Service. One Desk • v${AppUpdateService.currentVersionName}',
                             style: TextStyle(
                               fontSize: 11,
                               color: Colors.grey.shade500,
@@ -601,32 +631,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 color: AppColors.primary,
                 size: 36,
               ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        const Text(
-          'ZYNDESK',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 1.2,
-            color: AppColors.ink900,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(
-            color: AppColors.primarySoft,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Text(
-            'Every Service. One Desk',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: AppColors.primary,
             ),
           ),
         ),
@@ -681,12 +685,7 @@ class _ServerSettingsSheetState extends State<_ServerSettingsSheet> {
         await AppConfig.resetToDefault();
         if (!mounted) return;
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Connected to default server.'),
-            backgroundColor: Color(0xFF10B981),
-          ),
-        );
+        AppSnackbar.showSuccess(context, 'Connected to default server.');
       } else {
         final normalized = AppConfig.normalizeBaseUrl(raw);
         if (normalized.isEmpty) {
@@ -701,12 +700,7 @@ class _ServerSettingsSheetState extends State<_ServerSettingsSheet> {
 
         if (!mounted) return;
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Connected to server: $normalized'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        AppSnackbar.showSuccess(context, 'Connected to server: $normalized');
       }
     } catch (_) {
       if (!mounted) return;

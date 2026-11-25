@@ -35,14 +35,57 @@
             } catch (e) {}
         })();
     </script>
-    <link rel="stylesheet" href="{% static 'css/style.css' %}?v=3.5">
+    <link rel="stylesheet" href="{% static 'css/style.css' %}?v=3.7">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
-    <link rel="icon" type="image/png" href="{{ app_logo_url|default:'/static/img/logo.png' }}">
-    <link rel="shortcut icon" type="image/png" href="{{ app_logo_url|default:'/static/img/logo.png' }}">
-    <link rel="apple-touch-icon" href="{{ app_logo_url|default:'/static/img/logo.png' }}">
+    <link rel="icon" type="image/png" sizes="64x64" href="{% static 'img/favicon.png' %}?v=3.0">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ app_logo_url|default:'/static/img/logo.png' }}?v=3.0">
+    <link rel="shortcut icon" href="{% static 'favicon.ico' %}?v=3.0">
+    <link rel="apple-touch-icon" href="{{ app_logo_url|default:'/static/img/logo.png' }}?v=3.0">
     {% block extra_css %}{% endblock %}
 
     <style>
+        /* ── Unified Side-Panel Page Header Standard ─────── */
+        .unified-page-header {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+            padding-bottom: 0.75rem;
+            border-bottom: 1px solid var(--border-color, #e2e8f0);
+        }
+        @media (min-width: 768px) {
+            .unified-page-header {
+                flex-direction: row;
+                align-items: center;
+                justify-content: space-between;
+            }
+        }
+        .unified-page-header .page-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 0.625rem;
+            flex-wrap: wrap;
+        }
+        .unified-page-header .page-main-title {
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: var(--text-primary, #0f172a);
+            margin-bottom: 0;
+            line-height: 1.25;
+            letter-spacing: -0.01em;
+        }
+        .unified-page-header .page-subtitle {
+            font-size: 0.8125rem;
+            color: var(--text-secondary, #64748b);
+            margin-bottom: 0;
+        }
+        .unified-page-header .page-actions-wrap {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
         /* ── Critical Zero-Flicker Collapsed Sidebar Rules ─────── */
         .sidebar-collapsed .sidebar-brand-link,
         .sidebar-collapsed .sidebar-brand-logo,
@@ -144,6 +187,18 @@
         body.modal-open .sidebar-toggle-btn {
             display: none !important;
         }
+
+        /* Universal Clickable Table Row */
+        tr.clickable-row {
+            cursor: pointer;
+            transition: background-color 0.15s ease-in-out;
+        }
+        tr.clickable-row:hover td {
+            background-color: rgba(37, 99, 235, 0.04) !important;
+        }
+        tr.clickable-row:active td {
+            background-color: rgba(37, 99, 235, 0.08) !important;
+        }
     </style>
     <script>
         (function () {
@@ -189,7 +244,15 @@
             <img src="{{ app_logo_url|default:'/static/img/logo.png' }}" onerror="this.onerror=null; this.src='/static/img/logo.png';" alt="{{ app_name|default:'ZynDesk' }} Logo" class="brand-logo">
             <strong>{{ app_name|default:"ZynDesk" }}</strong>
         </a>
-        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto d-flex align-items-center justify-content-center" data-bs-toggle="modal" data-bs-target="#supportHelpModal" title="Help & Support" aria-label="Help and Support">
+        <a href="{% url 'team_chat_dashboard' %}" class="btn btn-sm btn-outline-secondary ms-auto me-1 position-relative d-flex align-items-center justify-content-center" title="Team Chat" aria-label="Team Chat">
+            <i class="fa-solid fa-comments fs-6 text-primary"></i>
+            {% if unread_chat_count %}
+            <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger border border-light" style="font-size: 0.65rem;">
+                {{ unread_chat_count }}
+            </span>
+            {% endif %}
+        </a>
+        <button type="button" class="btn btn-sm btn-outline-secondary d-flex align-items-center justify-content-center" data-bs-toggle="modal" data-bs-target="#supportHelpModal" title="Help & Support" aria-label="Help and Support">
             <i class="fa-solid fa-headset fs-6 text-primary"></i>
         </button>
     </div>
@@ -361,6 +424,19 @@
                         <i class="fa-solid fa-mobile-screen-button"></i><span class="sidebar-link-label">App Releases</span>
                     </a>
                 </li>
+                <li>
+                    <a class="sidebar-link settings-nav-link" href="#smtp-settings" data-settings-tab="#smtp-settings" data-tooltip="SMTP Email Settings">
+                        <i class="fa-solid fa-envelope-circle-check"></i><span class="sidebar-link-label">SMTP Settings</span>
+                    </a>
+                </li>
+                {% if user.is_superuser %}
+                <li class="sidebar-menu-divider"></li>
+                <li>
+                    <a class="sidebar-link settings-nav-link text-danger" href="#danger-zone" data-settings-tab="#danger-zone" data-tooltip="Danger Zone (Super Admin)">
+                        <i class="fa-solid fa-triangle-exclamation text-danger"></i><span class="sidebar-link-label text-danger fw-bold">Danger Zone</span>
+                    </a>
+                </li>
+                {% endif %}
                 {% elif user.is_staff %}
                 {% if staff_access.staff_dashboard %}
                 <li>
@@ -371,22 +447,46 @@
                 </li>
                 {% endif %}
 
-                {% if staff_access.task_management %}
                 <li>
-                    <a class="sidebar-link {% if 'task' in request.resolver_match.url_name %}active{% endif %}"
-                        href="{% url 'task_dashboard' %}" data-tooltip="Tasks">
-                        <i class="fa-solid fa-list-check"></i><span class="sidebar-link-label">Tasks</span>
+                    <a class="sidebar-link {% if request.resolver_match.url_name == 'team_chat_dashboard' %}active{% endif %}"
+                        href="{% url 'team_chat_dashboard' %}" data-tooltip="Team Chat &amp; Tasks">
+                        <i class="fa-solid fa-comments"></i><span class="sidebar-link-label">Team Chat &amp; Tasks</span>
+                        {% if unread_chat_count %}
+                        <span class="badge rounded-pill bg-danger ms-auto px-1.5 py-0.5" id="sidebar-staff-chat-badge" style="font-size: 0.68rem;">{{ unread_chat_count }}</span>
+                        {% elif open_pool_task_count %}
+                        <span class="badge rounded-pill bg-warning text-dark ms-auto px-1.5 py-0.5" style="font-size: 0.65rem;" title="{{ open_pool_task_count }} Open Tasks">{{ open_pool_task_count }}</span>
+                        {% endif %}
                     </a>
                 </li>
-                {% endif %}
 
-                {% if staff_access.staff_dashboard %}
+                {% if staff_access.client_management %}
                 <li>
                     <a class="sidebar-link {% if request.resolver_match.url_name == 'client_dashboard' %}active{% endif %}"
                         href="{% url 'client_dashboard' %}" data-tooltip="Clients">
                         <i class="fa-solid fa-address-book"></i><span class="sidebar-link-label">Clients</span>
                     </a>
                 </li>
+                {% endif %}
+
+                {% if staff_access.whatsapp_desk %}
+                <li>
+                    <a class="sidebar-link {% if request.resolver_match.url_name == 'whatsapp_inbox' %}active{% endif %}"
+                        href="{% url 'whatsapp_inbox' %}" data-tooltip="WhatsApp Desk">
+                        <i class="fa-brands fa-whatsapp text-success" style="font-size: 1.15rem;"></i><span class="sidebar-link-label">WhatsApp Desk</span>
+                    </a>
+                </li>
+                {% endif %}
+
+                {% if staff_access.crm %}
+                <li>
+                    <a class="sidebar-link {% if 'crm_' in request.resolver_match.url_name %}active{% endif %}"
+                        href="{% url 'crm_pipeline' %}" data-tooltip="Sales CRM">
+                        <i class="fa-solid fa-filter-circle-dollar text-primary"></i><span class="sidebar-link-label">Sales CRM</span>
+                    </a>
+                </li>
+                {% endif %}
+
+                {% if staff_access.vendor_management %}
                 <li>
                     <a class="sidebar-link {% if request.resolver_match.url_name == 'vendor_dashboard' %}active{% endif %}"
                         href="{% url 'vendor_dashboard' %}" data-tooltip="Vendors">
@@ -460,9 +560,14 @@
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link {% if 'task' in request.resolver_match.url_name %}active{% endif %}"
-                        href="{% url 'technician_task_dashboard' %}" data-tooltip="Tasks">
-                        <i class="fa-solid fa-list-check"></i><span class="sidebar-link-label">Tasks</span>
+                    <a class="sidebar-link {% if request.resolver_match.url_name == 'team_chat_dashboard' %}active{% endif %}"
+                        href="{% url 'team_chat_dashboard' %}" data-tooltip="Team Chat &amp; Tasks">
+                        <i class="fa-solid fa-comments"></i><span class="sidebar-link-label">Team Chat &amp; Tasks</span>
+                        {% if unread_chat_count %}
+                        <span class="badge rounded-pill bg-danger ms-auto px-1.5 py-0.5" id="sidebar-tech-chat-badge" style="font-size: 0.68rem;">{{ unread_chat_count }}</span>
+                        {% elif open_pool_task_count %}
+                        <span class="badge rounded-pill bg-warning text-dark ms-auto px-1.5 py-0.5" style="font-size: 0.65rem;" title="{{ open_pool_task_count }} Open Tasks">{{ open_pool_task_count }}</span>
+                        {% endif %}
                     </a>
                 </li>
                 <li>
@@ -539,15 +644,12 @@
             <a class="guest-topbar-brand" href="{% url 'home' %}">
                 <img src="{{ app_logo_url|default:'/static/img/logo.png' }}" onerror="this.onerror=null; this.src='/static/img/logo.png';" alt="{{ app_name|default:'ZynDesk' }} Logo" class="brand-logo">
                 <span class="brand-copy">
-                    <strong>{{ app_name|default:"ZynDesk" }}</strong>
-                    <small>by {{ platform.billing_author_name|default:"CoreZyn" }}</small>
+                    <strong>{{ company.company_name|default:app_name|default:"ZynDesk" }}</strong>
+                    <small>{{ company.tagline|default:"Sales & Service Solutions" }}</small>
                 </span>
             </a>
             <div class="guest-topbar-actions">
-                <a class="guest-topbar-link" href="{% url 'client_login' %}">
-                    <i class="fa-solid fa-user-check"></i> Client Status
-                </a>
-                <a class="btn btn-primary btn-sm" href="{% url 'login' %}">
+                <a class="btn btn-primary btn-sm px-3 fw-semibold shadow-xs" href="{% url 'login' %}">
                     <i class="fa-solid fa-user-lock me-1"></i> Staff Login
                 </a>
             </div>
@@ -581,7 +683,7 @@
                     {% if platform.website %}
                     | <a href="{{ platform.website }}" target="_blank" rel="noopener">{{ platform.website }}</a>
                     {% else %}
-                    | <a href="https://corezyn.com" target="_blank" rel="noopener">https://corezyn.com</a>
+                    | <a href="https://corezyn.in" target="_blank" rel="noopener">https://corezyn.in</a>
                     {% endif %}
                 </p>
             </div>
@@ -613,7 +715,7 @@
 
             const main = document.querySelector('main.app-main');
             if (main) {
-                const headings = main.querySelectorAll('h1, h2, .section-title');
+                const headings = main.querySelectorAll('h1, h2, h3, h4, h5, .section-title, .page-main-title, .unified-page-header');
                 let hasOtherHeading = false;
                 headings.forEach((heading) => {
                     if (container.contains(heading)) {
@@ -1199,10 +1301,10 @@
                                 </div>
                                 <div>
                                     <div class="fw-semibold text-dark">Official Portal</div>
-                                    <div class="small text-muted">{{ platform.website|default:"https://corezyn.com" }}</div>
+                                    <div class="small text-muted">{{ platform.website|default:"https://corezyn.in" }}</div>
                                 </div>
                             </div>
-                            <a href="{{ platform.website|default:'https://corezyn.com' }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary px-3">
+                            <a href="{{ platform.website|default:'https://corezyn.in' }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary px-3">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> Visit
                             </a>
                         </div>
@@ -1218,6 +1320,31 @@
         </div>
     </div>
 
+
+    <!-- Polished Global Confirmation Modal -->
+    <div class="modal fade" id="globalConfirmModal" tabindex="-1" aria-hidden="true" style="z-index: 1099;">
+        <div class="modal-dialog modal-dialog-centered" style="max-width: 400px;">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 16px; overflow: hidden;">
+                <div class="modal-body p-4 text-center">
+                    <div id="globalConfirmIconWrap" class="d-inline-flex align-items-center justify-content-center rounded-circle mb-3" style="width: 54px; height: 54px; background-color: #fee2e2; color: #dc2626;">
+                        <i id="globalConfirmIcon" class="fa-solid fa-triangle-exclamation fs-4"></i>
+                    </div>
+                    <h5 id="globalConfirmTitle" class="fw-bold text-dark mb-2">Delete Confirmation</h5>
+                    <p id="globalConfirmMessage" class="text-muted small mb-0" style="line-height: 1.5; font-size: 0.88rem;">
+                        Are you sure you want to proceed?
+                    </p>
+                </div>
+                <div class="modal-footer border-0 bg-light py-2.5 px-3.5 d-flex justify-content-end gap-2" style="border-bottom-left-radius: 16px; border-bottom-right-radius: 16px;">
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-3.5 fw-semibold rounded-pill" data-bs-dismiss="modal" id="globalConfirmCancelBtn">
+                        Cancel
+                    </button>
+                    <button type="button" class="btn btn-sm btn-danger px-3.5 fw-semibold rounded-pill shadow-xs" id="globalConfirmAcceptBtn">
+                        Delete
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- UI Scale / Display Customizer Modal -->
     <div class="modal fade" id="uiScaleQuickModal" tabindex="-1" aria-labelledby="uiScaleQuickModalLabel" aria-hidden="true">
@@ -1930,6 +2057,488 @@
             }, true);
         })();
     </script>
+
+    <!-- Global Polished Confirmation System -->
+    <script>
+        (function() {
+            let confirmResolve = null;
+            let currentConfirmCallback = null;
+
+            window.showConfirmDialog = function(options) {
+                let config = {
+                    title: 'Delete Confirmation',
+                    message: 'Are you sure you want to proceed?',
+                    confirmText: 'Delete',
+                    cancelText: 'Cancel',
+                    isDanger: true,
+                    onConfirm: null
+                };
+
+                if (typeof options === 'string') {
+                    config.message = options;
+                } else if (typeof options === 'object' && options !== null) {
+                    Object.assign(config, options);
+                }
+
+                const modalEl = document.getElementById('globalConfirmModal');
+                if (!modalEl || typeof bootstrap === 'undefined') {
+                    if (window.confirm(config.message)) {
+                        if (config.onConfirm) config.onConfirm();
+                        return Promise.resolve(true);
+                    }
+                    return Promise.resolve(false);
+                }
+
+                const titleEl = document.getElementById('globalConfirmTitle');
+                const msgEl = document.getElementById('globalConfirmMessage');
+                const acceptBtn = document.getElementById('globalConfirmAcceptBtn');
+                const cancelBtn = document.getElementById('globalConfirmCancelBtn');
+                const iconWrap = document.getElementById('globalConfirmIconWrap');
+                const icon = document.getElementById('globalConfirmIcon');
+
+                if (titleEl) titleEl.textContent = config.title;
+                if (msgEl) msgEl.textContent = config.message;
+
+                if (acceptBtn) {
+                    acceptBtn.textContent = config.confirmText;
+                    acceptBtn.className = config.isDanger
+                        ? 'btn btn-sm btn-danger px-3.5 fw-semibold rounded-pill shadow-xs'
+                        : 'btn btn-sm btn-primary px-3.5 fw-semibold rounded-pill shadow-xs';
+                }
+
+                if (cancelBtn) {
+                    cancelBtn.textContent = config.cancelText;
+                }
+
+                if (iconWrap && icon) {
+                    if (config.isDanger) {
+                        iconWrap.style.backgroundColor = '#fee2e2';
+                        iconWrap.style.color = '#dc2626';
+                        icon.className = 'fa-solid fa-triangle-exclamation fs-4';
+                    } else {
+                        iconWrap.style.backgroundColor = '#e0f2fe';
+                        iconWrap.style.color = '#0284c7';
+                        icon.className = 'fa-solid fa-circle-question fs-4';
+                    }
+                }
+
+                currentConfirmCallback = config.onConfirm;
+
+                const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                bsModal.show();
+
+                return new Promise(function(resolve) {
+                    confirmResolve = resolve;
+                });
+            };
+
+            document.addEventListener('DOMContentLoaded', function() {
+                const acceptBtn = document.getElementById('globalConfirmAcceptBtn');
+                const modalEl = document.getElementById('globalConfirmModal');
+
+                if (acceptBtn) {
+                    acceptBtn.addEventListener('click', function() {
+                        const bsModal = bootstrap.Modal.getInstance(modalEl);
+                        if (bsModal) bsModal.hide();
+
+                        if (currentConfirmCallback) {
+                            try { currentConfirmCallback(); } catch (err) { console.error(err); }
+                            currentConfirmCallback = null;
+                        }
+                        if (confirmResolve) {
+                            confirmResolve(true);
+                            confirmResolve = null;
+                        }
+                    });
+                }
+
+                if (modalEl) {
+                    modalEl.addEventListener('hidden.bs.modal', function() {
+                        currentConfirmCallback = null;
+                        if (confirmResolve) {
+                            confirmResolve(false);
+                            confirmResolve = null;
+                        }
+                    });
+                }
+
+                // Automatically upgrade forms with inline onsubmit="return confirm(...)"
+                function upgradeConfirmForms() {
+                    document.querySelectorAll('form[onsubmit*="confirm("]').forEach(function(form) {
+                        const onsubmitStr = form.getAttribute('onsubmit');
+                        if (!onsubmitStr) return;
+                        const match = onsubmitStr.match(/confirm\(\s*['"`](.*?)['"`]\s*\)/s);
+                        if (match && match[1]) {
+                            const msg = match[1].replace(/\\'/g, "'").replace(/\\"/g, '"');
+                            form.removeAttribute('onsubmit');
+                            form.setAttribute('data-confirm', msg);
+                            if (/delete|remove|cancel|revoke|logout/i.test(msg)) {
+                                form.setAttribute('data-confirm-title', /logout|revoke/i.test(msg) ? 'Confirm Session Action' : 'Delete Confirmation');
+                                form.setAttribute('data-confirm-btn', /logout|revoke/i.test(msg) ? 'Proceed' : 'Delete');
+                                form.setAttribute('data-confirm-danger', 'true');
+                            } else {
+                                form.setAttribute('data-confirm-title', 'Confirm Action');
+                                form.setAttribute('data-confirm-btn', 'Confirm');
+                                form.setAttribute('data-confirm-danger', 'false');
+                            }
+                        }
+                    });
+
+                    document.querySelectorAll('a[onclick*="confirm("], button[onclick*="confirm("]').forEach(function(el) {
+                        const onclickStr = el.getAttribute('onclick');
+                        if (!onclickStr) return;
+                        const match = onclickStr.match(/confirm\(\s*['"`](.*?)['"`]\s*\)/s);
+                        if (match && match[1]) {
+                            const msg = match[1].replace(/\\'/g, "'").replace(/\\"/g, '"');
+                            el.removeAttribute('onclick');
+                            el.addEventListener('click', function(e) {
+                                e.preventDefault();
+                                window.showConfirmDialog({
+                                    title: /delete|remove|cancel/i.test(msg) ? 'Delete Confirmation' : 'Confirm Action',
+                                    message: msg,
+                                    confirmText: /delete|remove/i.test(msg) ? 'Delete' : 'Confirm',
+                                    isDanger: /delete|remove/i.test(msg),
+                                    onConfirm: function() {
+                                        if (el.tagName === 'A' && el.href) {
+                                            window.location.href = el.href;
+                                        } else if (el.type === 'submit' && el.form) {
+                                            el.form.submit();
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                    });
+                }
+
+                upgradeConfirmForms();
+                document.body.addEventListener('htmx:afterSwap', upgradeConfirmForms);
+            });
+
+            // Global Interceptor for forms with data-confirm
+            document.addEventListener('submit', function(e) {
+                const form = e.target;
+                if (!form || typeof form.hasAttribute !== 'function') return;
+
+                if (form.hasAttribute('data-confirm')) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+
+                    const message = form.getAttribute('data-confirm');
+                    const title = form.getAttribute('data-confirm-title') || 'Delete Confirmation';
+                    const confirmText = form.getAttribute('data-confirm-btn') || 'Delete';
+                    const isDanger = form.getAttribute('data-confirm-danger') !== 'false';
+
+                    window.showConfirmDialog({
+                        title: title,
+                        message: message,
+                        confirmText: confirmText,
+                        isDanger: isDanger,
+                        onConfirm: function() {
+                            form.removeAttribute('data-confirm');
+                            form.submit();
+                        }
+                    });
+                }
+            }, true);
+
+            // Global Clickable Table Rows Handler
+            document.addEventListener('click', function(e) {
+                const row = e.target.closest('tr.clickable-row');
+                if (!row) return;
+
+                // Ignore if clicked on an interactive or interactive-like element inside the row
+                if (e.target.closest('a, button, input, select, textarea, label, .dropdown, .dropdown-menu, .btn, [onclick], .no-row-click')) {
+                    return;
+                }
+
+                // If user was selecting text, don't trigger navigation
+                const selection = window.getSelection();
+                if (selection && selection.toString().trim().length > 0) {
+                    return;
+                }
+
+                const href = row.getAttribute('data-href');
+                if (href) {
+                    if (e.ctrlKey || e.metaKey) {
+                        window.open(href, '_blank');
+                    } else {
+                        window.location.href = href;
+                    }
+                }
+            });
+        })();
+    </script>
+
+    {% if user.is_authenticated %}
+    <script>
+        (function () {
+            const AUDIO_URL = "{% static 'audio/task_alarm.wav' %}";
+            const DUE_ALARMS_URL = "{% url 'web_api_due_alarms' %}";
+            let audioEl = null;
+            let webAudioCtx = null;
+            let loopTimer = null;
+            let scheduledTimers = {};
+            let currentRingingAlarm = null;
+
+            function ensureAudioEl() {
+                if (!audioEl) {
+                    audioEl = new Audio(AUDIO_URL);
+                    audioEl.preload = 'auto';
+                }
+                return audioEl;
+            }
+
+            function unlockAudioOnce() {
+                try {
+                    const el = ensureAudioEl();
+                    if (el && el.paused) {
+                        el.volume = 0;
+                        const p = el.play();
+                        if (p && typeof p.then === 'function') {
+                            p.then(() => {
+                                el.pause();
+                                el.currentTime = 0;
+                                el.volume = 1;
+                            }).catch(() => { el.volume = 1; });
+                        }
+                    }
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx && !webAudioCtx) {
+                        webAudioCtx = new AudioCtx();
+                    }
+                    if (webAudioCtx && webAudioCtx.state === 'suspended') {
+                        webAudioCtx.resume().catch(() => {});
+                    }
+                } catch (_) {}
+            }
+
+            ['click', 'keydown', 'touchstart'].forEach(evt => {
+                document.addEventListener(evt, unlockAudioOnce, { once: true, passive: true });
+            });
+
+            function playMelodicFallback() {
+                try {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (!AudioCtx) return;
+                    if (!webAudioCtx) webAudioCtx = new AudioCtx();
+                    if (webAudioCtx.state === 'suspended') webAudioCtx.resume().catch(() => {});
+                    const notes = [523.25, 659.25, 783.99, 987.77, 1046.50];
+                    const base = webAudioCtx.currentTime;
+                    notes.forEach((freq, idx) => {
+                        const t = base + idx * 0.14;
+                        const osc = webAudioCtx.createOscillator();
+                        const gain = webAudioCtx.createGain();
+                        osc.type = 'sine';
+                        osc.frequency.setValueAtTime(freq, t);
+                        gain.gain.setValueAtTime(0.001, t);
+                        gain.gain.linearRampToValueAtTime(0.22, t + 0.02);
+                        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+                        osc.connect(gain);
+                        gain.connect(webAudioCtx.destination);
+                        osc.start(t);
+                        osc.stop(t + 0.48);
+                    });
+                } catch (_) {}
+            }
+
+            function playOnce() {
+                if (localStorage.getItem('chat_audio_muted') === 'true') return;
+                try {
+                    const el = ensureAudioEl();
+                    el.volume = 1;
+                    el.currentTime = 0;
+                    const p = el.play();
+                    if (p && typeof p.catch === 'function') {
+                        p.catch(() => playMelodicFallback());
+                    }
+                } catch (_) {
+                    playMelodicFallback();
+                }
+            }
+
+            function stopAudio() {
+                if (loopTimer) {
+                    clearInterval(loopTimer);
+                    loopTimer = null;
+                }
+                if (audioEl) {
+                    try {
+                        audioEl.pause();
+                        audioEl.currentTime = 0;
+                    } catch (_) {}
+                }
+            }
+
+            function playTune(loop) {
+                stopAudio();
+                playOnce();
+                if (loop) {
+                    loopTimer = setInterval(playOnce, 3600);
+                }
+            }
+
+            function dismissKey(alarm) {
+                return 'zyndesk_dismissed_alarm_' + alarm.id + '_' + (alarm.trigger_iso || 'now');
+            }
+
+            function isDismissed(alarm) {
+                try {
+                    return localStorage.getItem(dismissKey(alarm)) === '1' ||
+                        sessionStorage.getItem('dismissed_alarm_' + alarm.id) === 'true';
+                } catch (_) { return false; }
+            }
+
+            function markDismissed(alarm) {
+                try {
+                    localStorage.setItem(dismissKey(alarm), '1');
+                    sessionStorage.setItem('dismissed_alarm_' + alarm.id, 'true');
+                } catch (_) {}
+            }
+
+            function removeBanner() {
+                const existing = document.getElementById('zyndeskGlobalAlarmBanner');
+                if (existing) existing.remove();
+            }
+
+            function escapeAlarmHtml(str) {
+                const div = document.createElement('div');
+                div.textContent = str || '';
+                return div.innerHTML;
+            }
+
+            function triggerAlarm(alarm, options) {
+                const opts = options || {};
+                if (!alarm || (!opts.force && isDismissed(alarm))) return;
+
+                // If team_chat_dashboard's native banner is active for this task, just ensure audio uses the pleasant tune
+                const chatBanner = document.getElementById('activeAlarmBanner');
+                if (chatBanner && !chatBanner.classList.contains('d-none')) {
+                    return;
+                }
+
+                if (currentRingingAlarm && currentRingingAlarm.id === alarm.id && document.getElementById('zyndeskGlobalAlarmBanner')) {
+                    return;
+                }
+
+                currentRingingAlarm = alarm;
+                playTune(true);
+
+                removeBanner();
+                const banner = document.createElement('div');
+                banner.id = 'zyndeskGlobalAlarmBanner';
+                banner.className = 'position-fixed top-0 start-50 translate-middle-x mt-3 shadow-lg rounded-4 border border-2 border-danger bg-white text-dark p-3 d-flex align-items-center gap-3';
+                banner.style.zIndex = '10900';
+                banner.style.maxWidth = '92vw';
+                banner.style.minWidth = '320px';
+                banner.style.boxShadow = '0 14px 36px rgba(220, 38, 38, 0.28)';
+
+                const taskUrl = alarm.url || '/technician/tasks/' + alarm.id + '/';
+                const timeBadge = alarm.alarm_time_display
+                    ? `<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-2">${escapeAlarmHtml(alarm.alarm_time_display)}</span>`
+                    : '';
+
+                banner.innerHTML = `
+                    <div class="rounded-circle bg-danger text-white d-flex align-items-center justify-content-center flex-shrink-0" style="width: 44px; height: 44px;">
+                        <i class="fas fa-bell fa-shake fs-5"></i>
+                    </div>
+                    <div class="flex-grow-1 overflow-hidden">
+                        <div class="d-flex align-items-center flex-wrap">
+                            <span class="fw-bold text-danger small text-uppercase">Task Alarm</span>
+                            ${timeBadge}
+                        </div>
+                        <div class="fw-bold text-truncate">${escapeAlarmHtml(alarm.title || 'Urgent Directive')}</div>
+                        ${alarm.description ? `<div class="small text-muted text-truncate" style="max-width: 340px;">${escapeAlarmHtml(alarm.description)}</div>` : ''}
+                    </div>
+                    <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                        <a href="${escapeAlarmHtml(taskUrl)}" class="btn btn-sm btn-primary fw-semibold" id="zyndeskAlarmOpenBtn">Open</a>
+                        <button type="button" class="btn btn-sm btn-danger fw-semibold" id="zyndeskAlarmStopBtn">Stop</button>
+                    </div>
+                `;
+                document.body.appendChild(banner);
+
+                const stopHandler = function () {
+                    stopAudio();
+                    markDismissed(alarm);
+                    currentRingingAlarm = null;
+                    removeBanner();
+                };
+                document.getElementById('zyndeskAlarmStopBtn').addEventListener('click', stopHandler);
+                document.getElementById('zyndeskAlarmOpenBtn').addEventListener('click', function () {
+                    stopAudio();
+                    markDismissed(alarm);
+                });
+
+                if (window.Notification && Notification.permission === 'granted') {
+                    try {
+                        new Notification('Task Alarm: ' + (alarm.title || 'Task'), {
+                            body: alarm.description || 'Scheduled task alarm triggered.',
+                            icon: '/static/img/logo.png',
+                        });
+                    } catch (_) {}
+                }
+            }
+
+            function scheduleUpcomingAlarms(alarms) {
+                Object.keys(scheduledTimers).forEach(k => {
+                    clearTimeout(scheduledTimers[k]);
+                    delete scheduledTimers[k];
+                });
+
+                const nowMs = Date.now();
+                (alarms || []).forEach(alarm => {
+                    if (isDismissed(alarm)) return;
+                    if (alarm.is_due) {
+                        triggerAlarm(alarm);
+                        return;
+                    }
+                    if (alarm.trigger_iso) {
+                        const targetMs = Date.parse(alarm.trigger_iso);
+                        if (!isNaN(targetMs)) {
+                            const delayMs = targetMs - nowMs;
+                            if (delayMs <= 0) {
+                                triggerAlarm(alarm);
+                            } else if (delayMs <= 24 * 60 * 60 * 1000) {
+                                scheduledTimers[alarm.id] = setTimeout(() => {
+                                    alarm.is_due = true;
+                                    triggerAlarm(alarm);
+                                }, delayMs);
+                            }
+                        }
+                    }
+                });
+            }
+
+            async function pollDueAlarms() {
+                try {
+                    const res = await fetch(DUE_ALARMS_URL, { credentials: 'same-origin' });
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    if (data && data.ok && Array.isArray(data.alarms)) {
+                        scheduleUpcomingAlarms(data.alarms);
+                        if (currentRingingAlarm && !data.alarms.some(a => a.id === currentRingingAlarm.id)) {
+                            stopAudio();
+                            removeBanner();
+                            currentRingingAlarm = null;
+                        }
+                    }
+                } catch (_) {}
+            }
+
+            window.ZynDeskAlarm = {
+                playTune: playTune,
+                stop: stopAudio,
+                trigger: triggerAlarm,
+                pollNow: pollDueAlarms,
+            };
+
+            document.addEventListener('DOMContentLoaded', function () {
+                setTimeout(pollDueAlarms, 1200);
+                setInterval(pollDueAlarms, 15000);
+            });
+        })();
+    </script>
+    {% endif %}
 
     {% block extra_js %}{% endblock %}
 </body>

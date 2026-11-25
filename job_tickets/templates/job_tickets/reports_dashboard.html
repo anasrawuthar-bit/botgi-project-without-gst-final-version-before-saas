@@ -1,5 +1,6 @@
 {% extends "job_tickets/base.html" %}
 {% block title %}Company Reports{% endblock %}
+{% block auto_page_title %}{% endblock %}
 {% block content %}
 <div class="section-container" id="reports-dashboard-page">
     <style>
@@ -50,21 +51,17 @@
         }
     </style>
 
-    <!-- 1. Header Toolbar -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <!-- Unified Header -->
+    <div class="unified-page-header">
         <div>
-            <div class="d-inline-flex align-items-center gap-2 px-2.5 py-1 rounded-pill bg-primary-subtle text-primary border border-primary-subtle small fw-semibold mb-2" style="font-size: 0.78rem;">
-                <i class="fa-solid fa-chart-line"></i> Analytics &amp; Reports
+            <div class="page-title-wrap mb-1">
+                <h1 class="page-main-title">
+                    <i class="fa-solid fa-chart-line text-primary me-2"></i>Company Reports &amp; Analytics
+                </h1>
+                <span class="badge bg-light text-secondary border">Executive Desk</span>
             </div>
-            <h1 class="h3 fw-bold text-dark mb-1">Company Reports</h1>
-            <p class="text-muted mb-0 small">Track live daily activity, review financials, and compare technician performance.</p>
+            <p class="page-subtitle">Track live daily activity, review business financials, and compare technician performance metrics.</p>
         </div>
-        {% if staff_access.staff_dashboard %}
-        <a href="{% url 'staff_dashboard' %}" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1.5 shadow-sm">
-            <i class="fa-solid fa-arrow-left"></i>
-            <span>Back to Dashboard</span>
-        </a>
-        {% endif %}
     </div>
 
     {% if staff_access.reports_overview %}
@@ -452,6 +449,9 @@
                 <div class="d-flex gap-2 flex-wrap">
                     <button type="button" class="btn btn-outline-success btn-sm shadow-sm" id="reports-send-daybook-wa-btn" data-date="{{ daybook_data.target_date_str }}">
                         <i class="fa-brands fa-whatsapp me-1"></i>WhatsApp Summary
+                    </button>
+                    <button type="button" class="btn btn-outline-primary btn-sm shadow-sm" id="reports-send-daybook-email-btn" data-date="{{ daybook_data.target_date_str }}">
+                        <i class="fa-solid fa-envelope me-1"></i>Email Summary
                     </button>
                     <a class="btn btn-outline-primary btn-sm shadow-sm" href="{% url 'print_daily_daybook_report' %}?date={{ daybook_data.target_date_str }}">
                         <i class="fa-solid fa-print me-1"></i>Print Daybook
@@ -891,6 +891,44 @@ document.addEventListener('DOMContentLoaded', function () {
             } finally {
                 waBtn.disabled = false;
                 waBtn.innerHTML = originalHtml;
+            }
+        });
+    }
+
+    const emailBtn = document.getElementById('reports-send-daybook-email-btn');
+    if (emailBtn) {
+        emailBtn.addEventListener('click', async function () {
+            const reportDate = emailBtn.getAttribute('data-date') || '';
+            const recipientOverride = prompt('Enter recipient email address (leave empty to use configured company email):', '');
+            if (recipientOverride === null) return; // User cancelled
+            
+            emailBtn.disabled = true;
+            const originalHtml = emailBtn.innerHTML;
+            emailBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Sending...';
+            try {
+                const response = await fetch("{% url 'email_daily_report_send_api' %}", {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': '{{ csrf_token }}',
+                    },
+                    body: JSON.stringify({
+                        date: reportDate,
+                        email: recipientOverride.trim(),
+                    }),
+                });
+                const payload = await response.json();
+                if (response.ok && payload.ok) {
+                    const sentTo = (payload.sent_recipients || []).join(', ') || 'recipient';
+                    alert(`Daily report email successfully sent to: ${sentTo}`);
+                } else {
+                    alert(`Failed to send email report: ${payload.error || payload.message || 'Unknown error'}`);
+                }
+            } catch (err) {
+                alert(`Error: ${err.message}`);
+            } finally {
+                emailBtn.disabled = false;
+                emailBtn.innerHTML = originalHtml;
             }
         });
     }

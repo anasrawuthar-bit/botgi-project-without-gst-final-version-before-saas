@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Daily Business Summary - {{ company_name }}</title>
+<style>
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #f1f5f9;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    color: #1e293b;
+    -webkit-font-smoothing: antialiased;
+  }
+  table {
+    border-collapse: collapse;
+    mso-table-lspace: 0pt;
+    mso-table-rspace: 0pt;
+  }
+  td {
+    vertical-align: top;
+  }
+  .wrapper {
+    width: 100%;
+    background-color: #f1f5f9;
+    padding: 24px 12px;
+  }
+  .container {
+    max-width: 640px;
+    margin: 0 auto;
+    background-color: #ffffff;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+    border: 1px solid #e2e8f0;
+  }
+  .header {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    padding: 28px 24px;
+    color: #ffffff;
+    text-align: left;
+  }
+  .badge {
+    display: inline-block;
+    background-color: #2563eb;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 4px 10px;
+    border-radius: 9999px;
+    margin-bottom: 8px;
+  }
+  .company-title {
+    font-size: 22px;
+    font-weight: 800;
+    margin: 0 0 4px 0;
+    color: #ffffff;
+    letter-spacing: -0.02em;
+  }
+  .date-subtitle {
+    font-size: 13px;
+    color: #94a3b8;
+    margin: 0;
+  }
+  .content {
+    padding: 24px;
+  }
+  .section-title {
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #475569;
+    margin: 0 0 12px 0;
+    border-bottom: 2px solid #f1f5f9;
+    padding-bottom: 6px;
+  }
+  .kpi-table {
+    width: 100%;
+    margin-bottom: 24px;
+  }
+  .kpi-cell {
+    width: 25%;
+    padding: 4px;
+  }
+  .kpi-card {
+    background-color: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px 10px;
+    text-align: center;
+  }
+  .kpi-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+    margin-bottom: 4px;
+    text-transform: uppercase;
+  }
+  .kpi-value {
+    font-size: 20px;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.2;
+  }
+  .data-table {
+    width: 100%;
+    margin-bottom: 24px;
+    font-size: 13px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .data-table th {
+    background-color: #f8fafc;
+    color: #475569;
+    font-weight: 700;
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 12px;
+  }
+  .data-table td {
+    padding: 9px 14px;
+    border-bottom: 1px solid #f1f5f9;
+    color: #334155;
+  }
+  .data-table tr:last-child td {
+    border-bottom: none;
+  }
+  .data-table .row-highlight {
+    background-color: #f8fafc;
+    font-weight: 700;
+  }
+  .text-right {
+    text-align: right;
+  }
+  .amount-positive {
+    color: #16a34a;
+    font-weight: 700;
+  }
+  .amount-negative {
+    color: #dc2626;
+    font-weight: 700;
+  }
+  .highlight-card {
+    background-color: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin-bottom: 24px;
+  }
+  .footer {
+    background-color: #f8fafc;
+    padding: 20px 24px;
+    border-top: 1px solid #e2e8f0;
+    text-align: center;
+    font-size: 12px;
+    color: #64748b;
+  }
+  .footer a {
+    color: #2563eb;
+    text-decoration: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrapper">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+    <tr>
+      <td align="center">
+        <div class="container">
+          <!-- Header -->
+          <div class="header">
+            <span class="badge">Daily Business Summary</span>
+            <h1 class="company-title">{{ company_name }}</h1>
+            <p class="date-subtitle">Report Date: <strong>{{ target_date_str }}</strong> &middot; Generated at {{ generated_at }}</p>
+          </div>
+
+          <!-- Body -->
+          <div class="content">
+            <!-- 1. Operational Overview -->
+            <h2 class="section-title">Operational Workload</h2>
+            <table class="kpi-table" cellpadding="0" cellspacing="0">
+              <tr>
+                <td class="kpi-cell">
+                  <div class="kpi-card">
+                    <div class="kpi-label">New Received</div>
+                    <div class="kpi-value">{{ tickets_created_count }}</div>
+                  </div>
+                </td>
+                <td class="kpi-cell">
+                  <div class="kpi-card">
+                    <div class="kpi-label">Completed</div>
+                    <div class="kpi-value">{{ tickets_completed_count }}</div>
+                  </div>
+                </td>
+                <td class="kpi-cell">
+                  <div class="kpi-card">
+                    <div class="kpi-label">Delivered</div>
+                    <div class="kpi-value">{{ tickets_delivered_count }}</div>
+                  </div>
+                </td>
+                <td class="kpi-cell">
+                  <div class="kpi-card">
+                    <div class="kpi-label">Active Backlog</div>
+                    <div class="kpi-value">{{ active_tickets_count }}</div>
+                  </div>
+                </td>
+              </tr>
+            </table>
+
+            <!-- 2. Financial Overview -->
+            <h2 class="section-title">Daily Financial Daybook</h2>
+            <table class="data-table" cellpadding="0" cellspacing="0">
+              <thead>
+                <tr>
+                  <th>Financial Metric</th>
+                  <th class="text-right">Cash Channel</th>
+                  <th class="text-right">Bank / Online</th>
+                  <th class="text-right">Total (&#8377;)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Total Collections / Inflows</td>
+                  <td class="text-right">&#8377;{{ cash_inflows }}</td>
+                  <td class="text-right">&#8377;{{ bank_inflows }}</td>
+                  <td class="text-right amount-positive">&#8377;{{ total_inflows }}</td>
+                </tr>
+                <tr>
+                  <td>Total Expenses / Outflows</td>
+                  <td class="text-right">&#8377;{{ cash_outflows }}</td>
+                  <td class="text-right">&#8377;{{ bank_outflows }}</td>
+                  <td class="text-right amount-negative">&#8377;{{ total_expenses }}</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td>Net Day Movement</td>
+                  <td class="text-right">&#8377;{{ net_cash_flow }}</td>
+                  <td class="text-right">&#8377;{{ net_bank_flow }}</td>
+                  <td class="text-right {% if net_movement_positive %}amount-positive{% else %}amount-negative{% endif %}">&#8377;{{ net_liquidity_change }}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <!-- 3. Drawer & Closing Capital Highlight -->
+            <div class="highlight-card">
+              <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td width="50%">
+                    <div style="font-size: 11px; font-weight: 700; color: #1e40af; text-transform: uppercase; margin-bottom: 3px;">Expected Physical Cash in Drawer</div>
+                    <div style="font-size: 22px; font-weight: 800; color: #1e3a8a;">&#8377;{{ closing_cash }}</div>
+                    <div style="font-size: 11px; color: #60a5fa; margin-top: 2px;">Opening: &#8377;{{ opening_cash }}</div>
+                  </td>
+                  <td width="50%" class="text-right">
+                    <div style="font-size: 11px; font-weight: 700; color: #1e40af; text-transform: uppercase; margin-bottom: 3px;">Total Liquid Balance (Cash + Bank)</div>
+                    <div style="font-size: 22px; font-weight: 800; color: #1e3a8a;">&#8377;{{ total_liquid_balance }}</div>
+                    <div style="font-size: 11px; color: #60a5fa; margin-top: 2px;">{{ transactions_count }} transaction{{ transactions_count|pluralize }} recorded</div>
+                  </td>
+                </tr>
+              </table>
+            </div>
+
+            <!-- 4. Account Breakdown (if any) -->
+            {% if account_rows %}
+            <h2 class="section-title">Account Balances &amp; Activity</h2>
+            <table class="data-table" cellpadding="0" cellspacing="0">
+              <thead>
+                <tr>
+                  <th>Account Name</th>
+                  <th>Type</th>
+                  <th class="text-right">Inflows</th>
+                  <th class="text-right">Outflows</th>
+                  <th class="text-right">Closing Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for acc in account_rows %}
+                <tr>
+                  <td><strong>{{ acc.name }}</strong></td>
+                  <td>{{ acc.type_display }}</td>
+                  <td class="text-right">&#8377;{{ acc.inflows|floatformat:2 }}</td>
+                  <td class="text-right">&#8377;{{ acc.outflows|floatformat:2 }}</td>
+                  <td class="text-right"><strong>&#8377;{{ acc.current_balance|floatformat:2 }}</strong></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% endif %}
+
+          </div>
+
+          <!-- Footer -->
+          <div class="footer">
+            <p style="margin: 0 0 6px 0;"><strong>{{ company_name }}</strong>{% if profile.address %} &middot; {{ profile.address }}{% endif %}</p>
+            {% if profile.phone1 or profile.email %}
+            <p style="margin: 0 0 6px 0;">Phone: {{ profile.phone1|default:"-" }} &middot; Email: {{ profile.email|default:"-" }}</p>
+            {% endif %}
+            <p style="margin: 10px 0 0 0; font-size: 11px; color: #94a3b8;">This automated daily summary report was generated by ZynDesk Service Desk Management System.</p>
+          </div>
+        </div>
+      </td>
+    </tr>
+  </table>
+</div>
+</body>
+</html>

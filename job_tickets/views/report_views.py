@@ -1552,3 +1552,72 @@ def daily_jobs_report(request, date_str, filter_type):
         'report_title': report_title,
     }
     return render(request, 'job_tickets/daily_jobs_report.html', context)
+
+
+@login_required
+@require_POST
+def email_daily_report_send_api(request):
+    if not request.user.is_staff:
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
+
+    access = get_staff_access(request.user)
+    if not (access.get('reports_financial') or access.get('reports_overview') or request.user.is_superuser):
+        return JsonResponse({'ok': False, 'error': 'Permission denied for financial reports.'}, status=403)
+
+    import json
+    try:
+        payload = json.loads(request.body.decode('utf-8') or '{}')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        payload = {}
+
+    target_date = (payload.get('date') or '').strip() or None
+    target_email = (payload.get('email') or '').strip() or None
+    current_workspace = getattr(request, 'current_workspace', None)
+
+    from ..utils.email_service import send_daily_email_report
+    result = send_daily_email_report(
+        target_date=target_date,
+        recipient_emails=target_email,
+        workspace=current_workspace,
+        is_automatic=False,
+    )
+    status_code = 200 if result.get('ok') else 400
+    return JsonResponse(result, status=status_code)
+
+
+@login_required
+@require_GET
+def email_daily_report_preview_api(request):
+    if not request.user.is_staff:
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
+
+    access = get_staff_access(request.user)
+    if not (access.get('reports_financial') or access.get('reports_overview') or request.user.is_superuser):
+        return JsonResponse({'ok': False, 'error': 'Permission denied for financial reports.'}, status=403)
+
+    target_date = (request.GET.get('date') or '').strip() or None
+    current_workspace = getattr(request, 'current_workspace', None)
+
+    from ..utils.email_service import render_daily_email_report
+    try:
+        html_content, text_content, context = render_daily_email_report(
+            target_date=target_date,
+            workspace=current_workspace,
+        )
+        return JsonResponse({
+            'ok': True,
+            'html': html_content,
+            'text': text_content,
+            'context': {
+                'company_name': context.get('company_name'),
+                'target_date_str': context.get('target_date_str'),
+                'target_date_iso': context.get('target_date_iso'),
+                'total_inflows': context.get('total_inflows'),
+                'total_expenses': context.get('total_expenses'),
+                'closing_cash': context.get('closing_cash'),
+                'total_liquid_balance': context.get('total_liquid_balance'),
+            },
+        })
+    except Exception as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+

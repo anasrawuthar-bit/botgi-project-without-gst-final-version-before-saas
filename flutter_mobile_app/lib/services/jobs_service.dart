@@ -1,10 +1,9 @@
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
-
 import '../config/app_config.dart';
 import '../models/job_detail.dart';
 import '../models/job_item.dart';
+import 'api_client.dart';
 import 'auth_service.dart';
 
 class JobsSummary {
@@ -137,21 +136,12 @@ class JobsService {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/')
         .replace(queryParameters: queryParams.isEmpty ? null : queryParams);
 
-    final response = await http.get(
+    final response = await _authService.apiClient.get(
       uri,
       headers: _authService.authHeaders(),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load jobs.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final jobsJson = body['jobs'];
     final jobs = jobsJson is List
@@ -178,27 +168,12 @@ class JobsService {
   }
 
   Future<JobDetail> fetchJobDetail(String jobCode) async {
-    final response = await http.get(
+    final response = await _authService.apiClient.get(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/'),
       headers: _authService.authHeaders(),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode == 403) {
-      throw Exception(
-        body['message'] ?? 'You are not allowed to access this job.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load job detail.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     final detail = JobDetail.fromJson(body);
     _jobDetailCache[jobCode] = detail;
     return detail;
@@ -213,26 +188,66 @@ class JobsService {
     if (answers != null) {
       payload['answers'] = answers;
     }
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/action/'),
       headers: _authService.authHeaders(),
       body: jsonEncode(payload),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Unable to perform action.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     invalidateJobsCache();
     _jobDetailCache.remove(jobCode);
     return (body['message'] ?? 'Action completed.').toString();
+  }
+
+  Future<String> updateJobTechnician({
+    required String jobCode,
+    String? status,
+    String? technicianNotes,
+    Map<String, dynamic>? answers,
+    Map<String, dynamic>? checklistAnswers,
+  }) async {
+    final payload = <String, dynamic>{};
+    if (status != null && status.isNotEmpty) {
+      payload['status'] = status;
+    }
+    if (technicianNotes != null) {
+      payload['technician_notes'] = technicianNotes;
+    }
+    final finalAnswers = answers ?? checklistAnswers;
+    if (finalAnswers != null) {
+      payload['answers'] = finalAnswers;
+      payload['checklist_answers'] = finalAnswers;
+    }
+
+    final response = await _authService.apiClient.post(
+      Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/technician-update/'),
+      headers: _authService.authHeaders(),
+      body: jsonEncode(payload),
+    );
+
+    final body = ApiClient.safeJsonDecode(response.body);
+    invalidateJobsCache();
+    _jobDetailCache.remove(jobCode);
+    return (body['message'] ?? 'Job updated successfully.').toString();
+  }
+
+  Future<String> requestSpecializedService({
+    required String jobCode,
+  }) async {
+    return performJobAction(
+      jobCode: jobCode,
+      action: 'request_specialized_service',
+    );
+  }
+
+  Future<String> returnJobToStaff({
+    required String jobCode,
+  }) async {
+    return performJobAction(
+      jobCode: jobCode,
+      action: 'return_to_staff',
+    );
   }
 
   Future<String> updateJobRack({
@@ -244,28 +259,13 @@ class JobsService {
       'rack_id': rackId,
       'rack_column': rackColumn,
     };
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/rack/'),
       headers: _authService.authHeaders(),
       body: jsonEncode(payload),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode == 403) {
-      throw Exception(
-        body['message'] ?? 'You do not have permission to update rack.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to update rack location.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     invalidateJobsCache();
     _jobDetailCache.remove(jobCode);
     return (body['message'] ?? 'Rack updated successfully.').toString();
@@ -275,23 +275,13 @@ class JobsService {
     required String jobCode,
     required String technicianNotes,
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/notes/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({'technician_notes': technicianNotes}),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Unable to update notes.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     invalidateJobsCache();
     _jobDetailCache.remove(jobCode);
     return (body['message'] ?? 'Notes saved.').toString();
@@ -304,7 +294,7 @@ class JobsService {
     required String serviceCharge,
     String salesInvoiceNumber = '',
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/service-lines/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({
@@ -315,17 +305,7 @@ class JobsService {
       }),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Unable to add service line.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     invalidateJobsCache();
     _jobDetailCache.remove(jobCode);
     return (body['message'] ?? 'Service line added.').toString();
@@ -339,7 +319,7 @@ class JobsService {
     required String serviceCharge,
     String salesInvoiceNumber = '',
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse(
         '${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/service-lines/$lineId/update/',
       ),
@@ -352,17 +332,7 @@ class JobsService {
       }),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Unable to update service line.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     invalidateJobsCache();
     _jobDetailCache.remove(jobCode);
     return (body['message'] ?? 'Service line updated.').toString();
@@ -372,24 +342,14 @@ class JobsService {
     required String jobCode,
     required int lineId,
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse(
         '${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/service-lines/$lineId/delete/',
       ),
       headers: _authService.authHeaders(),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Unable to delete service line.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     invalidateJobsCache();
     _jobDetailCache.remove(jobCode);
     return (body['message'] ?? 'Service line deleted.').toString();
@@ -399,40 +359,15 @@ class JobsService {
     required String jobCode,
     required Map<String, dynamic> answers,
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/jobs/$jobCode/checklist/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({'answers': answers}),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(
-        body['message'] ?? 'Session expired. Please login again.',
-      );
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Unable to save checklist.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     invalidateJobsCache();
     _jobDetailCache.remove(jobCode);
     return (body['message'] ?? 'Checklist saved successfully.').toString();
-  }
-
-  Map<String, dynamic> _safeJsonDecode(String rawBody) {
-    if (rawBody.isEmpty) {
-      return {};
-    }
-    try {
-      final decoded = jsonDecode(rawBody);
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
-      }
-    } catch (_) {
-      // Ignore decode errors and return fallback object.
-    }
-    return {};
   }
 }

@@ -88,7 +88,7 @@ def sync_historical_contacts(request):
     Scans past JobTickets and InventoryParties and aggregates any missing
     customers into the Client directory.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -169,7 +169,7 @@ def export_clients_vcf(request):
     Exports workspace clients to standard vCard 3.0 (.vcf) format for 1-click
     import into Google Contacts, Apple iCloud, and Android phone address books.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -199,7 +199,7 @@ def export_clients_csv(request):
     """
     Exports workspace clients with financial balances and job counts to CSV.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -268,7 +268,7 @@ def update_client_selection_api(request):
     Saves and updates selected clients in the session so selection persists
     across tabs, filters, and searches.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -323,7 +323,7 @@ def preview_bulk_campaign_view(request):
     AJAX endpoint to preview the message with dynamic tags and Spintax,
     plus calculate recipient count and estimated anti-ban duration.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -387,7 +387,7 @@ def create_bulk_campaign_view(request):
     Creates a new bulk campaign, populates MessageQueue, and kicks off
     the paced anti-ban background dispatcher.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -443,7 +443,7 @@ def bulk_campaign_status_api(request, campaign_id: int):
     """
     Polling endpoint returning live progress of a bulk messaging campaign.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -476,7 +476,7 @@ def bulk_campaign_pause_api(request, campaign_id: int):
     """
     Allows user to pause, resume, or cancel a campaign.
     """
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 

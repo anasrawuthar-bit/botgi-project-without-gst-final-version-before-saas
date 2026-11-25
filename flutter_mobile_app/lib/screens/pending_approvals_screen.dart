@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/management_models.dart';
 import '../services/management_service.dart';
-import '../theme/app_colors.dart';
+import '../widgets/app_error_view.dart';
+import '../widgets/app_snackbar.dart';
 import '../widgets/app_surface_card.dart';
 
 class PendingApprovalsScreen extends StatefulWidget {
@@ -95,18 +96,13 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      AppSnackbar.showSuccess(context, message);
       await _reload();
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.warningFg,
-          content: Text(error.toString().replaceFirst('Exception: ', '')),
-        ),
-      );
+      AppSnackbar.showError(context, error);
     } finally {
       if (mounted) {
         setState(() {
@@ -129,22 +125,9 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
             }
 
             if (snapshot.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        snapshot.error.toString().replaceFirst('Exception: ', ''),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppColors.warningFg),
-                      ),
-                      const SizedBox(height: 10),
-                      FilledButton(onPressed: _reload, child: const Text('Retry')),
-                    ],
-                  ),
-                ),
+              return AppErrorView(
+                error: snapshot.error,
+                onRetry: _reload,
               );
             }
 

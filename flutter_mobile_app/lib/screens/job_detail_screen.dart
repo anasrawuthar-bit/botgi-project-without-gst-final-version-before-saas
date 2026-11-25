@@ -6,6 +6,9 @@ import '../models/job_detail.dart';
 import '../services/jobs_service.dart';
 import '../services/tasks_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_exceptions.dart';
+import '../widgets/app_error_view.dart';
+import '../widgets/app_snackbar.dart';
 import '../widgets/app_surface_card.dart';
 import '../widgets/priority_badge.dart';
 import '../widgets/status_pill.dart';
@@ -85,7 +88,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       if (mounted) {
         setState(() {
           _isBackgroundSyncing = false;
-          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _errorMessage = AppException.getDisplayMessage(e);
         });
       }
     }
@@ -121,25 +124,18 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
     _checklistInitialized = true;
   }
 
-  void _showError(String message) {
+  void _showError(dynamic error) {
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.warningFg,
-        content: Text(message),
-      ),
-    );
+    AppSnackbar.showError(context, error);
   }
 
   void _showInfo(String message) {
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    AppSnackbar.showSuccess(context, message);
   }
 
   Future<void> _refresh() async {
@@ -219,6 +215,448 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
     _showInfo('$label copied to clipboard');
   }
 
+  Future<bool> _showSpecializedServiceConfirmation(JobDetail? detail) async {
+    final curDetail = detail ?? _currentDetail;
+    final code = curDetail?.jobCode ?? widget.jobCode;
+    final client = curDetail?.customerName.trim().isNotEmpty == true
+        ? curDetail!.customerName
+        : 'Customer';
+    final device = [
+      curDetail?.deviceBrand ?? '',
+      (curDetail?.deviceModel ?? '').isNotEmpty
+          ? curDetail!.deviceModel
+          : (curDetail?.deviceType ?? ''),
+    ].where((s) => s.trim().isNotEmpty).join(' ');
+
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        elevation: 6,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Header band with badge icon
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 20),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFEF3C7),
+                  border: Border(
+                    bottom: BorderSide(color: Color(0xFFFDE68A)),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFFD97706).withValues(alpha: 0.18),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.local_shipping_rounded,
+                        color: Color(0xFFD97706),
+                        size: 30,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Specialized Service',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF92400E),
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Outsource Job #$code to Vendor',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Content Body
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Device info box
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF3B82F6),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '#$code',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                client,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (device.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              device,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1E293B),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Notice box
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Icon(Icons.info_outline_rounded, size: 18, color: Color(0xFFD97706)),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Outsource this job to an external vendor for specialized / component-level service. Status will be locked while with the vendor.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Color(0xFF78350F),
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Action buttons
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.of(ctx).pop(false),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: const Text(
+                              'Cancel',
+                              style: TextStyle(
+                                color: Color(0xFF475569),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () => Navigator.of(ctx).pop(true),
+                            icon: const Icon(Icons.send_rounded, size: 16),
+                            label: const Text(
+                              'Send to Vendor',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFD97706),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              elevation: 1,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return result == true;
+  }
+
+  Future<bool> _showReturnedConfirmation(JobDetail? detail) async {
+    final curDetail = detail ?? _currentDetail;
+    final code = curDetail?.jobCode ?? widget.jobCode;
+    final client = curDetail?.customerName.trim().isNotEmpty == true
+        ? curDetail!.customerName
+        : 'Customer';
+    final device = [
+      curDetail?.deviceBrand ?? '',
+      (curDetail?.deviceModel ?? '').isNotEmpty
+          ? curDetail!.deviceModel
+          : (curDetail?.deviceType ?? ''),
+    ].where((s) => s.trim().isNotEmpty).join(' ');
+
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        elevation: 6,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Header band with badge icon
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 20),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFEE2E2),
+                  border: Border(
+                    bottom: BorderSide(color: Color(0xFFFECACA)),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFFDC2626).withValues(alpha: 0.18),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.assignment_return_rounded,
+                        color: Color(0xFFDC2626),
+                        size: 30,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Mark as Returned?',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF991B1B),
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Unrepaired / Customer Rejected (#$code)',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFFB91C1C),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Content Body
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Device info box
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF3B82F6),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '#$code',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                client,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (device.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              device,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1E293B),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Warning Notice
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFECACA)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Icon(Icons.warning_amber_rounded, size: 18, color: Color(0xFFDC2626)),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Mark this device as returned without repair or customer rejected? This will set status to Returned and close active tracking.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Color(0xFF7F1D1D),
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Action buttons
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.of(ctx).pop(false),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: const Text(
+                              'Cancel',
+                              style: TextStyle(
+                                color: Color(0xFF475569),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () => Navigator.of(ctx).pop(true),
+                            icon: const Icon(Icons.undo_rounded, size: 16),
+                            label: const Text(
+                              'Mark Returned',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFDC2626),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              elevation: 1,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return result == true;
+  }
+
   Future<void> _runAction(JobActionOption action, {JobDetail? detail}) async {
     // If completing the job, validate required checklist fields locally first
     if (action.key == 'complete' && detail != null && detail.checklistSchema.isNotEmpty) {
@@ -245,6 +683,14 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       }
     }
 
+    if (action.key == 'request_specialized_service') {
+      final confirmed = await _showSpecializedServiceConfirmation(detail ?? _currentDetail);
+      if (!confirmed) return;
+    } else if (action.key == 'mark_returned') {
+      final confirmed = await _showReturnedConfirmation(detail ?? _currentDetail);
+      if (!confirmed) return;
+    }
+
     setState(() {
       _isActionBusy = true;
     });
@@ -257,7 +703,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       _showInfo(message);
       await _refresh();
     } catch (error) {
-      _showError(error.toString().replaceFirst('Exception: ', ''));
+      _showError(error);
     } finally {
       if (mounted) {
         setState(() {
@@ -278,55 +724,305 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Workflow Actions',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ...actions.map((act) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.tonalIcon(
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          _runAction(act, detail: detail);
-                        },
-                        icon: const Icon(Icons.bolt_rounded, size: 20),
-                        label: Text(act.label),
-                        style: FilledButton.styleFrom(
-                          alignment: Alignment.centerLeft,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Workflow Actions',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (detail.status != 'Returned' && detail.canChangeStatus && detail.statusChoices.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            _openChangeStatusSheet(detail);
+                          },
+                          icon: const Icon(Icons.sync_alt_rounded, size: 20),
+                          label: Text('Change Status (${detail.statusDisplay})'),
+                          style: FilledButton.styleFrom(
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  );
-                }),
-              ],
+                  ...actions.map((act) {
+                    IconData actIcon = Icons.bolt_rounded;
+                    if (act.key == 'request_specialized_service') {
+                      actIcon = Icons.local_shipping_outlined;
+                    } else if (act.key == 'mark_returned') {
+                      actIcon = Icons.cancel_outlined;
+                    } else if (act.key == 'under_inspection') {
+                      actIcon = Icons.search_rounded;
+                    } else if (act.key == 'complete') {
+                      actIcon = Icons.check_circle_outline_rounded;
+                    }
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            _runAction(act, detail: detail);
+                          },
+                          icon: Icon(actIcon, size: 20),
+                          label: Text(act.label),
+                          style: FilledButton.styleFrom(
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                  if (detail.canRequestSpecializedService &&
+                      detail.status != 'Specialized Service' &&
+                      !actions.any((a) => a.key == 'request_specialized_service'))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            _runAction(
+                              JobActionOption(
+                                key: 'request_specialized_service',
+                                label: 'Request Specialized Service',
+                              ),
+                              detail: detail,
+                            );
+                          },
+                          icon: const Icon(Icons.local_shipping_outlined, size: 20),
+                          label: const Text('Request Specialized Service'),
+                          style: FilledButton.styleFrom(
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         );
       },
     );
+  }
+
+  void _openChangeStatusSheet(JobDetail detail) {
+    if (detail.status == 'Returned') {
+      _showInfo('This job is marked as Returned. Status changes are permanently locked.');
+      return;
+    }
+    final choices = detail.statusChoices;
+    if (choices.isEmpty) {
+      _showInfo('Status changes are locked for this job.');
+      return;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Update Job Status',
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                          Text(
+                            'Current: ${detail.statusDisplay}',
+                            style: const TextStyle(fontSize: 12, color: AppColors.ink500),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ...choices.map((choice) {
+                    final isCurrent = choice.value == detail.status;
+                    final isReturned = choice.value == 'Returned';
+                    final isCompleted = choice.value == 'Completed';
+
+                    IconData icon;
+                    Color iconColor;
+                    if (choice.value == 'Under Inspection') {
+                      icon = Icons.search_rounded;
+                      iconColor = Colors.cyan.shade700;
+                    } else if (choice.value == 'Repairing') {
+                      icon = Icons.build_circle_outlined;
+                      iconColor = AppColors.primary;
+                    } else if (isReturned) {
+                      icon = Icons.assignment_return_outlined;
+                      iconColor = const Color(0xFFD97706);
+                    } else if (isCompleted) {
+                      icon = Icons.check_circle_outline_rounded;
+                      iconColor = const Color(0xFF16A34A);
+                    } else {
+                      icon = Icons.hourglass_empty_rounded;
+                      iconColor = AppColors.ink700;
+                    }
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: isCurrent
+                              ? null
+                              : () {
+                                  Navigator.of(context).pop();
+                                  _applyStatusChange(detail, choice.value);
+                                },
+                          icon: Icon(icon, size: 20, color: isCurrent ? AppColors.ink500 : iconColor),
+                          label: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  choice.label,
+                                  style: TextStyle(
+                                    fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w600,
+                                    color: isCurrent ? AppColors.ink500 : AppColors.ink900,
+                                  ),
+                                ),
+                              ),
+                              if (isCurrent)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFE2E8F0),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Text('Current', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                                ),
+                            ],
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                            side: BorderSide(
+                              color: isCurrent ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0),
+                            ),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _applyStatusChange(JobDetail detail, String targetStatus) async {
+    if (targetStatus == 'Completed' && detail.checklistSchema.isNotEmpty) {
+      final missingRequired = <String>[];
+      for (final field in detail.checklistSchema) {
+        if (!field.required) continue;
+        final val = _checklistAnswers[field.key];
+        if (field.type == 'checkbox') {
+          if (val != true && val != 'true' && val != 1) {
+            missingRequired.add(field.label);
+          }
+        } else {
+          if (val == null || val.toString().trim().isEmpty) {
+            missingRequired.add(field.label);
+          }
+        }
+      }
+
+      if (missingRequired.isNotEmpty) {
+        _showError(
+          'Please complete required checklist tests before marking Completed: ${missingRequired.take(3).join(', ')}${missingRequired.length > 3 ? '...' : ''}',
+        );
+        return;
+      }
+    }
+
+    if (targetStatus == 'Specialized Service') {
+      final confirmed = await _showSpecializedServiceConfirmation(detail);
+      if (!confirmed) return;
+    } else if (targetStatus == 'Returned') {
+      final confirmed = await _showReturnedConfirmation(detail);
+      if (!confirmed) return;
+    }
+
+    setState(() {
+      _isActionBusy = true;
+    });
+
+    try {
+      final message = await widget.jobsService.updateJobTechnician(
+        jobCode: widget.jobCode,
+        status: targetStatus,
+        checklistAnswers: targetStatus == 'Completed' ? _checklistAnswers : null,
+      );
+      _showInfo(message);
+      await _refresh();
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isActionBusy = false;
+        });
+      }
+    }
   }
 
   Future<void> _saveNotes(JobDetail detail) async {
@@ -350,7 +1046,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       });
       await _refresh();
     } catch (error) {
-      _showError(error.toString().replaceFirst('Exception: ', ''));
+      _showError(error);
     } finally {
       if (mounted) {
         setState(() {
@@ -375,7 +1071,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       _showInfo(message);
       await _refresh();
     } catch (error) {
-      _showError(error.toString().replaceFirst('Exception: ', ''));
+      _showError(error);
     } finally {
       if (mounted) {
         setState(() {
@@ -419,7 +1115,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       _showInfo(message);
       await _refresh();
     } catch (error) {
-      _showError(error.toString().replaceFirst('Exception: ', ''));
+      _showError(error);
     } finally {
       if (mounted) {
         setState(() {
@@ -463,7 +1159,7 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
       _showInfo(message);
       await _refresh();
     } catch (error) {
-      _showError(error.toString().replaceFirst('Exception: ', ''));
+      _showError(error);
     } finally {
       if (mounted) {
         setState(() {
@@ -530,25 +1226,9 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
   }
 
   Widget _buildErrorView(String msg) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              msg,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.warningFg),
-            ),
-            const SizedBox(height: 10),
-            FilledButton(
-              onPressed: _refresh,
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      ),
+    return AppErrorView(
+      error: msg,
+      onRetry: _refresh,
     );
   }
 
@@ -593,6 +1273,9 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
   Widget _buildDetailContent(JobDetail detail) {
     final isJobFinished = const {'Completed', 'Ready for Pickup', 'Closed'}
         .contains(detail.status);
+    final isJobReturned = detail.status == 'Returned';
+    final isSpecializedService = detail.status == 'Specialized Service' ||
+        (detail.specializedService != null && detail.specializedService!.exists);
 
     return Stack(
       children: [
@@ -607,9 +1290,21 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
             ),
             children: [
               _buildHeroCard(detail),
+              if (isJobReturned) ...[
+                const SizedBox(height: 12),
+                _buildReturnedHeroBanner(detail),
+              ],
               if (isJobFinished) ...[
                 const SizedBox(height: 12),
                 _buildCompletedHeroBanner(detail),
+              ],
+              if (isSpecializedService || (detail.canRequestSpecializedService && !isJobFinished)) ...[
+                const SizedBox(height: 12),
+                _buildSpecializedServiceCard(detail),
+              ],
+              if (detail.photos.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _buildDevicePhotosCard(detail),
               ],
               const SizedBox(height: 12),
               _buildDeviceStorageCard(detail),
@@ -617,7 +1312,10 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
               _buildReportedIssueCard(detail),
               if (detail.checklistSchema.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                _buildChecklistCard(detail),
+                if (isJobFinished || isJobReturned || (isSpecializedService && !(detail.specializedService?.isReturned ?? false)))
+                  _buildCompletedChecklistCard(detail)
+                else
+                  _buildChecklistCard(detail),
               ],
               const SizedBox(height: 12),
               _buildTasksCard(detail),
@@ -701,7 +1399,22 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              StatusPill(status: detail.statusDisplay),
+              InkWell(
+                onTap: (detail.status != 'Returned' && detail.canChangeStatus && detail.statusChoices.isNotEmpty && !_isBusy)
+                    ? () => _openChangeStatusSheet(detail)
+                    : null,
+                borderRadius: BorderRadius.circular(12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StatusPill(status: detail.statusDisplay),
+                    if (detail.status != 'Returned' && detail.canChangeStatus && detail.statusChoices.isNotEmpty) ...[
+                      const SizedBox(width: 4),
+                      const Icon(Icons.edit_note_rounded, size: 16, color: AppColors.primary),
+                    ],
+                  ],
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1621,6 +2334,544 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
     );
   }
 
+  Widget _buildReturnedHeroBanner(JobDetail detail) {
+    return AppSurfaceCard(
+      padding: const EdgeInsets.all(14),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFFDE68A)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFEF3C7),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.assignment_return_outlined,
+                    color: Color(0xFFD97706),
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Device Marked as Returned',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        'Returned without repair / customer cancelled. Placed for customer return collection.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFFB45309),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.lock_rounded, size: 12, color: Color(0xFFDC2626)),
+                            SizedBox(width: 4),
+                            Text(
+                              'Status Locked: No further changes permitted',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFDC2626),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                if (detail.assignedTo.isNotEmpty)
+                  Text(
+                    'Technician: ${detail.assignedTo}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.ink900,
+                    ),
+                  ),
+                Text(
+                  'Updated: ${detail.updatedAt}',
+                  style: const TextStyle(fontSize: 11, color: AppColors.ink500),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSpecializedServiceCard(JobDetail detail) {
+    final spec = detail.specializedService;
+    final isWithVendor = detail.status == 'Specialized Service';
+    final isReturnedFromVendor = spec?.isReturned == true;
+    final canRequest = detail.canRequestSpecializedService && !isWithVendor;
+
+    final Color bgColor = isWithVendor
+        ? const Color(0xFFFFFBEB)
+        : (isReturnedFromVendor ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC));
+    final Color borderColor = isWithVendor
+        ? const Color(0xFFFDE68A)
+        : (isReturnedFromVendor ? const Color(0xFF86EFAC) : const Color(0xFFE2E8F0));
+    final Color iconColor = isWithVendor
+        ? const Color(0xFFD97706)
+        : (isReturnedFromVendor ? const Color(0xFF16A34A) : AppColors.primary);
+
+    return AppSurfaceCard(
+      padding: const EdgeInsets.all(14),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: borderColor),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: iconColor.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isWithVendor
+                        ? Icons.local_shipping_outlined
+                        : (isReturnedFromVendor
+                            ? Icons.verified_outlined
+                            : Icons.handshake_outlined),
+                    color: iconColor,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isWithVendor
+                            ? 'Specialized Service (With Vendor)'
+                            : (isReturnedFromVendor
+                                ? 'Specialized Service (Returned)'
+                                : 'Specialized Vendor Service'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          color: isWithVendor
+                              ? const Color(0xFF92400E)
+                              : (isReturnedFromVendor
+                                  ? const Color(0xFF166534)
+                                  : AppColors.ink900),
+                        ),
+                      ),
+                      Text(
+                        isWithVendor
+                            ? 'Device outsourced to external specialist'
+                            : (isReturnedFromVendor
+                                ? 'Device returned from vendor to workshop'
+                                : 'Component-level or vendor outsourcing'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: isWithVendor
+                              ? const Color(0xFFB45309)
+                              : (isReturnedFromVendor
+                                  ? const Color(0xFF15803D)
+                                  : AppColors.ink500),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isWithVendor
+                        ? const Color(0xFFFEF3C7)
+                        : (isReturnedFromVendor
+                            ? const Color(0xFFDCFCE7)
+                            : const Color(0xFFE2E8F0)),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    isWithVendor
+                        ? 'With Vendor'
+                        : (isReturnedFromVendor ? 'Returned' : 'Available'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: isWithVendor
+                          ? const Color(0xFFB45309)
+                          : (isReturnedFromVendor
+                              ? const Color(0xFF16A34A)
+                              : AppColors.ink700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (isWithVendor) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (spec != null && spec.vendorName.isNotEmpty)
+                      Row(
+                        children: [
+                          const Icon(Icons.storefront_outlined, size: 14, color: Color(0xFFB45309)),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Vendor: ${spec.vendorName}',
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF78350F)),
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Status & billing are locked while device is with vendor. Contact front desk or staff once the unit is received back.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF92400E)),
+                    ),
+                    if (spec != null && spec.notes.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Outsource Notes: ${spec.notes}',
+                        style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ] else if (isReturnedFromVendor && spec != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFBBF7D0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (spec.vendorName.isNotEmpty)
+                      Row(
+                        children: [
+                          const Icon(Icons.storefront_outlined, size: 14, color: Color(0xFF15803D)),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Vendor: ${spec.vendorName}',
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF14532D)),
+                          ),
+                        ],
+                      ),
+                    if (spec.vendorBillNumber.isNotEmpty || spec.returnedDate.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          if (spec.vendorBillNumber.isNotEmpty)
+                            Text('Bill: ${spec.vendorBillNumber}  ', style: const TextStyle(fontSize: 11, color: AppColors.ink700)),
+                          if (spec.returnedDate.isNotEmpty)
+                            Text('Returned: ${spec.returnedDate}', style: const TextStyle(fontSize: 11, color: AppColors.ink700)),
+                        ],
+                      ),
+                    ],
+                    if (spec.cost.isNotEmpty && spec.cost != '0.00' && spec.cost != '0') ...[
+                      const SizedBox(height: 2),
+                      Text('Vendor Cost: Rs ${spec.cost}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF15803D))),
+                    ],
+                    if (spec.notes.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text('Notes: ${spec.notes}', style: const TextStyle(fontSize: 11, color: AppColors.ink500)),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            if (canRequest) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _isBusy
+                      ? null
+                      : () => _runAction(
+                            JobActionOption(
+                              key: 'request_specialized_service',
+                              label: 'Request Specialized Service',
+                            ),
+                            detail: detail,
+                          ),
+                  icon: const Icon(Icons.local_shipping_outlined, size: 16),
+                  label: const Text('Request Specialized Service'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB45309),
+                    side: const BorderSide(color: Color(0xFFFDE68A)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDevicePhotosCard(JobDetail detail) {
+    final photos = detail.photos;
+    if (photos.isEmpty) return const SizedBox.shrink();
+
+    final authHeaders = widget.jobsService.authService.authHeaders();
+
+    return AppSurfaceCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppColors.primarySoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.camera_alt_outlined,
+                      size: 18,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'INTAKE PHOTOS (${photos.length})',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primary,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ],
+              ),
+              const Text(
+                'Tap to preview',
+                style: TextStyle(fontSize: 11, color: AppColors.ink500),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 90,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: photos.length,
+              separatorBuilder: (context, index) => const SizedBox(width: 10),
+              itemBuilder: (context, index) {
+                final photo = photos[index];
+                return InkWell(
+                  onTap: () => _showPhotoPreviewDialog(photo, index + 1, photos.length),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    width: 90,
+                    height: 90,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      color: const Color(0xFFF8FAFC),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.network(
+                          photo.url,
+                          headers: authHeaders,
+                          fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) {
+                            return const Center(
+                              child: Icon(Icons.broken_image_outlined, size: 28, color: AppColors.ink500),
+                            );
+                          },
+                          loadingBuilder: (context, child, loadingProgress) {
+                            if (loadingProgress == null) return child;
+                            return const Center(
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            );
+                          },
+                        ),
+                        Positioned(
+                          bottom: 0,
+                          right: 0,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                            decoration: const BoxDecoration(
+                              color: Color(0xCC000000),
+                              borderRadius: BorderRadius.only(topLeft: Radius.circular(6)),
+                            ),
+                            child: Text(
+                              '#${index + 1}',
+                              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPhotoPreviewDialog(JobPhotoItem photo, int current, int total) {
+    final authHeaders = widget.jobsService.authService.authHeaders();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    color: const Color(0xFF1E293B),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            photo.name.isNotEmpty ? photo.name : 'Intake Photo ($current of $total)',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.white, size: 20),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.65,
+                    ),
+                    child: InteractiveViewer(
+                      child: Image.network(
+                        photo.url,
+                        headers: authHeaders,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) {
+                          return Container(
+                            height: 200,
+                            color: const Color(0xFFF1F5F9),
+                            alignment: Alignment.center,
+                            child: const Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.broken_image_outlined, size: 48, color: AppColors.ink500),
+                                SizedBox(height: 8),
+                                Text('Unable to load photo', style: TextStyle(color: AppColors.ink500)),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  if (photo.uploadedAt.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      child: Text(
+                        'Uploaded: ${photo.uploadedAt}',
+                        style: const TextStyle(fontSize: 12, color: AppColors.ink500),
+                        textAlign: TextAlign.right,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildTasksCard(JobDetail detail) {
     final tasks = detail.tasks;
     final legacyTask = detail.taskAssignment;
@@ -2120,6 +3371,9 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
   }
 
   Widget _buildStickyActionBar(JobDetail detail) {
+    if (detail.status == 'Returned') {
+      return const SizedBox.shrink();
+    }
     final actions = detail.availableActions;
     if (actions.isEmpty) {
       return const SizedBox.shrink();
@@ -2289,7 +3543,6 @@ class _ServiceLineEditorSheetState extends State<_ServiceLineEditorSheet> {
   late final TextEditingController _descriptionController;
   late final TextEditingController _partCostController;
   late final TextEditingController _serviceChargeController;
-  late final TextEditingController _invoiceController;
 
   @override
   void initState() {
@@ -2302,9 +3555,6 @@ class _ServiceLineEditorSheetState extends State<_ServiceLineEditorSheet> {
     _serviceChargeController = TextEditingController(
       text: initial?.serviceCharge ?? '0',
     );
-    _invoiceController = TextEditingController(
-      text: initial?.salesInvoiceNumber ?? '',
-    );
   }
 
   @override
@@ -2312,7 +3562,6 @@ class _ServiceLineEditorSheetState extends State<_ServiceLineEditorSheet> {
     _descriptionController.dispose();
     _partCostController.dispose();
     _serviceChargeController.dispose();
-    _invoiceController.dispose();
     super.dispose();
   }
 
@@ -2340,7 +3589,7 @@ class _ServiceLineEditorSheetState extends State<_ServiceLineEditorSheet> {
         serviceCharge: _serviceChargeController.text.trim().isEmpty
             ? '0'
             : _serviceChargeController.text.trim(),
-        salesInvoiceNumber: _invoiceController.text.trim(),
+        salesInvoiceNumber: widget.initialLine?.salesInvoiceNumber ?? '',
       ),
     );
   }
@@ -2405,13 +3654,6 @@ class _ServiceLineEditorSheetState extends State<_ServiceLineEditorSheet> {
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _invoiceController,
-                decoration: const InputDecoration(
-                  labelText: 'Sales Invoice Number (Optional)',
-                ),
               ),
               const SizedBox(height: 14),
               SizedBox(
@@ -2484,22 +3726,12 @@ class _ChangeRackSheetState extends State<_ChangeRackSheet> {
         rackColumn: _selectedColumn,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF10B981),
-            content: Text(msg),
-          ),
-        );
+        AppSnackbar.showSuccess(context, msg);
         Navigator.of(context).pop(true);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.warningFg,
-            content: Text(e.toString().replaceFirst('Exception: ', '')),
-          ),
-        );
+        AppSnackbar.showError(context, e);
       }
     } finally {
       if (mounted) {

@@ -1,19 +1,27 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/job_item.dart';
 import '../models/task_model.dart';
 import '../services/auth_service.dart';
 import '../services/jobs_service.dart';
+import '../services/live_sync_service.dart';
 import '../services/management_service.dart';
 import '../services/tasks_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_exceptions.dart';
+import '../widgets/app_error_view.dart';
+import '../widgets/app_snackbar.dart';
 import '../widgets/app_surface_card.dart';
 import '../widgets/status_pill.dart';
 import 'client_management_screen.dart';
+import 'change_password_screen.dart';
 import 'feedback_screen.dart';
 import 'job_detail_screen.dart';
 import 'pending_approvals_screen.dart';
 import 'product_management_screen.dart';
+import 'profile_screen.dart';
 import 'reports_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -24,7 +32,9 @@ class DashboardScreen extends StatefulWidget {
     required this.managementService,
     this.tasksService,
     this.onNavigateToTasks,
+    this.onNavigateToChat,
     this.onNavigateToJobs,
+    this.onLogout,
   });
 
   final AuthService authService;
@@ -32,7 +42,9 @@ class DashboardScreen extends StatefulWidget {
   final ManagementService managementService;
   final TasksService? tasksService;
   final VoidCallback? onNavigateToTasks;
+  final VoidCallback? onNavigateToChat;
   final void Function({String? scope, String? preset})? onNavigateToJobs;
+  final Future<void> Function()? onLogout;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -44,6 +56,8 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
   int _pendingApprovalsCount = 0;
   bool _isSyncing = false;
   String? _errorMessage;
+  Object? _lastError;
+  StreamSubscription<void>? _syncSub;
 
   @override
   bool get wantKeepAlive => true;
@@ -58,6 +72,15 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
     }
 
     _refresh(silent: _jobs != null);
+    _syncSub = LiveSyncService.instance.onTick.listen((_) {
+      if (mounted) _refresh(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _syncSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadTaskMetrics() async {
@@ -83,18 +106,42 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
     } catch (_) {}
   }
 
+  void _confirmLogout() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Log Out'),
+        content: const Text('Are you sure you want to log out of your technician account?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              if (widget.onLogout != null) {
+                widget.onLogout!();
+              }
+            },
+            child: const Text('Log Out'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _refresh({bool silent = false}) async {
-    if (!silent && _jobs == null) {
+    final startedAt = DateTime.now();
+    if (!silent) {
       setState(() {
         _isSyncing = true;
-        _errorMessage = null;
+        if (_jobs == null) {
+          _errorMessage = null;
+          _lastError = null;
+        }
       });
-    } else {
-      if (mounted) {
-        setState(() {
-          _isSyncing = true;
-        });
-      }
     }
 
     try {
@@ -104,16 +151,28 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
           _jobs = jobs;
           _isSyncing = false;
           _errorMessage = null;
+          _lastError = null;
         });
       }
     } catch (e) {
+      if (!silent && _jobs == null) {
+        final elapsedMs = DateTime.now().difference(startedAt).inMilliseconds;
+        if (elapsedMs < 750) {
+          await Future.delayed(Duration(milliseconds: 750 - elapsedMs));
+        }
+      }
       if (mounted) {
+        final errorMsg = AppException.getDisplayMessage(e);
         setState(() {
           _isSyncing = false;
           if (_jobs == null) {
-            _errorMessage = e.toString().replaceFirst('Exception: ', '');
+            _errorMessage = errorMsg;
+            _lastError = e;
           }
         });
+        if (!silent && _jobs != null) {
+          AppSnackbar.showWarning(context, 'Unable to sync dashboard: $errorMsg');
+        }
       }
     }
 
@@ -123,54 +182,202 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
     ]);
   }
 
-  Widget _buildDashboardSkeleton(String username, String role) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+  Widget _buildHeaderRow(BuildContext context, String username, String role) {
+    final displayUser = username.isNotEmpty ? username : 'Technician';
+    final displayRole = role.isNotEmpty ? role : 'TECHNICIAN';
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Welcome, $username', style: Theme.of(context).textTheme.headlineSmall),
-                const SizedBox(height: 2),
-                Text('Role: $role'),
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Container(
-          height: 100,
-          decoration: BoxDecoration(
-            color: Colors.grey.shade100,
-            borderRadius: BorderRadius.circular(16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Welcome, $displayUser',
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text('Role: $displayRole', style: TextStyle(color: Colors.grey.shade600)),
+            ],
           ),
         ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Expanded(
-              child: Container(
-                height: 70,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(14),
-                ),
+        const SizedBox(width: 8),
+        Container(
+          width: 44,
+          height: 44,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.grey.shade200),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.asset(
+              'assets/images/logo.png',
+              fit: BoxFit.contain,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.more_vert_rounded),
+          tooltip: 'Options',
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          onSelected: (value) async {
+            switch (value) {
+              case 'profile':
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ProfileScreen(
+                      authService: widget.authService,
+                      onLogout: widget.onLogout ?? () async {},
+                    ),
+                  ),
+                );
+                break;
+              case 'change_password':
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ChangePasswordScreen(
+                      authService: widget.authService,
+                    ),
+                  ),
+                );
+                break;
+              case 'logout':
+                _confirmLogout();
+                break;
+            }
+          },
+          itemBuilder: (context) => [
+            const PopupMenuItem(
+              value: 'profile',
+              child: Row(
+                children: [
+                  Icon(Icons.person_outline_rounded, size: 20),
+                  SizedBox(width: 10),
+                  Text('Profile'),
+                ],
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Container(
-                height: 70,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(14),
-                ),
+            const PopupMenuItem(
+              value: 'change_password',
+              child: Row(
+                children: [
+                  Icon(Icons.lock_outline_rounded, size: 20),
+                  SizedBox(width: 10),
+                  Text('Change Password'),
+                ],
+              ),
+            ),
+            const PopupMenuDivider(),
+            const PopupMenuItem(
+              value: 'logout',
+              child: Row(
+                children: [
+                  Icon(Icons.logout_rounded, size: 20, color: Colors.red),
+                  SizedBox(width: 10),
+                  Text('Log Out', style: TextStyle(color: Colors.red)),
+                ],
               ),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDashboardSkeleton(String username, String role) {
+    return Column(
+      children: [
+        const LinearProgressIndicator(
+          minHeight: 2.5,
+          backgroundColor: Colors.transparent,
+          valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            children: [
+              _buildHeaderRow(context, username, role),
+              const SizedBox(height: 16),
+              AppSurfaceCard(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: AppColors.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Connecting to server & loading workspace data...',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.blueGrey.shade700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                height: 92,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                height: 76,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      height: 74,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Container(
+                      height: 74,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -191,9 +398,20 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
 
     if (_jobs == null && _errorMessage != null) {
       return SafeArea(
-        child: _ErrorBlock(
-          message: _errorMessage!,
-          onRetry: () => _refresh(),
+        child: RefreshIndicator(
+          onRefresh: () => _refresh(),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              _buildHeaderRow(context, username, role),
+              const SizedBox(height: 28),
+              AppErrorView(
+                error: _lastError ?? _errorMessage,
+                onRetry: () => _refresh(),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -219,48 +437,7 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Welcome, $username',
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text('Role: $role', style: TextStyle(color: Colors.grey.shade600)),
-                      ],
-                    ),
-                    Container(
-                      width: 44,
-                      height: 44,
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade200),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.04),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.asset(
-                          'assets/images/logo.png',
-                          fit: BoxFit.contain,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                _buildHeaderRow(context, username, role),
                 const SizedBox(height: 16),
                 if (!isTechnician) ...[
                   _RevenueCard(amount: revenue),
@@ -270,6 +447,10 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
                 _DirectivesSummaryCard(
                   metrics: _taskMetrics,
                   onTap: widget.onNavigateToTasks,
+                ),
+                const SizedBox(height: 12),
+                _TeamChatShortcutCard(
+                  onTap: widget.onNavigateToChat,
                 ),
                 if (isTechnician) ...[
                   const SizedBox(height: 12),
@@ -736,33 +917,6 @@ class _RevenueCard extends StatelessWidget {
   }
 }
 
-class _ErrorBlock extends StatelessWidget {
-  const _ErrorBlock({required this.message, required this.onRetry});
-
-  final String message;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.warningFg),
-            ),
-            const SizedBox(height: 10),
-            FilledButton(onPressed: onRetry, child: const Text('Retry')),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 class _DirectivesSummaryCard extends StatelessWidget {
   const _DirectivesSummaryCard({
@@ -843,6 +997,75 @@ class _DirectivesSummaryCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     '${metrics.active} active tasks • ${metrics.inProgress} in progress',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Colors.grey),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TeamChatShortcutCard extends StatelessWidget {
+  const _TeamChatShortcutCard({this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: Colors.grey.shade200,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.forum_rounded,
+                color: Color(0xFF2563EB),
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Team Workplace Chat',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Group discussions & direct messages',
                     style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
                 ],

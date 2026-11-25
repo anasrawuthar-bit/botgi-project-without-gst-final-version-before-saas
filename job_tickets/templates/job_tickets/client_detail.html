@@ -27,6 +27,9 @@
     .client-table tbody tr:hover td {
         background-color: #f8fafc;
     }
+    .clickable-row {
+        cursor: pointer;
+    }
 </style>
 {% endblock %}
 
@@ -54,6 +57,9 @@
             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#editClientModal">
                 Edit Details
             </button>
+            <a href="{% url 'crm_lead_create' %}?client_id={{ client.id }}" class="btn btn-outline-primary btn-sm">
+                + New Sales Inquiry
+            </a>
             <a href="{% url 'staff_dashboard' %}?customer_phone={{ clean_10_digit|default:client.phone }}" class="btn btn-primary btn-sm">
                 New Job Ticket
             </a>
@@ -143,6 +149,11 @@
                 Payments & Credit Ledger ({{ credit_payments|length }})
             </button>
         </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link fw-semibold" id="crm-tab" data-bs-toggle="tab" data-bs-target="#crm-panel" type="button" role="tab">
+                Sales CRM Leads ({{ crm_leads|length }})
+            </button>
+        </li>
     </ul>
 
     <div class="tab-content" id="clientTabsContent">
@@ -163,12 +174,11 @@
                                     <th>Balance (&#8377;)</th>
                                     <th>Payment Status</th>
                                     <th>Repair Status</th>
-                                    <th class="text-end">Action</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for job in jobs %}
-                                <tr>
+                                <tr class="clickable-row" data-href="{% url 'staff_job_detail' job.job_code %}">
                                     <td>
                                         <a href="{% url 'staff_job_detail' job.job_code %}" class="fw-bold text-decoration-none">
                                             #{{ job.job_code }}
@@ -204,15 +214,10 @@
                                     <td>
                                         <span class="badge bg-secondary-subtle text-dark border">{{ job.status }}</span>
                                     </td>
-                                    <td class="text-end">
-                                        <a href="{% url 'staff_job_detail' job.job_code %}" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.78rem;">
-                                            View
-                                        </a>
-                                    </td>
                                 </tr>
                                 {% empty %}
                                 <tr>
-                                    <td colspan="10" class="text-center py-4 text-muted small">
+                                    <td colspan="9" class="text-center py-4 text-muted small">
                                         No service job tickets found for this client.
                                     </td>
                                 </tr>
@@ -223,6 +228,8 @@
                 </div>
             </div>
         </div>
+
+
 
         <!-- Payments & Credit Ledger Tab -->
         <div class="tab-pane fade" id="ledger-panel" role="tabpanel">
@@ -292,6 +299,91 @@
                 </div>
             </div>
         </div>
+
+        <!-- Sales CRM Inquiries Tab -->
+        <div class="tab-pane fade" id="crm-panel" role="tabpanel">
+            <div class="card shadow-sm border rounded-3">
+                <div class="card-header bg-white py-2.5 px-3 border-bottom d-flex align-items-center justify-content-between">
+                    <div>
+                        <h6 class="fw-bold text-dark mb-0">Sales CRM Leads & Quotations</h6>
+                        <span class="text-muted small">CCTV, PC builds, laptop sales, and product inquiries</span>
+                    </div>
+                    <a href="{% url 'crm_lead_create' %}?client_id={{ client.id }}" class="btn btn-sm btn-primary fw-semibold">
+                        + New Sales Inquiry
+                    </a>
+                </div>
+                <div class="card-body p-0">
+                    {% if crm_leads %}
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0 client-table">
+                            <thead>
+                                <tr>
+                                    <th>Lead Code</th>
+                                    <th>Date</th>
+                                    <th>Category</th>
+                                    <th>Inquiry / Requirements</th>
+                                    <th>Deal Value</th>
+                                    <th>Pipeline Stage</th>
+                                    <th>Follow-up</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for lead in crm_leads %}
+                                <tr class="clickable-row clickable-crm-row {% if lead.is_overdue %}table-danger-subtle{% elif lead.is_due_today %}table-warning-subtle{% endif %}" style="cursor: pointer;" data-href="{% url 'crm_lead_detail' lead.id %}">
+                                    <td>
+                                        <a href="{% url 'crm_lead_detail' lead.id %}" class="fw-bold text-decoration-none text-primary">
+                                            #{{ lead.lead_code }}
+                                        </a>
+                                    </td>
+                                    <td class="small text-muted">{{ lead.created_at|date:"d M Y" }}</td>
+                                    <td>
+                                        <span class="badge px-2 py-0.5 text-truncate" style="background-color: #f8fafc; color: #334155; border: 1px solid #e2e8f0; font-size: 0.75rem;">
+                                            {{ lead.category_name }}
+                                        </span>
+                                    </td>
+                                    <td class="small text-dark" style="max-width: 250px;">
+                                        <div class="fw-semibold text-truncate">{{ lead.title }}</div>
+                                        {% if lead.quotation_number %}
+                                            <div class="text-muted" style="font-size: 0.72rem;">Quote #: {{ lead.quotation_number }}</div>
+                                        {% endif %}
+                                    </td>
+                                    <td class="fw-bold text-dark">
+                                        ₹{{ lead.deal_value|floatformat:2 }}
+                                    </td>
+                                    <td>
+                                        <span class="badge px-2 py-1" style="background-color: {{ lead.stage_color }}; color: #ffffff; font-size: 0.72rem;">
+                                            {{ lead.stage_name }}
+                                        </span>
+                                    </td>
+                                    <td class="small">
+                                        {% if lead.is_overdue %}
+                                            <span class="badge bg-danger text-white">Overdue ({{ lead.overdue_days }}d)</span>
+                                        {% elif lead.is_due_today %}
+                                            <span class="badge bg-warning text-dark">Due Today</span>
+                                        {% elif lead.next_follow_up %}
+                                            <span class="text-muted">{{ lead.next_follow_up|date:"d M Y" }}</span>
+                                        {% else %}
+                                            <span class="text-muted">-</span>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center py-5 text-muted">
+                        <i class="fa-regular fa-folder-open fa-3x mb-2 text-secondary opacity-50"></i>
+                        <div class="h6 fw-bold">No sales inquiries found for this client</div>
+                        <p class="small text-muted mb-3">Create an inquiry to track CCTV, PC build, or laptop quotation for this client.</p>
+                        <a href="{% url 'crm_lead_create' %}?client_id={{ client.id }}" class="btn btn-sm btn-primary">
+                            + Create First Inquiry
+                        </a>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -343,4 +435,22 @@
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('.clickable-row, .clickable-crm-row').forEach(function(row) {
+        row.addEventListener('click', function(e) {
+            if (e.target.closest('a, button, input, textarea, select, label')) return;
+            var href = this.getAttribute('data-href');
+            if (href) {
+                if (e.ctrlKey || e.metaKey) {
+                    window.open(href, '_blank');
+                } else {
+                    window.location.href = href;
+                }
+            }
+        });
+    });
+});
+</script>
 {% endblock %}

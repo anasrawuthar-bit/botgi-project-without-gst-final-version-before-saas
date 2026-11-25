@@ -1,0 +1,1360 @@
+{% extends 'job_tickets/base.html' %}
+{% load static %}
+
+{% block title %}Sales CRM{% endblock %}
+
+{% block auto_page_title %}{% endblock %}
+
+{% block extra_css %}
+<style>
+    /* Executive Sales CRM Styling */
+    .crm-wrapper {
+        padding: 1.25rem;
+    }
+    .crm-kpi-card {
+        background: #ffffff;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        padding: 0.85rem 1.15rem;
+        display: flex;
+        align-items: center;
+        gap: 0.85rem;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+    }
+    .crm-kpi-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.25rem;
+        flex-shrink: 0;
+    }
+    .crm-filter-bar {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 0.75rem 1rem;
+        margin-bottom: 1.25rem;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+    .crm-filter-pill {
+        border-radius: 20px;
+        padding: 0.35rem 0.85rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        transition: all 0.15s ease;
+        border: 1px solid #e2e8f0;
+        color: #475569;
+        background: #f8fafc;
+    }
+    .crm-filter-pill:hover {
+        background: #f1f5f9;
+        color: #0f172a;
+    }
+    .crm-filter-pill.active {
+        background: #2563eb;
+        color: #ffffff;
+        border-color: #2563eb;
+    }
+    .crm-filter-pill.active-amber {
+        background: #d97706;
+        color: #ffffff;
+        border-color: #d97706;
+    }
+    .crm-filter-pill.active-red {
+        background: #dc2626;
+        color: #ffffff;
+        border-color: #dc2626;
+    }
+
+    /* Kanban Board Layout */
+    .kanban-viewport-wrapper {
+        position: relative;
+        width: 100%;
+    }
+    .kanban-board-container {
+        display: flex;
+        gap: 1rem;
+        overflow-x: auto;
+        padding-bottom: 1rem;
+        min-height: calc(100vh - 280px);
+        align-items: flex-start;
+        scrollbar-width: thin;
+        scrollbar-color: #cbd5e1 #f1f5f9;
+    }
+    .kanban-board-container::-webkit-scrollbar {
+        height: 8px;
+    }
+    .kanban-board-container::-webkit-scrollbar-track {
+        background: #f1f5f9;
+        border-radius: 4px;
+    }
+    .kanban-board-container::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 4px;
+    }
+    .kanban-board-container::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+    }
+
+    /* Edge Navigation Arrows (Positioned at header level, not blocking cards) */
+    .kanban-edge-scroll-btn {
+        position: absolute;
+        top: 6px;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        color: #1e293b;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 25;
+        cursor: pointer;
+        opacity: 0.95;
+        transition: all 0.2s ease;
+    }
+    .kanban-edge-scroll-btn:hover {
+        opacity: 1;
+        background: #2563eb;
+        color: #ffffff;
+        border-color: #2563eb;
+        transform: scale(1.1);
+    }
+    .kanban-edge-scroll-btn.btn-left {
+        left: 6px;
+    }
+    .kanban-edge-scroll-btn.btn-right {
+        right: 6px;
+    }
+
+    /* Subtle visual indicators at left/right edges */
+    .kanban-edge-gradient-left,
+    .kanban-edge-gradient-right {
+        position: absolute;
+        top: 0;
+        bottom: 1rem;
+        width: 40px;
+        pointer-events: none;
+        z-index: 10;
+        opacity: 0;
+        transition: opacity 0.25s ease;
+    }
+    .kanban-edge-gradient-left {
+        left: 0;
+        background: linear-gradient(to right, rgba(0, 0, 0, 0.05), transparent);
+    }
+    .kanban-edge-gradient-right {
+        right: 0;
+        background: linear-gradient(to left, rgba(0, 0, 0, 0.05), transparent);
+    }
+    .kanban-viewport-wrapper:hover .kanban-edge-gradient-left,
+    .kanban-viewport-wrapper:hover .kanban-edge-gradient-right {
+        opacity: 1;
+    }
+    .kanban-column {
+        flex: 0 0 320px;
+        background: #f8fafc;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        display: flex;
+        flex-direction: column;
+        max-height: 82vh;
+    }
+    .kanban-col-header {
+        padding: 0.75rem 1rem;
+        border-top-left-radius: 12px;
+        border-top-right-radius: 12px;
+        border-bottom: 2px solid #e2e8f0;
+        background: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .kanban-cards-list {
+        padding: 0.75rem;
+        overflow-y: auto;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        min-height: 150px;
+    }
+    .kanban-cards-list.drag-over {
+        background: #ede9fe;
+        border: 2px dashed #7c3aed;
+        border-radius: 8px;
+    }
+
+    /* Lead Card */
+    .crm-lead-card {
+        background: #ffffff;
+        border-radius: 10px;
+        border: 1px solid #e2e8f0;
+        padding: 0.85rem;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+        cursor: grab;
+        transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+        position: relative;
+    }
+    .crm-lead-card:active {
+        cursor: grabbing;
+    }
+    .crm-lead-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 8px rgba(0,0,0,0.08);
+        border-color: #cbd5e1;
+    }
+    .crm-lead-card.is-overdue {
+        border-left: 4px solid #ef4444;
+    }
+    .crm-lead-card.is-due-today {
+        border-left: 4px solid #f59e0b;
+    }
+
+    /* Category Badges */
+    .badge-cctv { background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .badge-pc { background-color: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; }
+    .badge-laptop { background-color: #ecfeff; color: #0e7490; border: 1px solid #a5f3fc; }
+    .badge-net { background-color: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+    .badge-general { background-color: #f8fafc; color: #475569; border: 1px solid #e2e8f0; }
+
+    /* Custom Purple */
+    .bg-purple { background-color: #9333ea !important; }
+    .text-purple { color: #9333ea !important; }
+
+    /* View Switcher */
+    .view-switcher .btn {
+        padding: 0.4rem 0.85rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="crm-wrapper">
+    <!-- Header with KPIs & Actions -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+        <div>
+            <h3 class="fw-bold mb-0 text-dark">
+                <i class="fa-solid fa-filter-circle-dollar text-primary me-2"></i>Sales CRM
+            </h3>
+        </div>
+
+        <div class="d-flex align-items-center gap-2">
+            <!-- View Mode Switcher -->
+            <div class="btn-group view-switcher border rounded-3 p-1 bg-white shadow-xs" role="group">
+                <a href="?view_mode=board{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                   class="btn btn-sm {% if view_mode == 'board' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
+                    <i class="fa-solid fa-table-columns me-1"></i>Board View
+                </a>
+                <a href="?view_mode=list{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                   class="btn btn-sm {% if view_mode == 'list' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
+                    <i class="fa-solid fa-list-ul me-1"></i>List View
+                </a>
+            </div>
+
+            <!-- Reports & Analytics Button -->
+            <a href="{% url 'crm_reports' %}" class="btn btn-sm btn-outline-primary fw-semibold px-2.5" title="View CRM Reports & Staff Performance">
+                <i class="fa-solid fa-chart-line me-1"></i>Reports &amp; Analytics
+            </a>
+
+            <!-- Deleted Leads Archive Link -->
+            <a href="{% url 'crm_settings' %}?tab=archive" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="View Deleted Leads Archive">
+                <i class="fa-solid fa-box-archive me-1 {% if deleted_leads_count > 0 %}text-danger{% else %}text-muted{% endif %}"></i>Deleted ({{ deleted_leads_count }})
+            </a>
+
+            <!-- Settings Button -->
+            <a href="{% url 'crm_settings' %}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="Category & Pipeline Status Management">
+                <i class="fa-solid fa-sliders me-1"></i>Settings
+            </a>
+
+            <!-- New Lead Button -->
+            <button type="button" class="btn btn-primary btn-sm fw-semibold shadow-xs px-3" data-bs-toggle="modal" data-bs-target="#newLeadModal">
+                + New Inquiry
+            </button>
+        </div>
+    </div>
+
+    <!-- Pending Lead Transfers Notification Banner -->
+    {% if pending_transfers_count > 0 and selected_staff != 'transfers' %}
+    <div class="alert alert-warning py-2 px-3 mb-3 d-flex flex-wrap align-items-center justify-content-between rounded-3 shadow-xs">
+        <div class="d-flex align-items-center gap-2 small">
+            <i class="fa-solid fa-right-left text-warning fa-lg"></i>
+            <div>
+                <strong>Incoming Lead Transfers:</strong> You have <strong>{{ pending_transfers_count }}</strong> lead transfer request(s) awaiting your acceptance.
+            </div>
+        </div>
+        <a href="?staff=transfers{% if view_mode != 'board' %}&view_mode={{ view_mode }}{% endif %}" class="btn btn-xs btn-warning fw-bold px-2.5 py-1">
+            Review Transfers ({{ pending_transfers_count }})
+        </a>
+    </div>
+    {% endif %}
+
+    <!-- Filter & Search Controls Bar -->
+    <div class="crm-filter-bar">
+        <form method="get" id="crm-filter-form" class="m-0">
+            <input type="hidden" name="view_mode" value="{{ view_mode }}">
+            <input type="hidden" name="staff" id="hidden-staff" value="{{ selected_staff }}">
+            <input type="hidden" name="category" id="hidden-category" value="{{ selected_category }}">
+            <input type="hidden" name="follow_up" id="hidden-follow-up" value="{{ selected_follow_up }}">
+
+            <!-- Staff Ownership Filter Bar -->
+            <div class="d-flex flex-wrap align-items-center gap-1.5 mb-2.5 pb-2 border-bottom">
+                <span class="small fw-bold text-muted me-1"><i class="fa-solid fa-user-tie me-1"></i>Owner:</span>
+                <a href="#" class="crm-filter-pill {% if selected_staff == 'my' %}active{% endif %}" onclick="setFilter('staff', 'my'); return false;">
+                    <i class="fa-solid fa-user-check me-1"></i>My Leads
+                </a>
+                <a href="#" class="crm-filter-pill {% if selected_staff == 'all' %}active{% endif %}" onclick="setFilter('staff', 'all'); return false;">
+                    <i class="fa-solid fa-users me-1"></i>All Staff
+                </a>
+                {% if pending_transfers_count > 0 %}
+                <a href="#" class="crm-filter-pill {% if selected_staff == 'transfers' %}active-amber{% endif %}" onclick="setFilter('staff', 'transfers'); return false;">
+                    <i class="fa-solid fa-right-left me-1"></i>Pending Transfers ({{ pending_transfers_count }})
+                </a>
+                {% endif %}
+
+                <!-- Staff Dropdown Filter -->
+                <div class="dropdown d-inline-block ms-1">
+                    <button class="btn btn-xs btn-outline-secondary dropdown-toggle rounded-pill py-1 px-2.5 fw-semibold" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="font-size: 0.78rem;">
+                        {% if selected_staff != 'my' and selected_staff != 'all' and selected_staff != 'transfers' %}
+                            {% for st in all_staff_members %}
+                                {% if selected_staff == st.id|stringformat:"s" %}
+                                    <i class="fa-solid fa-user text-primary me-1"></i>{{ st.get_full_name|default:st.username }}
+                                {% endif %}
+                            {% endfor %}
+                        {% else %}
+                            Filter by Staff
+                        {% endif %}
+                    </button>
+                    <ul class="dropdown-menu shadow-sm small">
+                        <li><h6 class="dropdown-header">Filter by Staff Member</h6></li>
+                        {% for st in all_staff_members %}
+                        <li>
+                            <a class="dropdown-item {% if selected_staff == st.id|stringformat:'s' %}active{% endif %}" href="#" onclick="setFilter('staff', '{{ st.id }}'); return false;">
+                                {{ st.get_full_name|default:st.username }} (@{{ st.username }})
+                            </a>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+
+            <div class="row g-2 align-items-center">
+                <!-- Left: Filter Pills for Category & Follow-up -->
+                <div class="col-xl-7 col-lg-12">
+                    <div class="d-flex flex-wrap align-items-center gap-1.5">
+                        <span class="small fw-bold text-muted me-1">Category:</span>
+                        <a href="#" class="crm-filter-pill {% if selected_category == 'all' %}active{% endif %}" onclick="setFilter('category', 'all'); return false;">
+                            All
+                        </a>
+                        {% for cat in categories %}
+                        <a href="#" class="crm-filter-pill {% if selected_category == cat.code %}active{% endif %}" onclick="setFilter('category', '{{ cat.code }}'); return false;">
+                            {{ cat.name }}
+                        </a>
+                        {% endfor %}
+
+                        <div class="vr mx-1 d-none d-md-block" style="height: 20px;"></div>
+
+                        <!-- Follow-up Quick Pills -->
+                        <span class="small fw-bold text-muted me-1">Follow-up:</span>
+                        <a href="#" class="crm-filter-pill {% if selected_follow_up == 'due_today' %}active-amber{% endif %}" onclick="setFilter('follow_up', 'due_today'); return false;">
+                            <i class="fa-solid fa-bell text-warning"></i> Due Today
+                        </a>
+                        <a href="#" class="crm-filter-pill {% if selected_follow_up == 'overdue' %}active-red{% endif %}" onclick="setFilter('follow_up', 'overdue'); return false;">
+                            <i class="fa-solid fa-triangle-exclamation text-danger"></i> Overdue
+                        </a>
+                    </div>
+                </div>
+
+                <!-- Right: Date Range Dropdown, Stage & Search Bar -->
+                <div class="col-xl-5 col-lg-12">
+                    <div class="d-flex flex-wrap align-items-center gap-2 justify-content-xl-end">
+                        <!-- Date range select -->
+                        <select name="date" id="crmDateRangeSelect" class="form-select form-select-sm" style="width: 125px;" onchange="handleCrmDateChange(this)">
+                            <option value="all" {% if selected_date == 'all' %}selected{% endif %}>All Dates</option>
+                            <option value="today" {% if selected_date == 'today' %}selected{% endif %}>Today</option>
+                            <option value="week" {% if selected_date == 'week' %}selected{% endif %}>Last 7 Days</option>
+                            <option value="month" {% if selected_date == 'month' %}selected{% endif %}>Last 30 Days</option>
+                            <option value="custom" {% if selected_date == 'custom' %}selected{% endif %}>Custom Range</option>
+                        </select>
+
+                        <!-- Custom Date Pickers (visible when Custom Range is selected) -->
+                        <div id="crmCustomDateInputs" class="d-flex align-items-center gap-1 {% if selected_date != 'custom' %}d-none{% endif %}">
+                            <input type="date" name="date_from" value="{{ date_from }}" class="form-control form-control-sm" style="width: 130px;" title="From Date">
+                            <span class="text-muted small">to</span>
+                            <input type="date" name="date_to" value="{{ date_to }}" class="form-control form-control-sm" style="width: 130px;" title="To Date">
+                            <button class="btn btn-sm btn-primary" type="submit" title="Apply Date Filter">Apply</button>
+                        </div>
+
+                        <!-- Search input -->
+                        <div class="input-group input-group-sm" style="max-width: 240px;">
+                            <input type="text" name="q" value="{{ search_q }}" class="form-control" placeholder="Search name, phone, code...">
+                            <button class="btn btn-outline-secondary" type="submit">
+                                <i class="fa-solid fa-magnifying-glass"></i>
+                            </button>
+                            {% if search_q or selected_category != 'all' or selected_follow_up != 'all' or selected_date != 'all' or date_from or date_to %}
+                            <a href="?view_mode={{ view_mode }}" class="btn btn-outline-danger" title="Clear all filters">
+                                <i class="fa-solid fa-xmark"></i>
+                            </a>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <!-- Content: Kanban Board View vs List View -->
+    {% if view_mode == 'board' %}
+    <!-- ═══════════════ KANBAN BOARD VIEW ═══════════════ -->
+    <div class="kanban-viewport-wrapper position-relative">
+        <!-- Floating Edge Scroll Arrows -->
+        <button type="button" class="kanban-edge-scroll-btn btn-left" id="kanban-scroll-left" title="Scroll Left">
+            <i class="fa-solid fa-chevron-left"></i>
+        </button>
+        <button type="button" class="kanban-edge-scroll-btn btn-right" id="kanban-scroll-right" title="Scroll Right">
+            <i class="fa-solid fa-chevron-right"></i>
+        </button>
+
+        <div class="kanban-edge-gradient-left"></div>
+        <div class="kanban-edge-gradient-right"></div>
+
+        <div class="kanban-board-container" id="kanban-board">
+        {% for col in board_columns %}
+        <div class="kanban-column" data-stage="{{ col.key }}">
+            <!-- Column Header -->
+            <div class="kanban-col-header" style="border-top: 3px solid {{ col.color }};">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="rounded-circle d-inline-block" style="width: 8px; height: 8px; background-color: {{ col.color }};"></span>
+                    <span class="fw-bold text-dark small">{{ col.name }}</span>
+                    <span class="badge rounded-pill bg-light text-dark border px-2 py-0.5 kanban-col-count" style="font-size: 0.72rem;">
+                        {{ col.count }}
+                    </span>
+                </div>
+                <div class="small fw-bold text-muted kanban-col-total" style="font-size: 0.78rem;">
+                    ₹{{ col.total_value|floatformat:0 }}
+                </div>
+            </div>
+
+            <!-- Cards List (Droppable Target) -->
+            <div class="kanban-cards-list" data-stage="{{ col.key }}">
+                <!-- Empty Placeholder (toggled by CSS/JS when cards count is 0) -->
+                <div class="kanban-empty-placeholder text-center text-muted py-4 small" style="{% if col.leads %}display: none;{% endif %}">
+                    <i class="fa-regular fa-folder-open fa-2x mb-2 text-secondary opacity-50"></i>
+                    <div>No leads in this stage</div>
+                </div>
+
+                {% for lead in col.leads %}
+                <div class="crm-lead-card {% if lead.is_overdue %}is-overdue{% elif lead.is_due_today %}is-due-today{% endif %}{% if lead.assigned_to != request.user and not request.user.is_superuser %} is-readonly{% endif %}"
+                     id="lead-card-{{ lead.id }}"
+                     data-lead-id="{{ lead.id }}"
+                     data-deal-value="{{ lead.deal_value|default:'0' }}"
+                     data-detail-url="{% url 'crm_lead_detail' lead.id %}"
+                     {% if lead.assigned_to == request.user or request.user.is_superuser %}draggable="true"{% else %}draggable="false"{% endif %}
+                     style="cursor: pointer;">
+                    
+                    <!-- Top Line: Code & Category Badge -->
+                    <div class="d-flex align-items-center justify-content-between mb-1">
+                        <span class="badge bg-light text-dark border fw-bold px-2 py-0.5" style="font-size: 0.72rem;">
+                            #{{ lead.lead_code }}
+                        </span>
+
+                        <div class="d-flex align-items-center gap-1">
+                            <!-- Category Badge -->
+                            <span class="badge px-2 py-0.5 text-truncate" style="font-size: 0.7rem; background-color: #f8fafc; color: #334155; border: 1px solid #e2e8f0; max-width: 140px;">
+                                {{ lead.category_name }}
+                            </span>
+
+                            <!-- Priority Dot -->
+                            {% if lead.priority == 'hot' %}
+                                <span class="badge bg-danger rounded-circle p-1" title="Hot Priority" style="width: 8px; height: 8px;"></span>
+                            {% elif lead.priority == 'warm' %}
+                                <span class="badge bg-warning rounded-circle p-1" title="Warm Priority" style="width: 8px; height: 8px;"></span>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <!-- Staff Ownership & Transfer Badges -->
+                    {% if lead.assigned_to != request.user and not request.user.is_superuser %}
+                    <div class="mb-1.5">
+                        <span class="badge bg-secondary-subtle text-secondary border px-1.5 py-0.5" style="font-size: 0.68rem;" title="Managed by {{ lead.assigned_to.get_full_name|default:lead.assigned_to.username }} - Read-only">
+                            <i class="fa-solid fa-lock me-1"></i>{{ lead.assigned_to.get_full_name|default:lead.assigned_to.username }}
+                        </span>
+                    </div>
+                    {% endif %}
+
+                    {% if lead.transfer_status == 'pending' %}
+                        {% if lead.transfer_to == request.user %}
+                        <div class="mb-1.5 p-1 bg-warning-subtle text-warning-emphasis border border-warning rounded d-flex align-items-center justify-content-between" style="font-size: 0.72rem;">
+                            <span><i class="fa-solid fa-right-left me-1"></i>Transfer pending to you</span>
+                            <span class="badge bg-success">Review</span>
+                        </div>
+                        {% elif lead.transfer_requested_by == request.user %}
+                        <div class="mb-1.5 p-1 bg-info-subtle text-info-emphasis border border-info rounded d-flex align-items-center justify-content-between" style="font-size: 0.72rem;">
+                            <span><i class="fa-solid fa-clock me-1"></i>Sent to {{ lead.transfer_to.username }}</span>
+                            <span class="badge bg-danger">Revoke</span>
+                        </div>
+                        {% endif %}
+                    {% endif %}
+
+                    <!-- Customer Name & Link -->
+                    <h6 class="fw-bold mb-1 text-truncate">
+                        <a href="{% url 'crm_lead_detail' lead.id %}" class="text-dark text-decoration-none hover-primary">
+                            {{ lead.customer_name }}
+                        </a>
+                    </h6>
+
+                    <!-- Phone & WhatsApp Quick Trigger -->
+                    <div class="d-flex align-items-center justify-content-between small text-muted mb-2">
+                        <span class="text-truncate">
+                            <i class="fa-solid fa-phone text-secondary me-1" style="font-size: 0.72rem;"></i>{{ lead.customer_phone }}
+                        </span>
+                        <a href="https://wa.me/{{ lead.customer_phone|cut:'+'|cut:' ' }}" target="_blank" 
+                           class="btn btn-xs btn-outline-success py-0 px-1.5 rounded-pill" 
+                           title="Chat on WhatsApp" onclick="event.stopPropagation();">
+                            <i class="fa-brands fa-whatsapp"></i> Chat
+                        </a>
+                    </div>
+
+                    <!-- Location / Premises -->
+                    {% if lead.site_location %}
+                    <div class="small text-muted mb-2 text-truncate" style="font-size: 0.78rem;">
+                        <i class="fa-solid fa-location-dot text-muted me-1"></i>{{ lead.site_location }}
+                    </div>
+                    {% endif %}
+
+                    <!-- Specs Snippet -->
+                    {% if lead.category == 'cctv' and lead.requirements_data.camera_count %}
+                    <div class="p-1.5 bg-light rounded border mb-2 small text-dark d-flex align-items-center gap-2" style="font-size: 0.76rem;">
+                        <span><i class="fa-solid fa-camera text-primary me-1"></i>{{ lead.requirements_data.camera_count }} Cams ({{ lead.requirements_data.camera_tech|default:'HD' }})</span>
+                        <span>&bull; {{ lead.requirements_data.storage_hdd|default:'1TB' }}</span>
+                    </div>
+                    {% elif lead.category == 'custom_pc' and lead.requirements_data.processor %}
+                    <div class="p-1.5 bg-light rounded border mb-2 small text-dark d-flex align-items-center gap-2" style="font-size: 0.76rem;">
+                        <span class="text-truncate"><i class="fa-solid fa-microchip text-primary me-1"></i>{{ lead.requirements_data.processor }}</span>
+                        <span>&bull; {{ lead.requirements_data.ram|default:'16GB' }}</span>
+                    </div>
+                    {% elif lead.category == 'laptop' and lead.requirements_data.purpose %}
+                    <div class="p-1.5 bg-light rounded border mb-2 small text-dark" style="font-size: 0.76rem;">
+                        <span><i class="fa-solid fa-laptop text-primary me-1"></i>{{ lead.requirements_data.condition|default:'Refurbished' }} &bull; {{ lead.requirements_data.purpose }}</span>
+                    </div>
+                    {% endif %}
+
+                    <!-- Card Footer: Deal Value, Payment Status & Follow-up Indicator -->
+                    <div class="d-flex align-items-center justify-content-between pt-1 border-top mt-1">
+                        <div>
+                            <span class="fw-bold text-dark small" style="font-size: 0.85rem;">
+                                ₹{{ lead.deal_value|floatformat:0 }}
+                            </span>
+                            {% if lead.payment_status == 'paid' %}
+                                <span class="badge bg-success-subtle text-success border border-success ms-1 px-1.5 py-0.5" style="font-size: 0.65rem;" title="Fully Paid">
+                                    <i class="fa-solid fa-check"></i> Paid
+                                </span>
+                            {% elif lead.payment_status == 'partial' %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning ms-1 px-1.5 py-0.5" style="font-size: 0.65rem;" title="₹{{ lead.total_paid|floatformat:0 }} paid ({{ lead.payment_progress_pct }}%), Bal: ₹{{ lead.balance_amount|floatformat:0 }}">
+                                    Bal: ₹{{ lead.balance_amount|floatformat:0 }}
+                                </span>
+                            {% elif lead.deal_value > 0 %}
+                                <span class="badge bg-light text-muted border ms-1 px-1.5 py-0.5" style="font-size: 0.65rem;" title="Unpaid">
+                                    Bal: ₹{{ lead.balance_amount|floatformat:0 }}
+                                </span>
+                            {% endif %}
+                        </div>
+
+                        <!-- Follow-up Badges -->
+                        {% if lead.is_overdue %}
+                            <span class="badge bg-danger-subtle text-danger border border-danger small px-1.5 py-0.5" style="font-size: 0.7rem;">
+                                <i class="fa-solid fa-clock-rotate-left me-1"></i>Overdue ({{ lead.overdue_days }}d)
+                            </span>
+                        {% elif lead.is_due_today %}
+                            <span class="badge bg-warning-subtle text-warning border border-warning small px-1.5 py-0.5" style="font-size: 0.7rem;">
+                                <i class="fa-solid fa-bell me-1"></i>Due Today
+                            </span>
+                        {% elif lead.next_follow_up %}
+                            <span class="text-muted small" style="font-size: 0.72rem;">
+                                <i class="fa-regular fa-calendar me-1"></i>{{ lead.next_follow_up|date:"d M" }}
+                            </span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+        </div>
+    </div>
+
+    {% else %}
+    <!-- ═══════════════ DATA TABLE LIST VIEW ═══════════════ -->
+    <div class="card shadow-sm border-0 rounded-3">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light small text-uppercase fw-bold text-muted border-bottom">
+                    <tr>
+                        <th class="ps-3">Lead Code</th>
+                        <th>Customer</th>
+                        <th>Assigned Staff</th>
+                        <th>Category</th>
+                        <th>Requirements / Summary</th>
+                        <th>Value & Balance</th>
+                        <th>Stage</th>
+                        <th>Priority</th>
+                        <th>Next Follow-up</th>
+                        <th class="text-end pe-3">Chat</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for lead in leads %}
+                    <tr class="clickable-row clickable-lead-row {% if lead.is_overdue %}table-danger-subtle{% elif lead.is_due_today %}table-warning-subtle{% endif %}"
+                        style="cursor: pointer;"
+                        data-href="{% url 'crm_lead_detail' lead.id %}">
+                        <td class="ps-3 fw-bold">
+                            <a href="{% url 'crm_lead_detail' lead.id %}" class="text-decoration-none text-dark hover-primary">
+                                #{{ lead.lead_code }}
+                            </a>
+                        </td>
+                        <td>
+                            <div class="fw-bold text-dark">{{ lead.customer_name }}</div>
+                            <div class="small text-muted">
+                                <i class="fa-solid fa-phone me-1 text-secondary" style="font-size: 0.75rem;"></i>{{ lead.customer_phone }}
+                                {% if lead.site_location %}&bull; <span class="text-truncate">{{ lead.site_location }}</span>{% endif %}
+                            </div>
+                        </td>
+                        <td>
+                            <div class="fw-semibold text-dark small">
+                                {{ lead.assigned_to.get_full_name|default:lead.assigned_to.username }}
+                                {% if lead.assigned_to != request.user and not request.user.is_superuser %}
+                                <i class="fa-solid fa-lock text-muted ms-1" style="font-size: 0.72rem;" title="Read-only: Managed by {{ lead.assigned_to.username }}"></i>
+                                {% endif %}
+                            </div>
+                            {% if lead.transfer_status == 'pending' %}
+                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning" style="font-size: 0.65rem;">
+                                Transfer Pending
+                            </span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <span class="badge px-2 py-1 text-truncate" style="background-color: #f8fafc; color: #334155; border: 1px solid #e2e8f0; font-size: 0.75rem;">
+                                {{ lead.category_name }}
+                            </span>
+                        </td>
+                        <td class="small text-muted" style="max-width: 250px;">
+                            {% if lead.category == 'cctv' and lead.requirements_data.camera_count %}
+                                <strong>{{ lead.requirements_data.camera_count }} Cams</strong> ({{ lead.requirements_data.camera_tech|default:'HD' }}), {{ lead.requirements_data.storage_hdd|default:'1TB' }} HDD
+                            {% elif lead.category == 'custom_pc' and lead.requirements_data.processor %}
+                                <strong>{{ lead.requirements_data.processor }}</strong>, {{ lead.requirements_data.ram|default:'16GB' }}, {{ lead.requirements_data.gpu|default:'Integrated' }}
+                            {% elif lead.category == 'laptop' and lead.requirements_data.purpose %}
+                                <strong>{{ lead.requirements_data.condition|default:'Refurbished' }}</strong> - {{ lead.requirements_data.purpose }}
+                            {% else %}
+                                {{ lead.title|default:'Sales inquiry' }}
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="fw-bold text-dark">₹{{ lead.deal_value|floatformat:2 }}</div>
+                            {% if lead.payment_status == 'paid' %}
+                                <span class="badge bg-success-subtle text-success border border-success" style="font-size: 0.68rem;">
+                                    <i class="fa-solid fa-check"></i> Paid
+                                </span>
+                            {% elif lead.payment_status == 'partial' %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning" style="font-size: 0.68rem;" title="₹{{ lead.total_paid|floatformat:0 }} paid ({{ lead.payment_progress_pct }}%), Bal: ₹{{ lead.balance_amount|floatformat:0 }}">
+                                    Bal: ₹{{ lead.balance_amount|floatformat:0 }}
+                                </span>
+                            {% elif lead.deal_value > 0 %}
+                                <span class="text-muted" style="font-size: 0.72rem;">
+                                    Bal: ₹{{ lead.balance_amount|floatformat:0 }}
+                                </span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <span class="badge {{ lead.stage_badge_class }} px-2.5 py-1">
+                                {{ lead.get_stage_display }}
+                            </span>
+                        </td>
+                        <td>
+                            {% if lead.priority == 'hot' %}
+                                <span class="badge bg-danger">Hot</span>
+                            {% elif lead.priority == 'warm' %}
+                                <span class="badge bg-warning text-dark">Warm</span>
+                            {% else %}
+                                <span class="badge bg-secondary">Cold</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if lead.is_overdue %}
+                                <span class="badge bg-danger-subtle text-danger border border-danger">
+                                    <i class="fa-solid fa-clock-rotate-left me-1"></i>Overdue ({{ lead.overdue_days }}d)
+                                </span>
+                            {% elif lead.is_due_today %}
+                                <span class="badge bg-warning-subtle text-warning border border-warning">
+                                    <i class="fa-solid fa-bell me-1"></i>Due Today
+                                </span>
+                            {% elif lead.next_follow_up %}
+                                <span class="small text-muted">{{ lead.next_follow_up|date:"d M Y" }}</span>
+                            {% else %}
+                                <span class="small text-muted">—</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end pe-3">
+                            <a href="https://wa.me/{{ lead.customer_phone|cut:'+'|cut:' ' }}" target="_blank" class="btn btn-sm btn-outline-success py-1 px-2" title="WhatsApp Chat">
+                                <i class="fa-brands fa-whatsapp"></i>
+                            </a>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="9" class="text-center py-5 text-muted">
+                            <i class="fa-regular fa-folder-open fa-3x mb-3 text-secondary opacity-50"></i>
+                            <div class="h6 fw-bold">No leads found matching current filters</div>
+                            <p class="small mb-0">Try clearing filters or click "+ New Inquiry" to create one.</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<!-- ═══════════════ QUICK CREATE LEAD MODAL ═══════════════ -->
+<div class="modal fade" id="newLeadModal" tabindex="-1" aria-labelledby="newLeadModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content shadow border-0">
+            <form method="post" action="{% url 'crm_lead_create' %}" enctype="multipart/form-data">
+                {% csrf_token %}
+                <input type="hidden" name="client_id" id="modal-client-id" value="">
+
+                <div class="modal-header border-bottom py-2.5 px-4 bg-light">
+                    <div>
+                        <h5 class="modal-title fw-bold text-dark mb-0" id="newLeadModalLabel">New Sales Inquiry</h5>
+                        <span class="text-muted small">Record customer requirements and sales inquiry</span>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body p-4">
+                    <!-- Row 1: Phone Lookup & Customer Details -->
+                    <div class="p-3 bg-light rounded-3 border mb-3">
+                        <div class="row g-2">
+                            <div class="col-md-5">
+                                <label class="form-label small fw-bold text-dark mb-1">
+                                    Customer Phone Number <span class="text-danger">*</span>
+                                </label>
+                                <input type="text" name="customer_phone" id="modal-phone-input" class="form-control form-control-sm" placeholder="Customer Phone Number" required autocomplete="off">
+                                <div id="modal-client-lookup-feedback" class="small mt-1" style="font-size: 0.78rem;">
+                                    <span class="text-muted">Type phone to auto-lookup existing customer</span>
+                                </div>
+                            </div>
+                            <div class="col-md-7">
+                                <label class="form-label small fw-bold text-dark mb-1">
+                                    Customer / Organization Name <span class="text-danger">*</span>
+                                </label>
+                                <input type="text" name="customer_name" id="modal-name-input" class="form-control form-control-sm" placeholder="Customer / Organization Name" required>
+                            </div>
+                            <div class="col-md-6 mt-2">
+                                <label class="form-label small text-muted mb-1">Site Address / Location</label>
+                                <input type="text" name="site_location" id="modal-location-input" class="form-control form-control-sm" placeholder="Site Address / Location">
+                            </div>
+                            <div class="col-md-6 mt-2">
+                                <label class="form-label small text-muted mb-1">Email Address</label>
+                                <input type="email" name="customer_email" id="modal-email-input" class="form-control form-control-sm" placeholder="Email Address">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Row 2: Category & Title -->
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-bold text-dark mb-1">Product Category <span class="text-muted fw-normal">(Optional)</span></label>
+                            <select name="category" id="modal-category-select" class="form-select form-select-sm" onchange="renderCategorySpecs(this.value)">
+                                <option value="" selected>-- None / General Inquiry --</option>
+                                {% for cat in categories %}
+                                <option value="{{ cat.code }}">{{ cat.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label small fw-bold text-dark mb-1">Inquiry Title / Summary</label>
+                            <input type="text" name="title" class="form-control form-control-sm" placeholder="Inquiry Title / Summary">
+                        </div>
+                    </div>
+
+                    <!-- Category-Specific Dynamic Specifications -->
+                    <div id="modal-dynamic-specs-container" class="p-3 bg-white rounded-3 border mb-3" style="display: none;">
+                        <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5 d-flex justify-content-between align-items-center" style="letter-spacing: 0.04em; font-size: 0.74rem;">
+                            <span id="modal-dynamic-specs-title">SPECIFICATIONS</span>
+                            <span class="badge bg-light text-muted border font-monospace" style="font-size: 0.7rem;" id="modal-dynamic-specs-catname"></span>
+                        </div>
+                        <div class="row g-2" id="modal-specs-fields"></div>
+                    </div>
+
+                    <!-- CCTV Only: Camera Angle Photos Uploader -->
+                    <div id="modal-cctv-angles-container" class="p-3 bg-white rounded-3 border mb-3" style="display: none;">
+                        <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5 d-flex justify-content-between align-items-center" style="letter-spacing: 0.04em; font-size: 0.74rem;">
+                            <span><i class="fa-solid fa-video text-primary me-1"></i>Camera Angles & Site Photos (Optional)</span>
+                            <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 rounded-pill" onclick="addModalCameraAngleRow()">
+                                <i class="fa-solid fa-plus me-1"></i>Add Another Angle
+                            </button>
+                        </div>
+                        <div id="modal-camera-angles-list" class="d-flex flex-column gap-2">
+                            <div class="camera-angle-input-row border rounded-2 p-2 bg-light">
+                                <div class="row g-2 align-items-center">
+                                    <div class="col-md-5">
+                                        <input type="text" name="camera_angle_labels" class="form-control form-control-sm" placeholder="Camera 1: Main Entrance">
+                                    </div>
+                                    <div class="col-md-7">
+                                        <input type="file" name="camera_angle_photos" class="form-control form-control-sm" accept="image/*">
+                                    </div>
+                                    <div class="col-12 mt-1">
+                                        <input type="text" name="camera_angle_notes" class="form-control form-control-sm" placeholder="Coverage / Lens Notes (Optional)">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Row 3: Deal Value, Priority, Follow-up & Initial Stage -->
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-3">
+                            <label class="form-label small fw-bold text-dark mb-1">Deal Value (₹)</label>
+                            <input type="number" step="0.01" name="deal_value" class="form-control form-control-sm" value="0.00">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-bold text-dark mb-1">Priority</label>
+                            <select name="priority" class="form-select form-select-sm">
+                                <option value="hot">High Priority</option>
+                                <option value="warm" selected>Medium Priority</option>
+                                <option value="cold">Low Priority</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-bold text-dark mb-1">Next Follow-up Date</label>
+                            <input type="date" name="next_follow_up" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-bold text-dark mb-1">Initial Stage</label>
+                            <select name="stage" class="form-select form-select-sm">
+                                {% for stg in stages %}
+                                <option value="{{ stg.code }}" {% if forloop.first %}selected{% endif %}>{{ stg.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Row 4: Quotation File Upload -->
+                    <div class="p-3 bg-light rounded-3 border">
+                        <div class="row g-2">
+                            <div class="col-md-6">
+                                <label class="form-label small fw-bold text-dark mb-1">
+                                    Attach Quotation Document (PDF or Image)
+                                </label>
+                                <input type="file" name="quotation_file" class="form-control form-control-sm" accept=".pdf,.png,.jpg,.jpeg">
+                                <span class="form-text small" style="font-size: 0.75rem;">Upload Quotation PDF or Image</span>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small text-muted mb-1">Quotation / Bill Number</label>
+                                <input type="text" name="quotation_number" class="form-control form-control-sm" placeholder="Quotation / Bill Number">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-top py-2.5 px-4 bg-light">
+                    <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-bold px-4 shadow-sm">
+                        Save Sales Inquiry
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+    // ── Helper to update category & follow-up filters ──
+    window.setFilter = function(filterName, value) {
+        if (filterName === 'category') {
+            document.getElementById('hidden-category').value = value;
+        } else if (filterName === 'follow_up') {
+            document.getElementById('hidden-follow-up').value = value;
+        } else if (filterName === 'staff') {
+            document.getElementById('hidden-staff').value = value;
+        }
+        document.getElementById('crm-filter-form').submit();
+    };
+
+    // ── Date Filter Range Switcher ──
+    window.handleCrmDateChange = function(selectEl) {
+        const customBox = document.getElementById('crmCustomDateInputs');
+        if (selectEl.value === 'custom') {
+            if (customBox) customBox.classList.remove('d-none');
+        } else {
+            if (customBox) customBox.classList.add('d-none');
+            selectEl.form.submit();
+        }
+    };
+
+    // ── Categories Schema Map & Dynamic Specifications in Modal ──
+    const categoriesMap = {{ categories_json|safe }};
+
+    window.renderCategorySpecs = function(catCode) {
+        const container = document.getElementById('modal-dynamic-specs-container');
+        const fieldsBox = document.getElementById('modal-specs-fields');
+        const titleEl = document.getElementById('modal-dynamic-specs-title');
+        const badgeEl = document.getElementById('modal-dynamic-specs-catname');
+        const cctvAnglesContainer = document.getElementById('modal-cctv-angles-container');
+        if (cctvAnglesContainer) {
+            cctvAnglesContainer.style.display = (catCode === 'cctv') ? 'block' : 'none';
+        }
+        if (!container || !fieldsBox) return;
+
+        if (!catCode) {
+            container.style.display = 'none';
+            fieldsBox.innerHTML = '';
+            return;
+        }
+
+        const catData = categoriesMap[catCode];
+        if (!catData || !catData.fields || catData.fields.length === 0) {
+            container.style.display = 'none';
+            fieldsBox.innerHTML = '';
+            return;
+        }
+
+        titleEl.textContent = `${catData.name.toUpperCase()} SPECIFICATIONS`;
+        badgeEl.textContent = catData.name;
+        fieldsBox.innerHTML = '';
+
+        catData.fields.forEach(field => {
+            const col = document.createElement('div');
+            const fType = field.type || 'text';
+            const fKey = field.key;
+            const fLabel = field.label || fKey;
+            const fDefault = field.default !== undefined ? field.default : '';
+
+            if (fType === 'boolean') {
+                col.className = 'col-md-6 mt-2 d-flex align-items-center';
+                const isChecked = fDefault === true || fDefault === 'true' || fDefault === '1' || fDefault === 1;
+                col.innerHTML = `
+                    <div class="form-check form-switch pt-2">
+                        <input class="form-check-input" type="checkbox" name="spec_${fKey}" id="m_spec_${fKey}" value="1" ${isChecked ? 'checked' : ''}>
+                        <label class="form-check-label small fw-semibold text-dark" for="m_spec_${fKey}">${fLabel}</label>
+                    </div>
+                `;
+            } else if (fType === 'select') {
+                col.className = 'col-md-4';
+                const opts = Array.isArray(field.options) ? field.options : [];
+                let optHtml = opts.map(opt => `<option value="${opt}" ${opt === fDefault ? 'selected' : ''}>${opt}</option>`).join('');
+                col.innerHTML = `
+                    <label class="form-label small text-muted mb-1">${fLabel}</label>
+                    <select name="spec_${fKey}" class="form-select form-select-sm">
+                        ${optHtml}
+                    </select>
+                `;
+            } else if (fType === 'number') {
+                col.className = 'col-md-3';
+                col.innerHTML = `
+                    <label class="form-label small text-muted mb-1">${fLabel}</label>
+                    <input type="number" name="spec_${fKey}" class="form-control form-control-sm" value="${fDefault}">
+                `;
+            } else {
+                col.className = 'col-md-4';
+                col.innerHTML = `
+                    <label class="form-label small text-muted mb-1">${fLabel}</label>
+                    <input type="text" name="spec_${fKey}" class="form-control form-control-sm" value="${fDefault}">
+                `;
+            }
+            fieldsBox.appendChild(col);
+        });
+
+        container.style.display = 'block';
+    };
+
+    window.addModalCameraAngleRow = function() {
+        const list = document.getElementById('modal-camera-angles-list');
+        if (!list) return;
+        const count = list.querySelectorAll('.camera-angle-input-row').length + 1;
+        const row = document.createElement('div');
+        row.className = 'camera-angle-input-row border rounded-2 p-2 bg-light position-relative';
+        row.innerHTML = `
+            <button type="button" class="btn-close position-absolute top-0 end-0 m-1" style="font-size: 0.65rem;" onclick="this.closest('.camera-angle-input-row').remove()"></button>
+            <div class="row g-2 align-items-center pe-3">
+                <div class="col-md-5">
+                    <input type="text" name="camera_angle_labels" class="form-control form-control-sm" placeholder="Camera ${count}: Label">
+                </div>
+                <div class="col-md-7">
+                    <input type="file" name="camera_angle_photos" class="form-control form-control-sm" accept="image/*">
+                </div>
+                <div class="col-12 mt-1">
+                    <input type="text" name="camera_angle_notes" class="form-control form-control-sm" placeholder="Coverage / Lens Notes (Optional)">
+                </div>
+            </div>
+        `;
+        list.appendChild(row);
+    };
+
+    // Auto-render if category is preselected
+    const modalCatSelect = document.getElementById('modal-category-select');
+    if (modalCatSelect && modalCatSelect.value) {
+        renderCategorySpecs(modalCatSelect.value);
+    }
+
+    // ── Phone Auto-Lookup against Client Database ──
+    const phoneInput = document.getElementById('modal-phone-input');
+    const nameInput = document.getElementById('modal-name-input');
+    const locationInput = document.getElementById('modal-location-input');
+    const emailInput = document.getElementById('modal-email-input');
+    const clientIdHidden = document.getElementById('modal-client-id');
+    const feedbackEl = document.getElementById('modal-client-lookup-feedback');
+
+    let lookupTimeout = null;
+
+    if (phoneInput) {
+        phoneInput.addEventListener('input', function() {
+            clearTimeout(lookupTimeout);
+            const val = this.value.trim();
+            if (val.length < 5) {
+                feedbackEl.innerHTML = '<span class="text-muted">Type phone to auto-lookup existing customer</span>';
+                clientIdHidden.value = '';
+                return;
+            }
+
+            feedbackEl.innerHTML = '<span class="text-primary"><i class="fa-solid fa-spinner fa-spin me-1"></i>Checking client database...</span>';
+
+            lookupTimeout = setTimeout(() => {
+                fetch(`/staff/crm/api/client-lookup/?phone=${encodeURIComponent(val)}`, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.found && data.client) {
+                        feedbackEl.innerHTML = `<span class="text-success fw-bold"><i class="fa-solid fa-check-circle me-1"></i>Registered Client Found: ${data.client.name}</span>`;
+                        clientIdHidden.value = data.client.id;
+                        if (!nameInput.value || nameInput.value === 'New Client') {
+                            nameInput.value = data.client.name;
+                        }
+                        if (data.client.address && !locationInput.value) {
+                            locationInput.value = data.client.address;
+                        }
+                        if (data.client.email && !emailInput.value) {
+                            emailInput.value = data.client.email;
+                        }
+                    } else {
+                        feedbackEl.innerHTML = '<span class="text-muted"><i class="fa-solid fa-user-plus me-1"></i>New customer (will be automatically added to Client directory)</span>';
+                        clientIdHidden.value = '';
+                    }
+                })
+                .catch(() => {
+                    feedbackEl.innerHTML = '<span class="text-muted">Client lookup ready</span>';
+                });
+            }, 350);
+        });
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // ── High-Performance Auto-Scroll & Drag-Scroll Engine ────
+    // ════════════════════════════════════════════════════════════
+    const kanban = document.getElementById('kanban-board');
+    const btnLeft = document.getElementById('kanban-scroll-left');
+    const btnRight = document.getElementById('kanban-scroll-right');
+
+    let isDragging = false;
+    let didDrag = false;
+    let draggedCard = null;
+
+    if (kanban) {
+        let scrollSpeed = 0; // Negative = scroll left, Positive = scroll right
+        let animFrameId = null;
+
+        const EDGE_THRESHOLD = 80;  // pixels from edge to trigger auto-scroll while dragging
+        const MIN_SPEED = 4;        // min speed (px/frame)
+        const MAX_SPEED = 20;       // max speed (px/frame)
+
+        // Update visibility of left/right navigation arrow buttons
+        function updateScrollButtons() {
+            const maxScroll = kanban.scrollWidth - kanban.clientWidth;
+            if (maxScroll <= 15) {
+                if (btnLeft) btnLeft.style.display = 'none';
+                if (btnRight) btnRight.style.display = 'none';
+                return;
+            }
+            if (btnLeft) {
+                btnLeft.style.display = (kanban.scrollLeft > 20) ? 'flex' : 'none';
+            }
+            if (btnRight) {
+                btnRight.style.display = (kanban.scrollLeft < maxScroll - 20) ? 'flex' : 'none';
+            }
+        }
+
+        // Continuous smooth scroll loop via requestAnimationFrame
+        function startAutoScroll() {
+            if (animFrameId !== null) return;
+            function step() {
+                if (scrollSpeed !== 0) {
+                    const maxScroll = kanban.scrollWidth - kanban.clientWidth;
+                    if (scrollSpeed < 0 && kanban.scrollLeft <= 0) {
+                        stopAutoScroll();
+                        updateScrollButtons();
+                        return;
+                    }
+                    if (scrollSpeed > 0 && kanban.scrollLeft >= maxScroll - 1) {
+                        stopAutoScroll();
+                        updateScrollButtons();
+                        return;
+                    }
+                    kanban.scrollLeft += scrollSpeed;
+                    updateScrollButtons();
+                    animFrameId = requestAnimationFrame(step);
+                } else {
+                    animFrameId = null;
+                }
+            }
+            animFrameId = requestAnimationFrame(step);
+        }
+
+        function stopAutoScroll() {
+            scrollSpeed = 0;
+            if (animFrameId !== null) {
+                cancelAnimationFrame(animFrameId);
+                animFrameId = null;
+            }
+        }
+
+        // Calculate proximity to left or right edge and determine speed
+        function handlePointerPosition(clientX, clientY) {
+            const rect = kanban.getBoundingClientRect();
+            // Vertical tolerance check
+            if (clientY < rect.top - 60 || clientY > rect.bottom + 60) {
+                stopAutoScroll();
+                return;
+            }
+
+            const distFromLeft = clientX - rect.left;
+            const distFromRight = rect.right - clientX;
+
+            if (distFromLeft < EDGE_THRESHOLD && clientX >= rect.left - 50) {
+                // Near left edge -> scroll left
+                const ratio = distFromLeft <= 0 ? 1 : (1 - (distFromLeft / EDGE_THRESHOLD));
+                scrollSpeed = -Math.round(MIN_SPEED + ratio * (MAX_SPEED - MIN_SPEED));
+                startAutoScroll();
+            } else if (distFromRight < EDGE_THRESHOLD && clientX <= rect.right + 50) {
+                // Near right edge -> scroll right
+                const ratio = distFromRight <= 0 ? 1 : (1 - (distFromRight / EDGE_THRESHOLD));
+                scrollSpeed = Math.round(MIN_SPEED + ratio * (MAX_SPEED - MIN_SPEED));
+                startAutoScroll();
+            } else {
+                stopAutoScroll();
+            }
+        }
+
+        // Track container scroll position to update arrow buttons
+        kanban.addEventListener('scroll', updateScrollButtons, { passive: true });
+        window.addEventListener('resize', updateScrollButtons);
+        setTimeout(updateScrollButtons, 200);
+
+        // Arrow button interactions (click to step, hover to auto-scroll)
+        if (btnLeft) {
+            btnLeft.addEventListener('click', () => {
+                kanban.scrollBy({ left: -340, behavior: 'smooth' });
+            });
+            btnLeft.addEventListener('mouseenter', () => {
+                scrollSpeed = -14;
+                startAutoScroll();
+            });
+            btnLeft.addEventListener('mouseleave', stopAutoScroll);
+        }
+        if (btnRight) {
+            btnRight.addEventListener('click', () => {
+                kanban.scrollBy({ left: 340, behavior: 'smooth' });
+            });
+            btnRight.addEventListener('mouseenter', () => {
+                scrollSpeed = 14;
+                startAutoScroll();
+            });
+            btnRight.addEventListener('mouseleave', stopAutoScroll);
+        }
+
+        // Drag & Drop Edge Auto-Scroll (fires only while user is actively dragging a card)
+        window.addEventListener('dragover', function(e) {
+            if (!isDragging) return;
+            handlePointerPosition(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('dragend', function() {
+            isDragging = false;
+            stopAutoScroll();
+        });
+
+        window.addEventListener('dragleave', function(e) {
+            if (!e.relatedTarget) {
+                stopAutoScroll();
+            }
+        });
+
+        window.addEventListener('drop', function() {
+            isDragging = false;
+            stopAutoScroll();
+        });
+    }
+
+    // ── HTML5 Drag and Drop for Kanban Columns ──
+    const cards = document.querySelectorAll('.crm-lead-card');
+    const dropZones = document.querySelectorAll('.kanban-cards-list');
+
+    cards.forEach(card => {
+        card.addEventListener('dragstart', function(e) {
+            if (this.getAttribute('draggable') === 'false' || this.classList.contains('is-readonly')) {
+                e.preventDefault();
+                return false;
+            }
+            isDragging = true;
+            didDrag = true;
+            draggedCard = this;
+            this.style.opacity = '0.4';
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', this.dataset.leadId);
+        });
+
+        card.addEventListener('dragend', function() {
+            isDragging = false;
+            setTimeout(() => { didDrag = false; }, 250);
+            if (kanban) stopAutoScroll();
+            this.style.opacity = '1';
+            draggedCard = null;
+            dropZones.forEach(zone => zone.classList.remove('drag-over'));
+        });
+
+        // Click anywhere on Kanban card to navigate inside lead details
+        card.addEventListener('click', function(e) {
+            if (isDragging || didDrag) return;
+            if (e.target.closest('a, button, input, textarea, select')) return;
+            const detailUrl = this.getAttribute('data-detail-url');
+            if (detailUrl) {
+                window.location.href = detailUrl;
+            }
+        });
+    });
+
+    // Click anywhere on List View row to navigate inside lead details
+    document.querySelectorAll('.clickable-lead-row').forEach(row => {
+        row.addEventListener('click', function(e) {
+            if (e.target.closest('a, button, input, textarea, select')) return;
+            const href = this.getAttribute('data-href');
+            if (href) {
+                window.location.href = href;
+            }
+        });
+    });
+
+    dropZones.forEach(zone => {
+        zone.addEventListener('dragover', function(e) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            this.classList.add('drag-over');
+            if (kanban && isDragging) {
+                handlePointerPosition(e.clientX, e.clientY);
+            }
+        });
+
+        zone.addEventListener('dragleave', function() {
+            this.classList.remove('drag-over');
+        });
+
+        // Helper to update column count, total value sum, and empty placeholder visibility
+        function updateColumnMetrics(col) {
+            if (!col) return;
+            const list = col.querySelector('.kanban-cards-list');
+            const placeholder = col.querySelector('.kanban-empty-placeholder');
+            const countBadge = col.querySelector('.kanban-col-count');
+            const totalEl = col.querySelector('.kanban-col-total');
+
+            const cards = list ? list.querySelectorAll('.crm-lead-card') : [];
+            const count = cards.length;
+
+            if (placeholder) {
+                placeholder.style.display = (count === 0) ? 'block' : 'none';
+            }
+
+            if (countBadge) {
+                countBadge.textContent = count;
+            }
+
+            if (totalEl) {
+                let sum = 0;
+                cards.forEach(card => {
+                    const val = parseFloat(card.dataset.dealValue || '0');
+                    if (!isNaN(val)) sum += val;
+                });
+                totalEl.textContent = '₹' + Math.round(sum).toLocaleString('en-IN');
+            }
+        }
+
+        // Initialize metrics and placeholders on load
+        document.querySelectorAll('.kanban-column').forEach(updateColumnMetrics);
+
+        zone.addEventListener('drop', function(e) {
+            e.preventDefault();
+            this.classList.remove('drag-over');
+            isDragging = false;
+            if (kanban) stopAutoScroll();
+
+            const leadId = e.dataTransfer.getData('text/plain');
+            const targetStage = this.dataset.stage;
+
+            if (draggedCard && leadId && targetStage) {
+                const sourceColumn = draggedCard.closest('.kanban-column');
+                const targetColumn = this.closest('.kanban-column');
+                const currentColumnStage = sourceColumn ? sourceColumn.dataset.stage : null;
+                if (currentColumnStage === targetStage) return; // Same column, no change
+
+                // Append card to new column optimistically
+                this.appendChild(draggedCard);
+
+                // Instantly update counts, totals, and empty placeholders for both source and target columns
+                updateColumnMetrics(sourceColumn);
+                updateColumnMetrics(targetColumn);
+
+                // Call AJAX to persist stage change
+                const csrfToken = document.querySelector('input[name="csrfmiddlewaretoken"]').value;
+                const formData = new FormData();
+                formData.append('stage', targetStage);
+
+                fetch(`/staff/crm/lead/${leadId}/update-stage/`, {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRFToken': csrfToken,
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: formData
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (!data.ok) {
+                        alert(data.message || 'Error updating stage');
+                        window.location.reload();
+                    }
+                })
+                .catch(() => {
+                    alert('Network error. Refreshing...');
+                    window.location.reload();
+                });
+            }
+        });
+    });
+})();
+</script>
+{% endblock %}

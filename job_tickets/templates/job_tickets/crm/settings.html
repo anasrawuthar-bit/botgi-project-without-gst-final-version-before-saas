@@ -1,0 +1,849 @@
+{% extends 'job_tickets/base.html' %}
+{% load static %}
+
+{% block title %}Pipeline & Category Settings | Sales CRM{% endblock %}
+
+{% block auto_page_title %}{% endblock %}
+
+{% block extra_css %}
+<style>
+    .crm-settings-wrapper {
+        padding: 1.25rem;
+        max-width: 1200px;
+        margin: 0 auto;
+    }
+    .color-swatch {
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        display: inline-block;
+        vertical-align: middle;
+        margin-right: 6px;
+        border: 1px solid rgba(0,0,0,0.1);
+    }
+    .nav-tabs .nav-link {
+        font-weight: 600;
+        color: #64748b;
+        border: none;
+        border-bottom: 2px solid transparent;
+        padding: 0.75rem 1.25rem;
+    }
+    .nav-tabs .nav-link.active {
+        color: #2563eb;
+        border-bottom: 2px solid #2563eb;
+        background: transparent;
+    }
+    .settings-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="crm-settings-wrapper">
+    <!-- Header with Back Link -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+        <div>
+            <h4 class="fw-bold mb-1 text-dark">CRM Pipeline Settings</h4>
+            <p class="text-muted small mb-0">Configure dynamic product categories and sales pipeline stages.</p>
+        </div>
+        <div>
+            <a href="{% url 'crm_pipeline' %}" class="btn btn-sm btn-outline-secondary fw-semibold">
+                <i class="fa-solid fa-arrow-left me-1"></i> Back to Pipeline
+            </a>
+        </div>
+    </div>
+
+    <!-- Tab Bar -->
+    <ul class="nav nav-tabs border-bottom mb-4" id="crmSettingsTab" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link {% if active_tab == 'categories' or not active_tab %}active{% endif %}" 
+                    id="categories-tab" data-bs-toggle="tab" data-bs-target="#categories-pane" type="button" role="tab">
+                Product Categories ({{ categories|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link {% if active_tab == 'stages' %}active{% endif %}" 
+                    id="stages-tab" data-bs-toggle="tab" data-bs-target="#stages-pane" type="button" role="tab">
+                Pipeline Stages ({{ stages|length }})
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link {% if active_tab == 'archive' %}active text-danger{% endif %}" 
+                    id="archive-tab" data-bs-toggle="tab" data-bs-target="#archive-pane" type="button" role="tab">
+                <i class="fa-solid fa-box-archive me-1 text-danger"></i> Deleted Leads Archive ({{ deleted_leads|length }})
+            </button>
+        </li>
+    </ul>
+
+    <!-- Tab Content -->
+    <div class="tab-content" id="crmSettingsTabContent">
+        <!-- ════════════════ TAB 1: PRODUCT CATEGORIES ════════════════ -->
+        <div class="tab-pane fade {% if active_tab == 'categories' or not active_tab %}show active{% endif %}" id="categories-pane" role="tabpanel">
+            <div class="settings-card p-4">
+                <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                    <div>
+                        <h6 class="fw-bold text-dark mb-0">Product & Service Categories</h6>
+                        <span class="text-muted small">Categories help segment inquiries, specifications, and pipeline metrics.</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary fw-semibold" onclick="openNewCategoryModal()">
+                        + Add Category
+                    </button>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light small text-uppercase text-muted fw-bold">
+                            <tr>
+                                <th style="width: 50px;">Order</th>
+                                <th>Category Name</th>
+                                <th>System Code</th>
+                                <th>Specifications</th>
+                                <th>Associated Leads</th>
+                                <th>Status</th>
+                                <th class="text-end pe-3" style="width: 140px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for cat in categories %}
+                            <tr>
+                                <td class="text-muted fw-bold">{{ cat.display_order }}</td>
+                                <td>
+                                    <div class="d-flex align-items-center">
+                                        <span class="color-swatch" style="background-color: {{ cat.color }};"></span>
+                                        <span class="fw-bold text-dark">{{ cat.name }}</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <code class="text-muted small">{{ cat.code }}</code>
+                                </td>
+                                <td>
+                                    <button type="button" class="btn btn-xs btn-outline-primary fw-semibold d-inline-flex align-items-center gap-1.5" onclick="openCategoryFieldsModal({{ cat.id }}, '{{ cat.name|escapejs }}')">
+                                        <i class="fa-solid fa-sliders"></i>
+                                        <span id="cat-fields-badge-{{ cat.id }}">{{ cat.fields_schema|length }} Fields</span>
+                                    </button>
+                                </td>
+                                <td>
+                                    <span class="badge bg-light text-dark border px-2 py-1">
+                                        {{ cat.lead_count }} lead{{ cat.lead_count|pluralize }}
+                                    </span>
+                                </td>
+                                <td>
+                                    {% if cat.is_active %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Active</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary-subtle text-muted border">Inactive</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end pe-3">
+                                    <div class="d-inline-flex gap-1 justify-content-end align-items-center">
+                                        <button type="button" class="btn btn-xs btn-outline-secondary" title="Edit Category"
+                                                onclick="openEditCategoryModal('{{ cat.id }}', '{{ cat.name|escapejs }}', '{{ cat.code|escapejs }}', '{{ cat.color|escapejs }}', '{{ cat.display_order }}', {{ cat.is_active|yesno:'true,false' }})">
+                                            <i class="fa-solid fa-pen-to-square"></i>
+                                        </button>
+                                        <form method="post" action="{% url 'crm_category_delete' cat.id %}" class="d-inline mb-0"
+                                              data-confirm="Are you sure you want to delete or deactivate category '{{ cat.name|escapejs }}'?"
+                                              data-confirm-title="Delete Category"
+                                              data-confirm-btn="Delete">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-xs btn-outline-danger" title="Delete Category">
+                                                <i class="fa-solid fa-trash-can"></i>
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="7" class="text-center py-4 text-muted">No categories configured.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ════════════════ TAB 2: PIPELINE STAGES ════════════════ -->
+        <div class="tab-pane fade {% if active_tab == 'stages' %}show active{% endif %}" id="stages-pane" role="tabpanel">
+            <div class="settings-card p-4">
+                <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                    <div>
+                        <h6 class="fw-bold text-dark mb-0">Sales Pipeline Stages</h6>
+                        <span class="text-muted small">Defines the sequential workflow stages and Kanban columns for deals.</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary fw-semibold" onclick="openNewStageModal()">
+                        + Add Stage
+                    </button>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light small text-uppercase text-muted fw-bold">
+                            <tr>
+                                <th style="width: 70px;">Sequence</th>
+                                <th>Stage Name</th>
+                                <th>Code</th>
+                                <th>Stage Type</th>
+                                <th>Leads In Stage</th>
+                                <th>Status</th>
+                                <th class="text-center" style="width: 100px;">Reorder</th>
+                                <th class="text-end pe-3" style="width: 140px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for stg in stages %}
+                            <tr>
+                                <td>
+                                    <span class="badge bg-dark text-white rounded-pill px-2.5">#{{ forloop.counter }}</span>
+                                </td>
+                                <td>
+                                    <div class="d-flex align-items-center">
+                                        <span class="color-swatch" style="background-color: {{ stg.color }};"></span>
+                                        <span class="fw-bold text-dark">{{ stg.name }}</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <code class="text-muted small">{{ stg.code }}</code>
+                                </td>
+                                <td>
+                                    {% if stg.is_won_stage %}
+                                        <span class="badge bg-success text-white">Won (Closure)</span>
+                                    {% elif stg.is_lost_stage %}
+                                        <span class="badge bg-danger text-white">Lost (Closure)</span>
+                                    {% else %}
+                                        <span class="badge bg-light text-dark border">Active Pipeline</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <span class="badge bg-light text-dark border px-2 py-1">
+                                        {{ stg.lead_count }} lead{{ stg.lead_count|pluralize }}
+                                    </span>
+                                </td>
+                                <td>
+                                    {% if stg.is_active %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Active</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary-subtle text-muted border">Inactive</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-center">
+                                    <div class="btn-group btn-group-sm">
+                                        {% if not forloop.first %}
+                                        <a href="{% url 'crm_stage_reorder' stg.id 'up' %}" class="btn btn-xs btn-outline-secondary" title="Move Up">
+                                            <i class="fa-solid fa-arrow-up"></i>
+                                        </a>
+                                        {% endif %}
+                                        {% if not forloop.last %}
+                                        <a href="{% url 'crm_stage_reorder' stg.id 'down' %}" class="btn btn-xs btn-outline-secondary" title="Move Down">
+                                            <i class="fa-solid fa-arrow-down"></i>
+                                        </a>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                                <td class="text-end pe-3">
+                                    <div class="d-inline-flex gap-1 justify-content-end align-items-center">
+                                        {% if stg.lead_count > 0 %}
+                                            <span class="badge bg-secondary-subtle text-secondary border px-2 py-1 small" title="Stage is currently used by {{ stg.lead_count }} active leads. Edit &amp; Delete are locked.">
+                                                <i class="fa-solid fa-lock me-1"></i>In Use ({{ stg.lead_count }})
+                                            </span>
+                                        {% else %}
+                                            <button type="button" class="btn btn-xs btn-outline-secondary" title="Edit Stage"
+                                                    onclick="openEditStageModal('{{ stg.id }}', '{{ stg.name|escapejs }}', '{{ stg.code|escapejs }}', '{{ stg.color|escapejs }}', '{{ stg.display_order }}', '{{ stg.is_won_stage|yesno:'won,' }}{{ stg.is_lost_stage|yesno:'lost,' }}', {{ stg.is_active|yesno:'true,false' }})">
+                                                <i class="fa-solid fa-pen-to-square"></i>
+                                            </button>
+                                            <form method="post" action="{% url 'crm_stage_delete' stg.id %}" class="d-inline mb-0"
+                                                  data-confirm="Are you sure you want to delete stage '{{ stg.name|escapejs }}'?"
+                                                  data-confirm-title="Delete Stage"
+                                                  data-confirm-btn="Delete">
+                                                {% csrf_token %}
+                                                <button type="submit" class="btn btn-xs btn-outline-danger" title="Delete Stage">
+                                                    <i class="fa-solid fa-trash-can"></i>
+                                                </button>
+                                            </form>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="8" class="text-center py-4 text-muted">No stages configured.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ════════════════ TAB 3: DELETED LEADS ARCHIVE ════════════════ -->
+        <div class="tab-pane fade {% if active_tab == 'archive' %}show active{% endif %}" id="archive-pane" role="tabpanel">
+            <div class="settings-card p-4">
+                <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                    <div>
+                        <h6 class="fw-bold text-dark mb-0">
+                            <i class="fa-solid fa-box-archive text-danger me-1"></i> Deleted Leads Archive (Recycle Bin)
+                        </h6>
+                        <span class="text-muted small">Leads deleted from the pipeline are safely preserved here with reason notes. You can restore them anytime.</span>
+                    </div>
+                    <div>
+                        <span class="badge bg-light text-secondary border px-2.5 py-1.5 fw-semibold">
+                            Total Deleted: {{ deleted_leads|length }}
+                        </span>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light small text-uppercase text-muted fw-bold">
+                            <tr>
+                                <th>Lead Code</th>
+                                <th>Customer & Contact</th>
+                                <th>Category</th>
+                                <th>Deal Value</th>
+                                <th>Reason for Deletion</th>
+                                <th>Deleted By & Date</th>
+                                <th class="text-end pe-3" style="width: 140px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for lead in deleted_leads %}
+                            <tr>
+                                <td>
+                                    <a href="{% url 'crm_lead_detail' lead.id %}" class="fw-bold text-decoration-none text-primary">
+                                        #{{ lead.lead_code }}
+                                    </a>
+                                </td>
+                                <td>
+                                    <div class="fw-bold text-dark">{{ lead.customer_name }}</div>
+                                    <div class="small text-muted">
+                                        <i class="fa-solid fa-phone me-1"></i>{{ lead.customer_phone }}
+                                    </div>
+                                </td>
+                                <td>
+                                    {% if lead.category_obj %}
+                                    <span class="badge" style="background-color: {{ lead.category_obj.color }}18; color: {{ lead.category_obj.color }}; border: 1px solid {{ lead.category_obj.color }}40;">
+                                        {{ lead.category_obj.name }}
+                                    </span>
+                                    {% else %}
+                                    <span class="badge bg-light text-muted border">{{ lead.get_category_display }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <span class="fw-bold text-dark">₹{{ lead.estimated_value|default:"0.00" }}</span>
+                                </td>
+                                <td>
+                                    {% if lead.deletion_reason %}
+                                    <div class="badge bg-danger-subtle text-danger border border-danger-subtle text-wrap text-start py-1.5 px-2.5" style="max-width: 280px; font-weight: 500; font-size: 0.8rem; line-height: 1.3;">
+                                        <i class="fa-solid fa-circle-exclamation me-1"></i>{{ lead.deletion_reason }}
+                                    </div>
+                                    {% else %}
+                                    <span class="text-muted small fst-italic">No reason recorded</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="small fw-semibold text-dark">
+                                        {{ lead.deleted_by.get_full_name|default:lead.deleted_by.username|default:"Staff" }}
+                                    </div>
+                                    <div class="small text-muted" title="{{ lead.deleted_at|date:'d M Y, h:i A' }}">
+                                        {{ lead.deleted_at|timesince }} ago
+                                    </div>
+                                </td>
+                                <td class="text-end pe-3">
+                                    <div class="d-inline-flex gap-1 justify-content-end align-items-center">
+                                        <form method="post" action="{% url 'crm_lead_restore' lead.id %}" class="d-inline mb-0"
+                                              data-confirm="Restore lead #{{ lead.lead_code }} ({{ lead.customer_name|escapejs }}) back to the active pipeline?"
+                                              data-confirm-title="Restore Lead"
+                                              data-confirm-btn="Restore to Pipeline">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-xs btn-outline-success fw-semibold" title="Restore to Pipeline">
+                                                <i class="fa-solid fa-rotate-left me-1"></i> Restore
+                                            </button>
+                                        </form>
+                                        <a href="{% url 'crm_lead_detail' lead.id %}" class="btn btn-xs btn-outline-secondary" title="View Lead Details">
+                                            <i class="fa-solid fa-eye"></i>
+                                        </a>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="7" class="text-center py-5 text-muted">
+                                    <i class="fa-solid fa-box-open fa-2x mb-2 d-block text-secondary opacity-50"></i>
+                                    No deleted leads in archive. All leads are active!
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════ MODAL: ADD / EDIT CATEGORY ════════════════ -->
+<div class="modal fade" id="categoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content shadow border-0">
+            <form method="post" action="{% url 'crm_category_save' %}">
+                {% csrf_token %}
+                <input type="hidden" name="category_id" id="cat-id-input" value="">
+
+                <div class="modal-header border-bottom py-2.5 px-4 bg-light">
+                    <h5 class="modal-title fw-bold text-dark mb-0" id="categoryModalTitle">Add Product Category</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Category Name <span class="text-danger">*</span></label>
+                        <input type="text" name="name" id="cat-name-input" class="form-control form-control-sm" placeholder="Category Name" required>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-6">
+                            <label class="form-label small text-muted mb-1">System Code (Optional)</label>
+                            <input type="text" name="code" id="cat-code-input" class="form-control form-control-sm" placeholder="Auto-generated if blank">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small text-muted mb-1">Display Order</label>
+                            <input type="number" name="display_order" id="cat-order-input" class="form-control form-control-sm" value="1" min="0">
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small text-muted mb-1">Badge Theme Color</label>
+                        <div class="d-flex align-items-center gap-2">
+                            <input type="color" name="color" id="cat-color-input" class="form-control form-control-color p-0 border-0" value="#2563eb" style="width: 44px; height: 32px;">
+                            <span class="small text-muted" id="cat-color-label">#2563eb</span>
+                        </div>
+                    </div>
+
+                    <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" name="is_active" value="1" id="cat-active-check" checked>
+                        <label class="form-check-label small text-dark" for="cat-active-check">Active (visible in sales inquiries & filters)</label>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-top py-2.5 px-4 bg-light">
+                    <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-primary fw-bold px-3">Save Category</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════ MODAL: ADD / EDIT STAGE ════════════════ -->
+<div class="modal fade" id="stageModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content shadow border-0">
+            <form method="post" action="{% url 'crm_stage_save' %}">
+                {% csrf_token %}
+                <input type="hidden" name="stage_id" id="stage-id-input" value="">
+
+                <div class="modal-header border-bottom py-2.5 px-4 bg-light">
+                    <h5 class="modal-title fw-bold text-dark mb-0" id="stageModalTitle">Add Pipeline Stage</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Stage Name <span class="text-danger">*</span></label>
+                        <input type="text" name="name" id="stage-name-input" class="form-control form-control-sm" placeholder="Stage Name" required>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-6">
+                            <label class="form-label small text-muted mb-1">Stage Code (Optional)</label>
+                            <input type="text" name="code" id="stage-code-input" class="form-control form-control-sm" placeholder="Auto-generated if blank">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small text-muted mb-1">Display Order</label>
+                            <input type="number" name="display_order" id="stage-order-input" class="form-control form-control-sm" value="1" min="0">
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small text-muted mb-1">Stage Type</label>
+                        <div class="d-flex flex-column gap-1.5 p-2.5 bg-light rounded border">
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="stage_type" id="type-standard" value="standard" checked>
+                                <label class="form-check-label small text-dark" for="type-standard">
+                                    <strong>Active Pipeline</strong> (in-progress deals)
+                                </label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="stage_type" id="type-won" value="won">
+                                <label class="form-check-label small text-success" for="type-won">
+                                    <strong>Won / Completed</strong> (closed deals)
+                                </label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="stage_type" id="type-lost" value="lost">
+                                <label class="form-check-label small text-danger" for="type-lost">
+                                    <strong>Lost / Dropped</strong> (dropped deals)
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small text-muted mb-1">Header Theme Color</label>
+                        <div class="d-flex align-items-center gap-2">
+                            <input type="color" name="color" id="stage-color-input" class="form-control form-control-color p-0 border-0" value="#0284c7" style="width: 44px; height: 32px;">
+                            <span class="small text-muted" id="stage-color-label">#0284c7</span>
+                        </div>
+                    </div>
+
+                    <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" name="is_active" value="1" id="stage-active-check" checked>
+                        <label class="form-check-label small text-dark" for="stage-active-check">Active in pipeline</label>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-top py-2.5 px-4 bg-light">
+                    <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-primary fw-bold px-3">Save Stage</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════ MODAL: CATEGORY SPECIFICATION FIELDS ════════════════ -->
+<div class="modal fade" id="categoryFieldsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content shadow border-0 rounded-4 overflow-hidden">
+            <div class="modal-header border-bottom py-2.5 px-4 bg-light d-flex align-items-center justify-content-between">
+                <div>
+                    <h5 class="modal-title fw-bold text-dark mb-0">
+                        <i class="fa-solid fa-sliders text-primary me-2"></i>Custom Specifications Schema
+                    </h5>
+                    <span class="text-muted small" id="catFieldsModalSubtitle">Configure dynamic specification inputs for this category</span>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <input type="hidden" id="catFieldsCategoryId" value="">
+                
+                <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                    <div>
+                        <span class="fw-bold text-dark small text-uppercase" style="letter-spacing: 0.04em;">Category Specification Fields</span>
+                        <span class="d-block text-muted small" style="font-size: 0.76rem;">Supported types: Dropdown list (`select`), Yes/No switch (`boolean`), Number (`number`), and Text (`text`).</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" onclick="addCategoryFieldRow()">
+                        <i class="fa-solid fa-plus me-1"></i> Add Field
+                    </button>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0" id="catFieldsTable">
+                        <thead class="table-light small text-muted text-uppercase fw-bold">
+                            <tr>
+                                <th style="min-width: 140px;">Field Label <span class="text-danger">*</span></th>
+                                <th style="min-width: 120px;">Field Key <span class="text-danger">*</span></th>
+                                <th style="min-width: 130px;">Input Type</th>
+                                <th style="min-width: 180px;">Dropdown Options / Config</th>
+                                <th style="min-width: 100px;">Default Value</th>
+                                <th style="width: 40px;" class="text-center"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="catFieldsTableBody">
+                            <!-- Dynamic rows inserted via JS -->
+                        </tbody>
+                    </table>
+                </div>
+                <div id="catFieldsEmptyAlert" class="text-center py-4 text-muted small d-none">
+                    <i class="fa-solid fa-layer-group d-block fs-3 mb-2 opacity-50"></i>
+                    No specification fields configured for this category yet. Click <strong>+ Add Field</strong> above.
+                </div>
+            </div>
+            <div class="modal-footer border-top py-2.5 px-4 bg-light d-flex justify-content-between align-items-center">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-sm btn-primary fw-bold px-4" id="saveCatFieldsBtn" onclick="saveCategoryFieldsSchema()">
+                    <i class="fa-solid fa-save me-1"></i> Save Specification Fields
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const catModal = new bootstrap.Modal(document.getElementById('categoryModal'));
+    const stageModal = new bootstrap.Modal(document.getElementById('stageModal'));
+    const catFieldsModal = new bootstrap.Modal(document.getElementById('categoryFieldsModal'));
+    let categoriesFieldsMap = {{ categories_fields_json|safe }};
+    let currentCatIdForFields = null;
+
+    // Specification Fields Modal Handlers
+    window.openCategoryFieldsModal = function(catId, catName) {
+        currentCatIdForFields = catId;
+        document.getElementById('catFieldsCategoryId').value = catId;
+        document.getElementById('catFieldsModalSubtitle').textContent = `Category: ${catName}`;
+        const tbody = document.getElementById('catFieldsTableBody');
+        tbody.innerHTML = '';
+
+        const fields = categoriesFieldsMap[catId] || [];
+        if (fields.length === 0) {
+            document.getElementById('catFieldsEmptyAlert').classList.remove('d-none');
+        } else {
+            document.getElementById('catFieldsEmptyAlert').classList.add('d-none');
+            fields.forEach(f => addCategoryFieldRow(f));
+        }
+        catFieldsModal.show();
+    };
+
+    window.addCategoryFieldRow = function(data = null) {
+        document.getElementById('catFieldsEmptyAlert').classList.add('d-none');
+        const tbody = document.getElementById('catFieldsTableBody');
+        const tr = document.createElement('tr');
+        tr.className = 'cat-field-row';
+
+        const labelVal = data ? (data.label || '') : '';
+        const keyVal = data ? (data.key || '') : '';
+        const typeVal = data ? (data.type || 'text') : 'text';
+        let optsVal = '';
+        if (data && data.options) {
+            optsVal = Array.isArray(data.options) ? data.options.join(', ') : data.options;
+        }
+        const defVal = data ? (data.default !== undefined ? data.default : '') : '';
+
+        tr.innerHTML = `
+            <td>
+                <input type="text" class="form-control form-control-sm field-label-input" value="${escapeHtml(labelVal)}" placeholder="Label" oninput="autoSuggestFieldKey(this)">
+            </td>
+            <td>
+                <input type="text" class="form-control form-control-sm font-monospace field-key-input" value="${escapeHtml(keyVal)}" placeholder="field_key">
+            </td>
+            <td>
+                <select class="form-select form-select-sm field-type-select" onchange="toggleFieldRowOptions(this)">
+                    <option value="text" ${typeVal === 'text' ? 'selected' : ''}>Text Input</option>
+                    <option value="number" ${typeVal === 'number' ? 'selected' : ''}>Number Input</option>
+                    <option value="select" ${typeVal === 'select' ? 'selected' : ''}>Dropdown List</option>
+                    <option value="boolean" ${typeVal === 'boolean' ? 'selected' : ''}>Yes/No Switch</option>
+                </select>
+            </td>
+            <td>
+                <input type="text" class="form-control form-control-sm field-options-input ${typeVal === 'select' ? '' : 'd-none'}" value="${escapeHtml(optsVal)}" placeholder="Option 1, Option 2, Option 3">
+                <span class="text-muted small field-options-hint ${typeVal === 'select' ? 'd-none' : ''}">Not applicable</span>
+            </td>
+            <td>
+                <input type="text" class="form-control form-control-sm field-default-input" value="${escapeHtml(defVal)}" placeholder="Default">
+            </td>
+            <td class="text-center">
+                <button type="button" class="btn btn-xs btn-outline-danger" onclick="removeCategoryFieldRow(this)" title="Delete Field">
+                    <i class="fa-solid fa-trash-can"></i>
+                </button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    };
+
+    window.toggleFieldRowOptions = function(selectEl) {
+        const tr = selectEl.closest('tr');
+        const optsInput = tr.querySelector('.field-options-input');
+        const hint = tr.querySelector('.field-options-hint');
+        if (selectEl.value === 'select') {
+            optsInput.classList.remove('d-none');
+            hint.classList.add('d-none');
+        } else {
+            optsInput.classList.add('d-none');
+            hint.classList.remove('d-none');
+        }
+    };
+
+    window.autoSuggestFieldKey = function(labelInput) {
+        const tr = labelInput.closest('tr');
+        const keyInput = tr.querySelector('.field-key-input');
+        if (!keyInput.dataset.manuallyEdited) {
+            keyInput.value = labelInput.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        }
+    };
+
+    window.removeCategoryFieldRow = function(btn) {
+        const tr = btn.closest('tr');
+        tr.remove();
+        const rows = document.querySelectorAll('.cat-field-row');
+        if (rows.length === 0) {
+            document.getElementById('catFieldsEmptyAlert').classList.remove('d-none');
+        }
+    };
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    window.saveCategoryFieldsSchema = function() {
+        const catId = currentCatIdForFields;
+        if (!catId) return;
+
+        const rows = document.querySelectorAll('.cat-field-row');
+        const schema = [];
+        let hasError = false;
+
+        rows.forEach(tr => {
+            const label = tr.querySelector('.field-label-input').value.trim();
+            let key = tr.querySelector('.field-key-input').value.trim();
+            const type = tr.querySelector('.field-type-select').value;
+            const optionsRaw = tr.querySelector('.field-options-input').value.trim();
+            const defVal = tr.querySelector('.field-default-input').value.trim();
+
+            if (!label) {
+                hasError = true;
+                tr.querySelector('.field-label-input').classList.add('is-invalid');
+                return;
+            } else {
+                tr.querySelector('.field-label-input').classList.remove('is-invalid');
+            }
+
+            if (!key) {
+                key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+            }
+
+            let opts = [];
+            if (type === 'select') {
+                opts = optionsRaw.split(',').map(s => s.trim()).filter(Boolean);
+            }
+
+            schema.push({
+                label: label,
+                key: key,
+                type: type,
+                options: opts,
+                default: defVal
+            });
+        });
+
+        if (hasError) {
+            alert('Please provide a label for all fields.');
+            return;
+        }
+
+        const saveBtn = document.getElementById('saveCatFieldsBtn');
+        const origHtml = saveBtn.innerHTML;
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> Saving...';
+
+        const csrfToken = document.querySelector('input[name="csrfmiddlewaretoken"]').value;
+
+        fetch(`/staff/crm/settings/categories/${catId}/fields/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: JSON.stringify({ fields_schema: schema })
+        })
+        .then(res => res.json())
+        .then(data => {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = origHtml;
+            if (data.ok) {
+                categoriesFieldsMap[catId] = data.fields_schema;
+                const badge = document.getElementById(`cat-fields-badge-${catId}`);
+                if (badge) {
+                    badge.textContent = `${data.fields_count} Fields`;
+                }
+                catFieldsModal.hide();
+            } else {
+                alert(data.error || 'Failed to save specification fields');
+            }
+        })
+        .catch(() => {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = origHtml;
+            alert('Network error while saving fields');
+        });
+    };
+
+    // Category Modal Handlers
+    window.openNewCategoryModal = function() {
+        document.getElementById('categoryModalTitle').textContent = 'Add Product Category';
+        document.getElementById('cat-id-input').value = '';
+        document.getElementById('cat-name-input').value = '';
+        document.getElementById('cat-code-input').value = '';
+        document.getElementById('cat-color-input').value = '#2563eb';
+        document.getElementById('cat-color-label').textContent = '#2563eb';
+        document.getElementById('cat-order-input').value = '{{ categories|length|add:1 }}';
+        document.getElementById('cat-active-check').checked = true;
+        catModal.show();
+    };
+
+    window.openEditCategoryModal = function(id, name, code, color, order, isActive) {
+        document.getElementById('categoryModalTitle').textContent = 'Edit Category';
+        document.getElementById('cat-id-input').value = id;
+        document.getElementById('cat-name-input').value = name;
+        document.getElementById('cat-code-input').value = code;
+        document.getElementById('cat-color-input').value = color || '#2563eb';
+        document.getElementById('cat-color-label').textContent = color || '#2563eb';
+        document.getElementById('cat-order-input').value = order;
+        document.getElementById('cat-active-check').checked = isActive;
+        catModal.show();
+    };
+
+    document.getElementById('cat-color-input').addEventListener('input', function() {
+        document.getElementById('cat-color-label').textContent = this.value;
+    });
+
+    // Stage Modal Handlers
+    window.openNewStageModal = function() {
+        document.getElementById('stageModalTitle').textContent = 'Add Pipeline Stage';
+        document.getElementById('stage-id-input').value = '';
+        document.getElementById('stage-name-input').value = '';
+        document.getElementById('stage-code-input').value = '';
+        document.getElementById('stage-color-input').value = '#0284c7';
+        document.getElementById('stage-color-label').textContent = '#0284c7';
+        document.getElementById('stage-order-input').value = '{{ stages|length|add:1 }}';
+        document.getElementById('type-standard').checked = true;
+        document.getElementById('stage-active-check').checked = true;
+        stageModal.show();
+    };
+
+    window.openEditStageModal = function(id, name, code, color, order, stageTypeFlags, isActive) {
+        document.getElementById('stageModalTitle').textContent = 'Edit Pipeline Stage';
+        document.getElementById('stage-id-input').value = id;
+        document.getElementById('stage-name-input').value = name;
+        document.getElementById('stage-code-input').value = code;
+        document.getElementById('stage-color-input').value = color || '#0284c7';
+        document.getElementById('stage-color-label').textContent = color || '#0284c7';
+        document.getElementById('stage-order-input').value = order;
+        if (stageTypeFlags.includes('won')) {
+            document.getElementById('type-won').checked = true;
+        } else if (stageTypeFlags.includes('lost')) {
+            document.getElementById('type-lost').checked = true;
+        } else {
+            document.getElementById('type-standard').checked = true;
+        }
+        document.getElementById('stage-active-check').checked = isActive;
+        stageModal.show();
+    };
+
+    document.getElementById('stage-color-input').addEventListener('input', function() {
+        document.getElementById('stage-color-label').textContent = this.value;
+    });
+
+    // Support URL param ?tab=
+    const urlParams = new URLSearchParams(window.location.search);
+    const tabParam = urlParams.get('tab');
+    if (tabParam === 'archive') {
+        const archiveTrigger = document.getElementById('archive-tab');
+        if (archiveTrigger) {
+            bootstrap.Tab.getOrCreateInstance(archiveTrigger).show();
+        }
+    } else if (tabParam === 'stages') {
+        const stagesTrigger = document.getElementById('stages-tab');
+        if (stagesTrigger) {
+            bootstrap.Tab.getOrCreateInstance(stagesTrigger).show();
+        }
+    }
+</script>
+{% endblock %}

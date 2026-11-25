@@ -4,10 +4,18 @@ from .helpers import (
     _net_amount_after_discount,
     _staff_access_required,
 )
+from datetime import datetime, timedelta
+import secrets
 from django.db.models import Avg, Count, Prefetch, Q
 from django.core.paginator import Paginator
 from django.views.decorators.http import require_POST
 from django.utils.text import slugify
+from django.http import JsonResponse, HttpResponseNotFound
+
+from ..models import SMTPSettings, DataWipeRecoveryVault
+from ..forms import SMTPSettingsForm
+from ..utils.smtp_manager import test_smtp_connection, send_security_otp_email
+from ..utils.data_vault_manager import execute_factory_reset, restore_vault_snapshot
 
 
 @login_required
@@ -317,6 +325,7 @@ def company_profile_settings(request):
     workspace = getattr(request, 'current_workspace', None)
     profile = CompanyProfile.get_profile(workspace=workspace)
     whatsapp_settings = WhatsAppIntegrationSettings.get_settings()
+    smtp_settings = SMTPSettings.get_settings(workspace=workspace)
 
     # Racks data for #rack-management tab
     active_jobs_prefetch = Prefetch(
@@ -350,6 +359,7 @@ def company_profile_settings(request):
 
         if 'whatsapp_settings_submit' in request.POST:
             form = CompanyProfileForm(instance=profile)
+            smtp_form = SMTPSettingsForm(instance=smtp_settings)
             whatsapp_post = request.POST.copy()
             if not (whatsapp_post.get('public_site_url') or '').strip():
                 whatsapp_post['public_site_url'] = (
@@ -363,21 +373,58 @@ def company_profile_settings(request):
                 )
             whatsapp_form = WhatsAppIntegrationSettingsForm(whatsapp_post, instance=whatsapp_settings)
             if whatsapp_form.is_valid():
-                whatsapp_form.save()
+                saved_obj = whatsapp_form.save(commit=False)
+                if 'daily_report_time' in whatsapp_form.changed_data:
+                    saved_obj.daily_report_last_sent_date = None
+                saved_obj.save()
                 messages.success(request, 'WhatsApp integration settings updated successfully.')
                 return redirect(f"{reverse('company_profile_settings')}?tab=whatsapp-integration")
             messages.error(request, 'Please fix WhatsApp settings errors and try again.')
-        else:
-            form = CompanyProfileForm(request.POST, instance=profile)
+        elif 'smtp_settings_submit' in request.POST or 'smtp_automation_submit' in request.POST:
+            form = CompanyProfileForm(instance=profile)
             whatsapp_form = WhatsAppIntegrationSettingsForm(instance=whatsapp_settings)
+            smtp_form = SMTPSettingsForm(request.POST, instance=smtp_settings)
+            if smtp_form.is_valid():
+                saved_smtp = smtp_form.save(commit=False)
+                if any(f in smtp_form.changed_data for f in ['host', 'port', 'username', 'password', 'use_tls', 'use_ssl']):
+                    saved_smtp.is_verified = False
+                saved_smtp.save()
+                if 'smtp_automation_submit' in request.POST:
+                    messages.success(request, 'Daily business summary email settings updated successfully.')
+                else:
+                    messages.success(request, 'SMTP connection credentials updated successfully. Please test connection.')
+                return redirect(f"{reverse('company_profile_settings')}?tab=smtp-settings")
+            messages.error(request, 'Please fix SMTP settings errors and try again.')
+        else:
+            form = CompanyProfileForm(request.POST, request.FILES, instance=profile)
+            whatsapp_form = WhatsAppIntegrationSettingsForm(instance=whatsapp_settings)
+            smtp_form = SMTPSettingsForm(instance=smtp_settings)
             if form.is_valid():
-                form.save()
+                profile_obj = form.save(commit=False)
+                logo_source = request.POST.get('logo_source_type', 'file')
+                clear_logo = request.POST.get('clear_logo') == '1'
+
+                if clear_logo:
+                    if profile_obj.logo:
+                        profile_obj.logo.delete(save=False)
+                    profile_obj.logo = None
+                    profile_obj.logo_url = ''
+                elif logo_source == 'url':
+                    if profile_obj.logo:
+                        profile_obj.logo.delete(save=False)
+                    profile_obj.logo = None
+                    profile_obj.logo_url = (request.POST.get('logo_url') or '').strip()
+                elif logo_source == 'file':
+                    profile_obj.logo_url = ''
+
+                profile_obj.save()
                 messages.success(request, 'Profile updated successfully!')
                 return redirect(f"{reverse('company_profile_settings')}?tab={tab_query}")
             messages.error(request, 'Please fix the company profile errors and try again.')
     else:
         form = CompanyProfileForm(instance=profile)
         whatsapp_form = WhatsAppIntegrationSettingsForm(instance=whatsapp_settings)
+        smtp_form = SMTPSettingsForm(instance=smtp_settings)
     
     if request.method == 'POST':
         initial_tab = (request.POST.get('active_tab') or '#company-info').strip() or '#company-info'
@@ -407,10 +454,20 @@ def company_profile_settings(request):
     if not initial_tab and request.GET.get('tab') == 'app-releases':
         initial_tab = '#app-releases'
 
+    active_recovery_vault = None
+    if request.user.is_superuser:
+        active_recovery_vault = DataWipeRecoveryVault.objects.filter(
+            status=DataWipeRecoveryVault.STATUS_ACTIVE,
+            expires_at__gt=timezone.now()
+        ).order_by('-created_at').first()
+
     context = {
         'form': form,
         'profile': profile,
         'whatsapp_form': whatsapp_form,
+        'smtp_form': smtp_form,
+        'smtp_settings': smtp_settings,
+        'active_recovery_vault': active_recovery_vault,
         'initial_tab': initial_tab,
         'wa_recommended_public_site_url': request.build_absolute_uri('/').rstrip('/'),
         'whatsapp_webhook_url': request.build_absolute_uri(reverse('whatsapp_cloud_webhook_api')),
@@ -1367,26 +1424,17 @@ def app_release_upload(request):
         return denied
 
     workspace = getattr(request, 'current_workspace', None)
-    version_name = (request.POST.get('version_name') or '').strip()
-    release_notes = (request.POST.get('release_notes') or '').strip()
+    apk_file = request.FILES.get('apk_file')
+    metadata_file = request.FILES.get('metadata_file')
     download_url = (request.POST.get('download_url') or '').strip()
+    release_notes = (request.POST.get('release_notes') or '').strip()
     is_active = request.POST.get('is_active') in ['on', 'true', '1']
-
-    try:
-        version_code = int(request.POST.get('version_code') or 1)
-    except (ValueError, TypeError):
-        version_code = 1
 
     try:
         min_version_code = int(request.POST.get('min_version_code') or 1)
     except (ValueError, TypeError):
         min_version_code = 1
 
-    if not version_name:
-        messages.error(request, 'Version name is required (e.g. 1.0.4).')
-        return redirect(f"{reverse('company_profile_settings')}?tab=app-releases")
-
-    apk_file = request.FILES.get('apk_file')
     if not apk_file and not download_url:
         messages.error(request, 'Please provide an APK file or an external download URL.')
         return redirect(f"{reverse('company_profile_settings')}?tab=app-releases")
@@ -1394,6 +1442,44 @@ def app_release_upload(request):
     if apk_file and not apk_file.name.lower().endswith('.apk'):
         messages.error(request, 'Uploaded file must have an .apk extension.')
         return redirect(f"{reverse('company_profile_settings')}?tab=app-releases")
+
+    from job_tickets.utils.apk_inspector import inspect_apk, inspect_metadata_json
+
+    version_name = (request.POST.get('version_name') or request.POST.get('manual_version_name') or '').strip()
+    manual_vcode = request.POST.get('version_code') or request.POST.get('manual_version_code')
+    version_code = int(manual_vcode) if manual_vcode and str(manual_vcode).isdigit() else None
+    package_name = ''
+    sha256_checksum = ''
+
+    # 1. Parse companion metadata JSON if supplied
+    if metadata_file:
+        meta_info = inspect_metadata_json(metadata_file)
+        if meta_info:
+            version_name = meta_info.get('version_name') or version_name
+            version_code = meta_info.get('version_code')
+            package_name = meta_info.get('package_name', '')
+
+    # 2. Inspect APK file if uploaded
+    if apk_file:
+        apk_info = inspect_apk(apk_file)
+        sha256_checksum = apk_info.get('sha256', '')
+        if not version_name or not version_code:
+            version_name = apk_info.get('version_name') or version_name
+            version_code = apk_info.get('version_code') or version_code
+        if not package_name:
+            package_name = apk_info.get('package_name', '')
+
+    # 3. Fallback from manual inputs if external URL without APK
+    if not version_name:
+        version_name = (request.POST.get('version_name') or '').strip()
+    if not version_code:
+        try:
+            version_code = int(request.POST.get('version_code') or 1)
+        except (ValueError, TypeError):
+            version_code = 1
+
+    if not version_name:
+        version_name = '1.0.0'
 
     if is_active:
         MobileAppRelease.objects.filter(platform=MobileAppRelease.PLATFORM_ANDROID).update(is_active=False)
@@ -1408,10 +1494,12 @@ def app_release_upload(request):
         is_active=is_active,
         apk_file=apk_file,
         download_url=download_url,
+        sha256_checksum=sha256_checksum,
+        package_name=package_name,
         uploaded_by=request.user,
     )
 
-    messages.success(request, f'Mobile App release v{release.version_name} (Build {release.version_code}) saved successfully.')
+    messages.success(request, f'Mobile App release v{release.version_name} (Build {release.version_code}) published successfully!')
     return redirect(f"{reverse('company_profile_settings')}?tab=app-releases")
 
 
@@ -1455,6 +1543,141 @@ def app_release_delete(request, release_id):
 
     messages.success(request, f'App release {version_label} deleted.')
     return redirect(f"{reverse('company_profile_settings')}?tab=app-releases")
+
+
+@login_required
+@require_POST
+def smtp_test_connection_api(request):
+    """Live test of outbound SMTP connectivity and authentication."""
+    denied = _staff_access_required(request, "company_settings")
+    if denied:
+        return JsonResponse({'ok': False, 'error': 'Permission denied'}, status=403)
+
+    workspace = getattr(request, 'current_workspace', None)
+    smtp_settings = SMTPSettings.get_settings(workspace=workspace)
+
+    recipient = (request.POST.get('test_email') or request.user.email or '').strip()
+    if not recipient:
+        return JsonResponse({'ok': False, 'error': 'Please provide a valid recipient email address for testing.'})
+
+    # If the user submitted live form credentials along with the test request, update and save them
+    live_host = request.POST.get('host')
+    if live_host is not None:
+        smtp_settings.host = live_host.strip()
+        try:
+            smtp_settings.port = int(request.POST.get('port', 587))
+        except (ValueError, TypeError):
+            smtp_settings.port = 587
+        smtp_settings.username = request.POST.get('username', '').strip()
+        new_pass = request.POST.get('password', '')
+        if new_pass:
+            smtp_settings.password = new_pass
+        smtp_settings.from_email = request.POST.get('from_email', '').strip()
+
+        # Handle TLS/SSL flags with auto-detection
+        use_tls_val = request.POST.get('use_tls') in ['1', 'true', 'True', 'on']
+        use_ssl_val = request.POST.get('use_ssl') in ['1', 'true', 'True', 'on']
+
+        if smtp_settings.port == 465 and not use_ssl_val:
+            use_ssl_val = True
+            use_tls_val = False
+        elif smtp_settings.port == 587 and not use_tls_val and not use_ssl_val:
+            use_tls_val = True
+            use_ssl_val = False
+
+        smtp_settings.use_tls = use_tls_val
+        smtp_settings.use_ssl = use_ssl_val
+        smtp_settings.save()
+
+    if not smtp_settings.host:
+        return JsonResponse({'ok': False, 'error': 'SMTP Host Server is required before sending test email.'})
+
+    success, message = test_smtp_connection(smtp_settings, recipient)
+    if success:
+        return JsonResponse({'ok': True, 'message': message})
+    else:
+        return JsonResponse({'ok': False, 'error': message})
+
+
+@login_required
+@require_POST
+def danger_zone_wipe_data_api(request):
+    """
+    Executes a multi-factor protected factory data reset:
+    1. Verifies Super Admin status.
+    2. Verifies Super Admin password.
+    3. Verifies exact confirmation string (CONFIRM DELETE ALL DATA - {company_name}).
+    4. Creates 30-day restorable vault snapshot before atomic wipe.
+    Completely decoupled from SMTP.
+    """
+    if not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Access Denied: Only Super Administrators can execute factory reset.'}, status=403)
+
+    workspace = getattr(request, 'current_workspace', None)
+
+    # 1. Verify Password
+    password = (request.POST.get('password') or '').strip()
+    if not password:
+        return JsonResponse({'ok': False, 'error': 'Please enter your Super Admin account password.'}, status=400)
+    if not request.user.check_password(password):
+        return JsonResponse({'ok': False, 'error': 'Incorrect Super Admin account password.'}, status=400)
+
+    # 2. Verify Confirmation Text
+    profile = CompanyProfile.get_profile(workspace=workspace)
+    expected_phrase = f"CONFIRM DELETE ALL DATA - {profile.company_name.strip()}"
+    typed_phrase = (request.POST.get('confirm_phrase') or '').strip()
+    if typed_phrase != expected_phrase:
+        return JsonResponse({'ok': False, 'error': f"Confirmation text does not match required phrase: '{expected_phrase}'"}, status=400)
+
+    # 3. Execute Factory Reset & Snapshot Creation
+    try:
+        result = execute_factory_reset(request.user, workspace=workspace)
+        return JsonResponse({
+            'ok': True,
+            'message': f"Factory data reset executed successfully. All operational records wiped. A 30-day recovery vault snapshot ({result['vault_id']}) has been created (expires {result['expires_at']}).",
+            'vault_id': result['vault_id'],
+        })
+    except Exception as e:
+        return JsonResponse({'ok': False, 'error': f"Execution error during factory reset: {str(e)}"}, status=500)
+
+
+@login_required
+@require_POST
+def danger_zone_restore_vault_api(request):
+    """
+    Restores an active 30-day recovery vault snapshot with Smart Non-Destructive
+    Conflict Resolution for job numbers.
+    Completely decoupled from SMTP.
+    """
+    if not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Access Denied: Only Super Administrators can restore data.'}, status=403)
+
+    workspace = getattr(request, 'current_workspace', None)
+
+    # 1. Verify Password
+    password = (request.POST.get('password') or '').strip()
+    if not password:
+        return JsonResponse({'ok': False, 'error': 'Please enter your Super Admin password.'}, status=400)
+    if not request.user.check_password(password):
+        return JsonResponse({'ok': False, 'error': 'Incorrect Super Admin password.'}, status=400)
+
+    # 2. Locate & Restore Vault
+    vault_id = (request.POST.get('vault_id') or '').strip()
+    vault = get_object_or_404(DataWipeRecoveryVault, vault_id=vault_id)
+    if vault.is_expired or vault.status != DataWipeRecoveryVault.STATUS_ACTIVE:
+        return JsonResponse({'ok': False, 'error': 'This recovery vault is no longer active or has expired.'}, status=400)
+
+    try:
+        result = restore_vault_snapshot(vault, request.user, workspace=workspace)
+        return JsonResponse({
+            'ok': True,
+            'message': result['message'],
+            'restored_jobs_count': result['restored_jobs_count'],
+            'conflicts_resolved': result['conflicts_resolved'],
+        })
+    except Exception as e:
+        return JsonResponse({'ok': False, 'error': f"Failed to restore recovery vault: {str(e)}"}, status=500)
+
 
 
 

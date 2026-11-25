@@ -1,76 +1,418 @@
 {% extends "job_tickets/base.html" %}
+{% load static %}
 
-{% block title %}{{ app_name|default:"ZynDesk" }} | Service &amp; Ticket Management{% endblock %}
+{% block title %}{{ company.company_name|default:"Tech Solutions" }} | Computer Sales, Repairs &amp; CCTV Solutions{% endblock %}
+
+{% block extra_css %}
+<style>
+    /* Customer Portal Hero */
+    .home-hero-section {
+        background: radial-gradient(100% 100% at 50% 0%, #f0f7ff 0%, #ffffff 100%);
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        padding: 3rem 2rem;
+        box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.04);
+        margin-bottom: 2.5rem;
+    }
+
+    .home-hero-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        background: #eff6ff;
+        color: #1d4ed8;
+        border: 1px solid #bfdbfe;
+        border-radius: 9999px;
+        padding: 0.4rem 1rem;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        margin-bottom: 1.25rem;
+    }
+
+    .home-hero-title {
+        font-family: 'Plus Jakarta Sans', sans-serif;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        font-size: clamp(2rem, 4vw, 2.85rem);
+        color: #0f172a;
+        line-height: 1.2;
+        margin-bottom: 1rem;
+    }
+
+    .home-hero-subtitle {
+        font-size: 1.05rem;
+        color: #64748b;
+        line-height: 1.6;
+        max-width: 680px;
+        margin: 0 auto 2rem auto;
+    }
+
+    /* Live Tracking Widget */
+    .tracking-widget-card {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 14px;
+        padding: 1.5rem;
+        box-shadow: 0 10px 25px -5px rgba(30, 41, 59, 0.08);
+        max-width: 720px;
+        margin: 0 auto;
+        text-align: left;
+    }
+
+    .tracking-widget-card .input-group-text {
+        background: #f8fafc;
+        border-color: #cbd5e1;
+        color: #64748b;
+    }
+
+    .tracking-widget-card .form-control {
+        border-color: #cbd5e1;
+        font-size: 0.95rem;
+    }
+
+    .tracking-widget-card .form-control:focus {
+        border-color: #2563eb;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+
+    /* Services Grid */
+    .service-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 1.75rem 1.5rem;
+        height: 100%;
+        transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+
+    .service-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 12px 24px -6px rgba(15, 23, 42, 0.08);
+        border-color: #bfdbfe;
+    }
+
+    .service-icon-box {
+        width: 52px;
+        height: 52px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.35rem;
+        margin-bottom: 1.25rem;
+    }
+
+    /* Step Journey */
+    .step-journey-card {
+        position: relative;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 1.5rem;
+        text-align: center;
+        height: 100%;
+    }
+
+    .step-number {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: #2563eb;
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 0.9rem;
+        margin-bottom: 1rem;
+        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.25);
+    }
+
+    /* Trust Feature Bar */
+    .trust-badge-item {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.75rem 1rem;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+    }
+
+    .trust-badge-icon {
+        color: #16a34a;
+        font-size: 1.25rem;
+    }
+
+    /* Developer Attribution Banner */
+    .developer-attribution-bar {
+        border-top: 1px solid #e2e8f0;
+        padding-top: 1.5rem;
+        margin-top: 3rem;
+        text-align: center;
+    }
+</style>
+{% endblock %}
 
 {% block content %}
-<section class="section-container hero-shell">
-    <div class="row align-items-center g-4">
-        <div class="col-lg-7">
-            <span class="hero-kicker">Powered by {{ platform.billing_author_name|default:"CoreZyn" }}</span>
-            <h1 class="hero-title mt-2">{{ app_name|default:"ZynDesk" }} - Service Billing &amp; Ticket Management</h1>
-            <p class="hero-text">
-                Handle client intake, repair lifecycle, billing, and tracking in one workflow designed for real operations.
-            </p>
-            <div class="d-flex flex-wrap gap-2 mt-3">
-                <a href="{% url 'client_login' %}" class="btn btn-primary btn-lg">
-                    <i class="fas fa-search me-2"></i>Track Service Status
-                </a>
-                {% if user.is_authenticated %}
-                    {% if user.is_staff and staff_access.staff_dashboard %}
-                        <a href="{% url 'staff_dashboard' %}" class="btn btn-outline-primary btn-lg">
-                            <i class="fas fa-table-columns me-2"></i>Open Dashboard
-                        </a>
-                    {% else %}
-                        <a href="{% url 'technician_dashboard' %}" class="btn btn-outline-primary btn-lg">
-                            <i class="fas fa-screwdriver-wrench me-2"></i>Technician Panel
-                        </a>
-                    {% endif %}
-                {% else %}
-                    <a href="{% url 'login' %}" class="btn btn-outline-primary btn-lg">
-                        <i class="fas fa-user-lock me-2"></i>Staff Login
-                    </a>
-                {% endif %}
-            </div>
+<div class="container py-2">
+    <!-- ════════════════ HERO & LIVE STATUS TRACKER ════════════════ -->
+    <section class="home-hero-section text-center">
+        <div class="home-hero-badge">
+            <i class="fa-solid fa-award"></i>
+            <span>{{ company.company_name|default:"Tech Center" }} &bull; Computer &amp; Surveillance Experts</span>
         </div>
-        <div class="col-lg-5">
-            <div class="highlight-card">
-                <h5 class="mb-3">Platform Support</h5>
-                <p class="mb-2"><i class="fas fa-building me-2"></i>{{ platform.billing_author_name|default:"CoreZyn" }}</p>
-                <p class="mb-2"><i class="fas fa-phone me-2"></i>{{ platform.support_phone|default:"+91 9567227005" }}</p>
-                <p class="mb-0">
-                    <i class="fas fa-globe me-2"></i>
-                    {% if platform.website %}
-                        <a href="{{ platform.website }}" target="_blank" rel="noopener">{{ platform.website }}</a>
-                    {% else %}
-                        <a href="https://corezyn.com" target="_blank" rel="noopener">https://corezyn.com</a>
-                    {% endif %}
-                </p>
-            </div>
-        </div>
-    </div>
-</section>
 
-<section class="section-container mt-4">
-    <h3 class="section-title mb-3">Why This Setup Is Better for Sales</h3>
-    <div class="row g-3">
-        <div class="col-md-4">
-            <div class="feature-chip">
-                <i class="fas fa-users"></i>
-                <span>Dedicated client and product masters</span>
+        <h1 class="home-hero-title">
+            Fast, Certified Tech Repair &amp; Smart Surveillance
+        </h1>
+
+        <p class="home-hero-subtitle">
+            Expert chip-level laptop &amp; desktop repairs, custom PC workstations, and high-definition CCTV security solutions for homes, shops, and enterprises.
+        </p>
+
+        <!-- Live Job Status Tracking Search Box -->
+        <div class="tracking-widget-card">
+            <div class="d-flex align-items-center justify-content-between mb-2">
+                <span class="fw-bold text-dark small">
+                    <i class="fa-solid fa-magnifying-glass text-primary me-1.5"></i> Track Repair / Service Status
+                </span>
+                <span class="badge bg-light text-muted border" style="font-size: 0.7rem;">Live Customer Portal</span>
+            </div>
+
+            <form method="post" action="{% url 'client_login' %}">
+                {% csrf_token %}
+                <div class="row g-2 align-items-center">
+                    <div class="col-md-5">
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="fa-solid fa-phone"></i></span>
+                            <input type="text" name="phone_number" class="form-control" placeholder="Mobile Number (e.g. 9847123456)" required>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="fa-solid fa-ticket"></i></span>
+                            <input type="text" name="job_code" class="form-control" placeholder="Job ID (Optional, e.g. JB-1024)">
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-primary w-100 fw-bold py-2 shadow-sm">
+                            Track Status <i class="fa-solid fa-arrow-right ms-1"></i>
+                        </button>
+                    </div>
+                </div>
+            </form>
+            <div class="text-muted small mt-2 d-flex align-items-center justify-content-between flex-wrap gap-2" style="font-size: 0.78rem;">
+                <span><i class="fa-solid fa-shield-halved text-success me-1"></i> Instant access to repair progress, diagnostic findings, and invoices.</span>
+                <a href="https://wa.me/{{ company.phone1|cut:'+'|cut:' ' }}" target="_blank" class="text-decoration-none fw-semibold text-success">
+                    <i class="fa-brands fa-whatsapp me-1"></i>Need help? WhatsApp Us
+                </a>
             </div>
         </div>
-        <div class="col-md-4">
-            <div class="feature-chip">
-                <i class="fas fa-receipt"></i>
-                <span>Branded receipts and billing outputs</span>
+    </section>
+
+    <!-- ════════════════ 4 CORE SERVICE PILLARS ════════════════ -->
+    <section class="mb-5">
+        <div class="text-center mb-4">
+            <h6 class="text-primary text-uppercase fw-bold small tracking-wider mb-1">Our Core Capabilities</h6>
+            <h2 class="h3 fw-bold text-dark mb-0">What We Specialize In</h2>
+        </div>
+
+        <div class="row g-3">
+            <!-- Service 1: CCTV & Security -->
+            <div class="col-md-6 col-lg-3">
+                <div class="service-card">
+                    <div class="service-icon-box bg-primary-subtle text-primary">
+                        <i class="fa-solid fa-video"></i>
+                    </div>
+                    <h5 class="fw-bold text-dark mb-2">CCTV &amp; Surveillance</h5>
+                    <p class="text-muted small mb-3">
+                        HD Analog &amp; Smart IP PoE camera installations, 24/7 ColorVu night vision, remote phone monitoring, and commercial AMC contracts.
+                    </p>
+                    <ul class="list-unstyled small text-secondary mb-0">
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Hikvision &amp; CP Plus</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Home &amp; Office Setup</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Annual Maintenance</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Service 2: Custom PC Builds -->
+            <div class="col-md-6 col-lg-3">
+                <div class="service-card">
+                    <div class="service-icon-box bg-purple-subtle text-primary" style="background: #f3e8ff; color: #7e22ce;">
+                        <i class="fa-solid fa-microchip"></i>
+                    </div>
+                    <h5 class="fw-bold text-dark mb-2">Custom PC Builds</h5>
+                    <p class="text-muted small mb-3">
+                        Tailored desktop workstations built for high-FPS gaming, 4K video editing, 3D rendering, and architecture/CAD workflows.
+                    </p>
+                    <ul class="list-unstyled small text-secondary mb-0">
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Intel Core &amp; AMD Ryzen</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>NVIDIA RTX Graphics</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Stress-tested Stability</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Service 3: Laptop & Desktop Repairs -->
+            <div class="col-md-6 col-lg-3">
+                <div class="service-card">
+                    <div class="service-icon-box bg-info-subtle text-info">
+                        <i class="fa-solid fa-laptop-medical"></i>
+                    </div>
+                    <h5 class="fw-bold text-dark mb-2">Chip-Level Repairs</h5>
+                    <p class="text-muted small mb-3">
+                        Micro-soldering, motherboard repairs, display replacement, broken hinges, liquid damage restoration, and NVMe SSD speed upgrades.
+                    </p>
+                    <ul class="list-unstyled small text-secondary mb-0">
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Original Spare Parts</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Quick Diagnostic Turnaround</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Warranty on Replacements</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Service 4: Networking & IT Solutions -->
+            <div class="col-md-6 col-lg-3">
+                <div class="service-card">
+                    <div class="service-icon-box bg-success-subtle text-success">
+                        <i class="fa-solid fa-network-wired"></i>
+                    </div>
+                    <h5 class="fw-bold text-dark mb-2">Networking &amp; Wi-Fi</h5>
+                    <p class="text-muted small mb-3">
+                        High-speed structured LAN cabling, mesh Wi-Fi deployments, network rack installations, router configurations, and internet security.
+                    </p>
+                    <ul class="list-unstyled small text-secondary mb-0">
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Office LAN &amp; Structured Cabling</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Long-range Access Points</li>
+                        <li><i class="fa-solid fa-check text-success me-1.5"></i>Server Rack Management</li>
+                    </ul>
+                </div>
             </div>
         </div>
-        <div class="col-md-4">
-            <div class="feature-chip">
-                <i class="fas fa-shield-alt"></i>
-                <span>Staff and client role separation with rate limits</span>
+    </section>
+
+    <!-- ════════════════ 4-STEP SERVICE JOURNEY ════════════════ -->
+    <section class="mb-5 py-4 bg-light rounded-4 border px-4">
+        <div class="text-center mb-4">
+            <h6 class="text-primary text-uppercase fw-bold small tracking-wider mb-1">Transparent Experience</h6>
+            <h2 class="h3 fw-bold text-dark mb-0">How Our Service Process Works</h2>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-6 col-lg-3">
+                <div class="step-journey-card">
+                    <div class="step-number">1</div>
+                    <h6 class="fw-bold text-dark mb-1">Intake &amp; Inspection</h6>
+                    <p class="text-muted small mb-0">Device checked in with secure condition logging and a digital job ticket receipt.</p>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div class="step-journey-card">
+                    <div class="step-number">2</div>
+                    <h6 class="fw-bold text-dark mb-1">Diagnosis &amp; Estimate</h6>
+                    <p class="text-muted small mb-0">Transparent estimate shared via WhatsApp. Work begins only after your approval.</p>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div class="step-journey-card">
+                    <div class="step-number">3</div>
+                    <h6 class="fw-bold text-dark mb-1">Precision Repair &amp; QC</h6>
+                    <p class="text-muted small mb-0">Certified technicians execute hardware repair followed by multi-point diagnostic testing.</p>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div class="step-journey-card">
+                    <div class="step-number">4</div>
+                    <h6 class="fw-bold text-dark mb-1">Ready with Warranty</h6>
+                    <p class="text-muted small mb-0">Instant pickup alert sent to your phone with warranty receipt and GST billing.</p>
+                </div>
             </div>
         </div>
+    </section>
+
+    <!-- ════════════════ TRUST BADGES ════════════════ -->
+    <section class="row g-3 mb-5">
+        <div class="col-sm-6 col-lg-3">
+            <div class="trust-badge-item">
+                <i class="fa-solid fa-certificate trust-badge-icon"></i>
+                <div>
+                    <div class="fw-bold text-dark small">Certified Technicians</div>
+                    <div class="text-muted" style="font-size: 0.75rem;">Skilled chip-level specialists</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+            <div class="trust-badge-item">
+                <i class="fa-solid fa-box-check trust-badge-icon"></i>
+                <div>
+                    <div class="fw-bold text-dark small">Genuine OEM Spares</div>
+                    <div class="text-muted" style="font-size: 0.75rem;">100% verified replacement parts</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+            <div class="trust-badge-item">
+                <i class="fa-solid fa-clock-rotate-left trust-badge-icon"></i>
+                <div>
+                    <div class="fw-bold text-dark small">Fast Turnaround</div>
+                    <div class="text-muted" style="font-size: 0.75rem;">Priority service for critical gear</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+            <div class="trust-badge-item">
+                <i class="fa-solid fa-shield-check trust-badge-icon"></i>
+                <div>
+                    <div class="fw-bold text-dark small">Service Warranty</div>
+                    <div class="text-muted" style="font-size: 0.75rem;">Peace of mind on every repair</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ════════════════ SHOP CONTACT & WHATSAPP BAR ════════════════ -->
+    <section class="card border shadow-sm rounded-4 overflow-hidden mb-4" style="background: linear-gradient(135deg, #f0f7ff 0%, #ffffff 100%); border-color: #bfdbfe !important;">
+        <div class="card-body p-4 p-md-5">
+            <div class="row align-items-center g-4">
+                <div class="col-lg-8">
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-1 mb-2 fw-semibold" style="font-size: 0.8rem;">
+                        <i class="fa-solid fa-store me-1"></i>Visit Our Center
+                    </span>
+                    <h3 class="fw-bold mb-2 text-dark" style="color: #0f172a !important; font-family: 'Plus Jakarta Sans', sans-serif;">{{ company.company_name|default:"Tech Solutions" }}</h3>
+                    <p class="text-secondary mb-3" style="max-width: 600px; font-size: 0.95rem;">
+                        <i class="fa-solid fa-location-dot me-1 text-danger"></i>
+                        {{ company.address|default:"Shop Location & Address" }}{% if company.city %}, {{ company.city }}{% endif %}{% if company.pincode %} - {{ company.pincode }}{% endif %}
+                    </p>
+                    <div class="d-flex flex-wrap align-items-center gap-3 text-secondary" style="font-size: 0.9rem;">
+                        <span><i class="fa-solid fa-phone me-1.5 text-primary"></i> {{ company.phone1|default:"+91 9567227005" }}</span>
+                        {% if company.email %}
+                        <span><i class="fa-solid fa-envelope me-1.5 text-primary"></i> {{ company.email }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-lg-4 text-lg-end">
+                    <a href="https://wa.me/{{ company.phone1|cut:'+'|cut:' ' }}" target="_blank" class="btn btn-success btn-lg fw-bold px-4 py-2.5 shadow-sm d-inline-flex align-items-center gap-2">
+                        <i class="fa-brands fa-whatsapp fs-5"></i> Chat on WhatsApp
+                    </a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ════════════════ DEVELOPER CREDIT / MARKETING ATTRIBUTION ════════════════ -->
+    <div class="developer-attribution-bar">
+        <p class="small text-muted mb-1">
+            &copy; {% now "Y" %} <strong>{{ company.company_name|default:"Tech Solutions" }}</strong>. All rights reserved.
+        </p>
+        <p class="small text-muted mb-0" style="font-size: 0.78rem;">
+            Software crafted with excellence by 
+            <a href="https://corezyn.in" target="_blank" rel="noopener" class="fw-semibold text-primary text-decoration-none">
+                CoreZyn
+            </a>
+            &bull; <a href="https://corezyn.in" target="_blank" rel="noopener" class="text-secondary text-decoration-none">www.corezyn.in</a>
+        </p>
     </div>
-</section>
+</div>
 {% endblock %}

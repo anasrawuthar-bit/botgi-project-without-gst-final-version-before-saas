@@ -22,6 +22,7 @@ from .models import (
     TechnicianProfile,
     Vendor,
     WhatsAppIntegrationSettings,
+    SMTPSettings,
 )
 from django.contrib.auth.models import User, Group
 from django.contrib.auth.forms import UserCreationForm
@@ -586,12 +587,13 @@ class VendorForm(forms.ModelForm):
 class ClientForm(forms.ModelForm):
     class Meta:
         model = Client
-        fields = ['name', 'phone', 'address', 'notes']
+        fields = ['name', 'phone', 'email', 'address', 'notes']
         widgets = {
-            'name': forms.TextInput(attrs={'class': 'form-control'}),
-            'phone': forms.TextInput(attrs={'class': 'form-control', 'placeholder': '98765 43210', 'inputmode': 'numeric'}),
-            'address': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
-            'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
+            'name': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Full Name or Organization'}),
+            'phone': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Phone Number', 'inputmode': 'numeric'}),
+            'email': forms.EmailInput(attrs={'class': 'form-control', 'placeholder': 'Email Address'}),
+            'address': forms.Textarea(attrs={'class': 'form-control', 'rows': 2, 'placeholder': 'Address / Location'}),
+            'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 2, 'placeholder': 'Notes'}),
         }
 
     def clean_phone(self):
@@ -987,7 +989,8 @@ class CompanyProfileForm(forms.ModelForm):
             'company_name': forms.TextInput(attrs={'class': 'form-control'}),
             'legal_name': forms.TextInput(attrs={'class': 'form-control'}),
             'tagline': forms.TextInput(attrs={'class': 'form-control'}),
-            'logo_url': forms.URLInput(attrs={'class': 'form-control', 'placeholder': 'https://example.com/logo.png'}),
+            'logo': forms.FileInput(attrs={'class': 'form-control form-control-sm', 'accept': 'image/png, image/jpeg, image/jpg, image/webp, image/svg+xml', 'id': 'company-logo-file-input'}),
+            'logo_url': forms.URLInput(attrs={'class': 'form-control form-control-sm', 'placeholder': 'https://example.com/logo.png', 'id': 'company-logo-url-input'}),
             'address': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
             'city': forms.TextInput(attrs={'class': 'form-control'}),
             'state': forms.TextInput(attrs={'class': 'form-control'}),
@@ -1216,3 +1219,61 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
                 self.add_error('feedback_template_name', 'Approved template name is required for feedback follow-up messages.')
 
         return cleaned_data
+
+
+class SMTPSettingsForm(forms.ModelForm):
+    daily_report_email = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'owner@example.com, manager@example.com'})
+    )
+    daily_report_time = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'})
+    )
+
+    class Meta:
+        model = SMTPSettings
+        fields = [
+            'host',
+            'port',
+            'username',
+            'password',
+            'use_tls',
+            'use_ssl',
+            'from_email',
+            'notify_daily_report',
+            'daily_report_email',
+            'daily_report_time',
+        ]
+        widgets = {
+            'host': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. smtp.yourdomain.com'}),
+            'port': forms.NumberInput(attrs={'class': 'form-control', 'placeholder': '587'}),
+            'username': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. user@yourdomain.com'}),
+            'password': forms.PasswordInput(render_value=True, attrs={'class': 'form-control', 'placeholder': '••••••••••••••••'}),
+            'use_tls': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+            'use_ssl': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+            'from_email': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Company Name <noreply@yourdomain.com>'}),
+            'notify_daily_report': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+        }
+
+    def clean(self):
+        import datetime
+        cleaned_data = super().clean()
+        port = cleaned_data.get('port')
+        use_tls = cleaned_data.get('use_tls')
+        use_ssl = cleaned_data.get('use_ssl')
+
+        if not cleaned_data.get('daily_report_time'):
+            cleaned_data['daily_report_time'] = datetime.time(21, 0)
+
+        if use_tls and use_ssl:
+            self.add_error('use_ssl', 'Cannot enable both TLS and SSL simultaneously. Port 587 uses TLS; Port 465 uses SSL.')
+        elif port == 465 and not use_ssl:
+            cleaned_data['use_ssl'] = True
+            cleaned_data['use_tls'] = False
+        elif port == 587 and not use_tls and not use_ssl:
+            cleaned_data['use_tls'] = True
+            cleaned_data['use_ssl'] = False
+
+        return cleaned_data
+

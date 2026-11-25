@@ -4,8 +4,10 @@ from django.urls import path, include # Make sure 'include' is here
 from django.conf import settings
 from django.conf.urls.static import static
 from django.views.static import serve as static_serve
+from django.views.generic.base import RedirectView
 
 urlpatterns = [
+    path('favicon.ico', RedirectView.as_view(url='/static/favicon.ico', permanent=True)),
     path('node/', admin.site.urls),
     path('', include('job_tickets.urls')), # This line adds all your app's URLs
 ]

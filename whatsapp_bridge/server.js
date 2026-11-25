@@ -2,19 +2,18 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const QRCode = require('qrcode');
 const puppeteer = require('puppeteer');
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 const { LoadUtils } = require('whatsapp-web.js/src/util/Injected/Utils');
-const { ExposeStore } = require('whatsapp-web.js/src/util/Injected/Store');
-const { ExposeLegacyStore } = require('whatsapp-web.js/src/util/Injected/LegacyStore');
 
 const PORT = parseInt(process.env.WA_BRIDGE_PORT || '3001', 10);
 const CLIENT_ID = process.env.WA_CLIENT_ID || 'botgi_default';
-const HEADLESS = String(process.env.WA_HEADLESS || 'false').toLowerCase() === 'true';
+const HEADLESS = String(process.env.WA_HEADLESS || 'true').toLowerCase() === 'true';
 const AUTH_ROOT = process.env.WA_AUTH_ROOT
   ? path.resolve(process.env.WA_AUTH_ROOT)
-  : path.join(__dirname, '.wwebjs_auth');
+  : path.join(os.homedir(), '.botgi_whatsapp_auth');
 
 const app = express();
 app.use(cors());
@@ -48,14 +47,54 @@ function clearSessionArtifacts() {
   }
 }
 
+function cleanStaleLocks() {
+  const dir = localAuthDir();
+  if (process.platform === 'win32') {
+    try {
+      require('child_process').execSync(
+        'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { ($_.CommandLine -like \'*botgi_whatsapp_auth*\' -or $_.Path -like \'*puppeteer*chrome*\') -and $_.Name -eq \'chrome.exe\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"',
+        { stdio: 'ignore', timeout: 5000 }
+      );
+    } catch (_e) {}
+  }
+
+  if (fs.existsSync(dir)) {
+    const lockNames = ['lockfile', 'DevToolsActivePort', 'SingletonLock', 'SingletonCookie', 'SingletonSocket'];
+    for (const name of lockNames) {
+      const p = path.join(dir, name);
+      try {
+        if (fs.existsSync(p)) {
+          fs.unlinkSync(p);
+        }
+      } catch (_err) {}
+    }
+  }
+}
+
+function cleanErrorMessage(error) {
+  if (!error) return '';
+  const msg = String(error.message || error || '').trim();
+  const singleLine = msg.split('\n')[0].trim();
+  return singleLine.replace(/[A-Za-z]:\\[^:\n\r\t]+/g, '').replace(/[\/\\][^\s:]+\.(js|ts|json)/g, '').trim();
+}
+
 function normalizeToDigits(rawPhone) {
   return String(rawPhone || '').replace(/\D+/g, '');
 }
 
-function toChatId(rawPhone) {
-  const digits = normalizeToDigits(rawPhone);
+function toChatId(rawPhone, defaultCountryCode = '91') {
+  let digits = normalizeToDigits(rawPhone);
   if (!digits) {
     return '';
+  }
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0') && digits.length === 11) {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 10 && defaultCountryCode) {
+    digits = `${defaultCountryCode}${digits}`;
   }
   return `${digits}@c.us`;
 }
@@ -105,7 +144,7 @@ function enqueueDispatch(taskFn) {
         const now = Date.now();
         const elapsed = now - lastDispatchTime;
         // Natural human cooldown between consecutive messages: 3.0s to 5.5s
-        const minCooldown = Math.floor(Math.random() * 2500 + 3000);
+        const minCooldown = Math.floor(Math.random() * 1000 + 1200);
         if (lastDispatchTime > 0 && elapsed < minCooldown) {
           const waitTime = minCooldown - elapsed;
           console.log(`[anti-ban] Inter-message cooldown: waiting ${waitTime}ms before dispatching next message...`);
@@ -128,11 +167,7 @@ function enqueueDispatch(taskFn) {
 }
 
 /**
- * Simulates natural human presence and typing behavior before sending.
- * 1. Sets presence to Available/Online.
- * 2. Emulates typing ("composing...") state in the target chat.
- * 3. Holds typing state for a human-like duration (1.5s - 3.5s + jitter) based on length.
- * 4. Returns a cleanup function that clears the typing state.
+ * Simulates natural human presence and typing behavior before sending automated notifications.
  */
 async function simulateHumanTyping(chatId, messageText = '') {
   if (!waClient) {
@@ -142,24 +177,24 @@ async function simulateHumanTyping(chatId, messageText = '') {
   let chat = null;
   try {
     if (typeof waClient.sendPresenceAvailable === 'function') {
-      await waClient.sendPresenceAvailable().catch(() => {});
+      waClient.sendPresenceAvailable().catch(() => {});
     }
   } catch (_e) {}
 
   try {
     if (typeof waClient.getChatById === 'function') {
-      chat = await waClient.getChatById(chatId).catch(() => null);
+      const chatPromise = waClient.getChatById(chatId).catch(() => null);
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 1200));
+      chat = await Promise.race([chatPromise, timeoutPromise]);
     }
     if (chat && typeof chat.sendStateTyping === 'function') {
       await chat.sendStateTyping().catch(() => {});
     }
   } catch (_e) {}
 
-  // Calculate realistic typing duration based on character count:
-  // ~20ms per character, clamped between 1500ms and 3500ms + 500-1200ms randomized jitter
   const charLength = typeof messageText === 'string' ? messageText.length : 40;
-  const baseDuration = Math.min(3500, Math.max(1500, charLength * 20));
-  const jitter = Math.floor(Math.random() * 700) + 500;
+  const baseDuration = Math.min(1800, Math.max(800, charLength * 15));
+  const jitter = Math.floor(Math.random() * 400) + 200;
   const typingDuration = baseDuration + jitter;
 
   console.log(`[anti-ban] Simulating human typing (${typingDuration}ms) on ${chatId}...`);
@@ -181,26 +216,45 @@ function scheduleRestart(delayMs = 8000) {
 
   restartTimer = setTimeout(() => {
     restartTimer = null;
-    initializeClient(true).catch((error) => {
+    // CRITICAL: Always pass false so saved login session is NOT wiped during automatic reconnects
+    initializeClient(false).catch((error) => {
       const details = error && error.stack ? error.stack : String(error?.message || error);
-      lastError = `Restart failed: ${details}`;
+      console.error('[bridge] Restart failure:', details);
+      lastError = `Restart failed: ${cleanErrorMessage(error)}`;
     });
   }, delayMs);
 }
 
 async function closeClient() {
+  if (takeoverInterval) {
+    clearInterval(takeoverInterval);
+    takeoverInterval = null;
+  }
+
   if (!waClient) {
+    cleanStaleLocks();
     return;
   }
 
   const client = waClient;
   waClient = null;
 
+  let browserPid = null;
+  try {
+    browserPid = client.pupBrowser?.process()?.pid;
+  } catch (_e) {}
+
   try {
     client.removeAllListeners();
     await client.destroy();
   } catch (_error) {
     // ignore destroy failures
+  }
+
+  if (browserPid && process.platform === 'win32') {
+    try {
+      require('child_process').execSync(`taskkill /PID ${browserPid} /T /F`, { stdio: 'ignore', timeout: 5000 });
+    } catch (_e) {}
   }
 
   if (waBrowser) {
@@ -211,18 +265,79 @@ async function closeClient() {
     }
     waBrowser = null;
   }
+
+  cleanStaleLocks();
+}
+
+let takeoverInterval = null;
+
+function ensureTakeoverWatcher() {
+  if (takeoverInterval) return;
+  takeoverInterval = setInterval(async () => {
+    // Only monitor takeover if the client is connected and ready
+    if (!connected || !waClient || !waClient.pupPage) return;
+    try {
+      const clicked = await waClient.pupPage.evaluate(() => {
+        const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
+        for (const btn of buttons) {
+          const text = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+          if (text === 'use here') {
+            btn.click();
+            return true;
+          }
+        }
+        return false;
+      });
+      if (clicked) {
+        console.log('[bridge] Automatically clicked "Use here" on WhatsApp Web popup!');
+      }
+    } catch (_) {}
+  }, 3000);
+}
+
+async function autoDismissTakeover() {
+  if (!waClient || !waClient.pupPage) return;
+  try {
+    const evalPromise = waClient.pupPage.evaluate(() => {
+      let clicked = false;
+      try {
+        const socket = window.require ? window.require('WAWebSocketModel')?.Socket : null;
+        if (socket && typeof socket.takeover === 'function') {
+          socket.takeover();
+          clicked = true;
+        }
+      } catch (_) {}
+
+      const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
+      for (const btn of buttons) {
+        const text = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+        if (text === 'use here') {
+          btn.click();
+          clicked = true;
+          break;
+        }
+      }
+      return clicked;
+    });
+    const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(false), 1500));
+    const dismissed = await Promise.race([evalPromise, timeoutPromise]);
+    if (dismissed) {
+      console.log('[bridge] Automatically took over session and dismissed "Use here" prompt.');
+    }
+  } catch (_) {}
 }
 
 async function updateConnectedState() {
-  if (!waClient) {
+  if (!waClient || !initialized) {
     connected = false;
     return false;
   }
 
   try {
-    const state = await waClient.getState();
+    const statePromise = waClient.getState();
+    const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 2500));
+    const state = await Promise.race([statePromise, timeoutPromise]);
     const disconnectedStates = new Set([
-      'CONFLICT',
       'DEPRECATED_VERSION',
       'PROXYBLOCK',
       'SMB_TOS_BLOCK',
@@ -236,9 +351,11 @@ async function updateConnectedState() {
     if (state) {
       lastStatus = String(state).toLowerCase();
     }
-    if (connected && state === 'CONNECTED') {
+    if (state === 'CONFLICT') {
+      autoDismissTakeover().catch(() => {});
+    }
+    if (connected && (state === 'CONNECTED' || state === 'PAIRING')) {
       latestQrDataUrl = null;
-      ensureWWebJSInjected().catch(() => {});
     }
   } catch (_error) {
     connected = false;
@@ -265,35 +382,7 @@ async function ensureWWebJSInjected() {
       return true;
     }
 
-    console.log('[bridge] window.WWebJS missing or incomplete; auto-recovering internal scripts...');
-
-    // 1. Ensure window.Store is injected
-    const hasStore = await waClient.pupPage.evaluate(() => typeof window.Store !== 'undefined');
-    if (!hasStore) {
-      let isCometOrAbove = true;
-      try {
-        const version = (await waClient.getWWebVersion()) || '';
-        isCometOrAbove = parseInt(version.split('.')?.[1] || '0', 10) >= 3000;
-      } catch (_e) {
-        isCometOrAbove = true;
-      }
-
-      if (isCometOrAbove) {
-        await waClient.pupPage.evaluate(ExposeStore);
-      } else {
-        await waClient.pupPage.evaluate(ExposeLegacyStore);
-      }
-
-      let attempts = 0;
-      while (attempts < 15) {
-        const storePresent = await waClient.pupPage.evaluate('typeof window.Store !== "undefined"');
-        if (storePresent) break;
-        await new Promise((r) => setTimeout(r, 200));
-        attempts += 1;
-      }
-    }
-
-    // 2. Inject LoadUtils (exposes window.WWebJS and all helper methods)
+    console.log('[bridge] window.WWebJS missing or incomplete; injecting LoadUtils...');
     await waClient.pupPage.evaluate(LoadUtils);
 
     const verified = await waClient.pupPage.evaluate(() => {
@@ -304,7 +393,7 @@ async function ensureWWebJSInjected() {
     });
 
     if (verified) {
-      console.log('[bridge] Successfully re-injected window.WWebJS.');
+      console.log('[bridge] Successfully injected window.WWebJS.');
       return true;
     }
     return false;
@@ -334,16 +423,27 @@ async function createClient(generation) {
 
   const client = new Client({
     authStrategy,
+    authTimeoutMs: 60000,
+    takeoverOnConflict: true,
+    takeoverTimeoutMs: 1000,
+    webVersionCache: {
+      type: 'none',
+    },
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
     puppeteer: {
-      headless: HEADLESS,
-      protocolTimeout: 120000,
+      headless: HEADLESS ? 'new' : false,
+      protocolTimeout: 300000,
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
-        '--disable-gpu',
         '--no-first-run',
         '--no-default-browser-check',
+        '--disable-extensions',
+        '--disable-session-crashed-bubble',
+        '--hide-crash-restore-bubble',
+        '--disable-features=IsolateOrigins,site-per-process',
+        '--disable-site-isolation-trials',
       ],
     },
   });
@@ -390,6 +490,7 @@ async function createClient(generation) {
     latestLinkCode = '';
     lastStatus = 'ready';
     lastError = '';
+    ensureTakeoverWatcher();
   });
 
   client.on('loading_screen', (percent, message) => {
@@ -495,8 +596,11 @@ async function initializeClient(forceRecreate = false) {
     if (forceRecreate) {
       await closeClient();
       clearSessionArtifacts();
+      cleanStaleLocks();
       resetSessionState('restarted');
     }
+
+    cleanStaleLocks();
 
     if (!waClient) {
       waClient = await createClient(generation);
@@ -512,9 +616,21 @@ async function initializeClient(forceRecreate = false) {
     connected = false;
     initialized = false;
     const details = error && error.stack ? error.stack : String(error?.message || error);
-    lastError = `Initialize failed: ${details}`;
+    lastError = `Initialize failed: ${cleanErrorMessage(error)}`;
     lastStatus = 'initialize_failed';
     console.error('[bridge] initialize error', details);
+    await closeClient();
+
+    const isAuthTimeout = String(error?.message || error).toLowerCase().includes('auth timeout');
+    if (isAuthTimeout) {
+      console.warn('[bridge] Auth timeout detected (stale/expired session). Clearing session artifacts for fresh QR login...');
+      clearSessionArtifacts();
+      cleanStaleLocks();
+      resetSessionState('awaiting_qr');
+      scheduleRestart(2000);
+      return;
+    }
+
     scheduleRestart(8000);
     throw error;
   } finally {
@@ -572,10 +688,10 @@ app.post('/api/session/logout', async (req, res) => {
     });
   } catch (error) {
     const details = error && error.message ? error.message : String(error);
-    lastError = `Logout failed: ${details}`;
+    lastError = `Logout failed: ${cleanErrorMessage(error)}`;
     return res.status(503).json({
       ok: false,
-      message: details,
+      message: cleanErrorMessage(error),
       status: lastStatus,
       lastError,
     });
@@ -591,10 +707,10 @@ app.post('/api/session/restart', async (req, res) => {
     });
   } catch (error) {
     const details = error && error.message ? error.message : String(error);
-    lastError = `Restart failed: ${details}`;
+    lastError = `Restart failed: ${cleanErrorMessage(error)}`;
     return res.status(503).json({
       ok: false,
-      message: details,
+      message: cleanErrorMessage(error),
       status: lastStatus,
       lastError,
     });
@@ -666,10 +782,10 @@ app.post('/api/messages/send', async (req, res) => {
     } catch (error) {
       await clearTyping();
       const details = error && error.message ? error.message : String(error);
-      lastError = `Send failed: ${details}`;
+      lastError = `Send failed: ${cleanErrorMessage(error)}`;
       return res.status(500).json({
         ok: false,
-        message: details,
+        message: cleanErrorMessage(error),
       });
     }
   });
@@ -761,13 +877,316 @@ app.post('/api/messages/send-pdf', async (req, res) => {
       await clearTyping();
       const details = error && error.stack ? error.stack : (error && error.message ? error.message : String(error));
       console.error('[bridge] send-pdf fatal error:', details);
-      lastError = `Send PDF failed: ${error && error.message ? error.message : details}`;
+      lastError = `Send PDF failed: ${cleanErrorMessage(error)}`;
       return res.status(500).json({
         ok: false,
-        message: error && error.message ? error.message : String(error),
+        message: cleanErrorMessage(error),
       });
     }
   });
+});
+
+// ============================================================================
+// WHATSAPP INBOX & CHAT DESK ENDPOINTS
+// ============================================================================
+
+app.get('/api/chats', async (req, res) => {
+  if (!waClient) {
+    return res.status(503).json({ ok: false, message: 'WhatsApp client is not initialized.', chats: [] });
+  }
+
+  await updateConnectedState();
+  if (!connected) {
+    return res.status(503).json({ ok: false, message: 'WhatsApp is not connected. Scan QR first.', chats: [] });
+  }
+
+  try {
+    const rawChats = await waClient.getChats();
+
+    // Resolve LID identities to actual phone numbers in puppeteer
+    let lidMap = {};
+    try {
+      const lidIds = rawChats
+        .filter((c) => c.id?._serialized && c.id._serialized.endsWith('@lid'))
+        .map((c) => c.id._serialized);
+
+      if (lidIds.length > 0 && waClient.pupPage) {
+        lidMap = await waClient.pupPage.evaluate((ids) => {
+          const map = {};
+          try {
+            const widFactory = window.require('WAWebWidFactory');
+            const apiContact = window.require('WAWebApiContact');
+            const contactColl = window.require('WAWebCollections')?.Contact;
+            for (const id of ids) {
+              try {
+                const wid = widFactory.createWidFromWidLike(id);
+                const alt = apiContact ? apiContact.getAlternateUserWid(wid) : null;
+                if (alt && alt._serialized && alt._serialized.endsWith('@c.us')) {
+                  map[id] = alt.user;
+                  continue;
+                }
+                const contact = contactColl ? contactColl.get(id) : null;
+                if (contact && contact.phoneNumber) {
+                  const cleaned = String(contact.phoneNumber).replace(/\D+/g, '');
+                  if (cleaned) map[id] = cleaned;
+                }
+              } catch (_) {}
+            }
+          } catch (_) {}
+          return map;
+        }, lidIds);
+      }
+    } catch (_e) {
+      // ignore LID resolution failure
+    }
+
+    const chats = rawChats.map((c) => {
+      const lastMsg = c.lastMessage;
+      let lastMsgText = '';
+      if (lastMsg) {
+        lastMsgText = lastMsg.body || (lastMsg.hasMedia ? `[${lastMsg.type || 'Attachment'}]` : '');
+      }
+
+      const serialized = c.id?._serialized || '';
+      const isGroup = Boolean(c.isGroup) || serialized.endsWith('@g.us');
+      const isChannel = serialized.endsWith('@newsletter');
+      let phone = '';
+      let chatType = 'user';
+
+      if (isGroup) {
+        chatType = 'group';
+        phone = '';
+      } else if (isChannel) {
+        chatType = 'channel';
+        phone = '';
+      } else if (serialized.endsWith('@c.us')) {
+        phone = c.id.user || '';
+        chatType = 'user';
+      } else if (serialized.endsWith('@lid')) {
+        phone = lidMap[serialized] || '';
+        chatType = phone ? 'user' : 'business_lid';
+      } else {
+        phone = c.id?.user || '';
+      }
+
+      return {
+        id: serialized,
+        name: c.name || c.formattedTitle || (phone ? `+${phone}` : 'Unknown'),
+        phone,
+        chatType,
+        isGroup,
+        isChannel,
+        unreadCount: c.unreadCount || 0,
+        timestamp: c.timestamp ? c.timestamp * 1000 : (lastMsg?.timestamp ? lastMsg.timestamp * 1000 : Date.now()),
+        archived: Boolean(c.archived),
+        pinned: Boolean(c.pinned),
+        lastMessage: lastMsg
+          ? {
+              id: lastMsg.id?._serialized,
+              body: lastMsgText,
+              fromMe: Boolean(lastMsg.fromMe),
+              timestamp: lastMsg.timestamp ? lastMsg.timestamp * 1000 : Date.now(),
+              type: lastMsg.type,
+              hasMedia: Boolean(lastMsg.hasMedia),
+              ack: lastMsg.ack ?? 0,
+            }
+          : null,
+      };
+    });
+
+    // Sort recent chats first
+    chats.sort((a, b) => b.timestamp - a.timestamp);
+    return res.json({ ok: true, count: chats.length, chats: chats.slice(0, 100) });
+  } catch (error) {
+    console.error('[bridge] getChats error:', error?.message || error);
+    return res.status(500).json({ ok: false, message: error?.message || String(error), chats: [] });
+  }
+});
+
+app.get('/api/chats/:chatId/messages', async (req, res) => {
+  if (!waClient) {
+    return res.status(503).json({ ok: false, message: 'WhatsApp client is not initialized.', messages: [] });
+  }
+
+  await updateConnectedState();
+  if (!connected) {
+    return res.status(503).json({ ok: false, message: 'WhatsApp is not connected. Scan QR first.', messages: [] });
+  }
+
+  const chatId = req.params.chatId;
+  const limit = Math.min(Math.max(parseInt(req.query.limit || '50', 10), 1), 100);
+
+  try {
+    const chat = await waClient.getChatById(chatId);
+    if (!chat) {
+      return res.status(404).json({ ok: false, message: 'Chat not found.', messages: [] });
+    }
+
+    const rawMessages = await chat.fetchMessages({ limit });
+    const messages = rawMessages.map((m) => {
+      return {
+        id: m.id._serialized,
+        chatId: m.fromMe ? m.to : m.from,
+        fromMe: Boolean(m.fromMe),
+        from: m.from,
+        to: m.to,
+        author: m.author || null,
+        body: m.body || '',
+        timestamp: m.timestamp ? m.timestamp * 1000 : Date.now(),
+        type: m.type,
+        hasMedia: Boolean(m.hasMedia),
+        ack: m.ack ?? 0, // -1=error, 0=pending, 1=sent, 2=delivered, 3=read
+      };
+    });
+
+    return res.json({ ok: true, count: messages.length, messages });
+  } catch (error) {
+    console.error('[bridge] fetchMessages error:', error?.message || error);
+    return res.status(500).json({ ok: false, message: error?.message || String(error), messages: [] });
+  }
+});
+
+app.post('/api/chats/:chatId/send', async (req, res) => {
+  if (!waClient) {
+    return res.status(503).json({ ok: false, message: 'WhatsApp client is not initialized.' });
+  }
+
+  await updateConnectedState();
+  if (!connected) {
+    return res.status(503).json({ ok: false, message: 'WhatsApp is not connected. Scan QR first.' });
+  }
+
+  const chatId = req.params.chatId;
+  const message = String(req.body?.message || '').trim();
+  const rawPhone = String(req.body?.phone || '').trim();
+
+  if (!message) {
+    return res.status(400).json({ ok: false, message: 'Message text is required.' });
+  }
+
+  // Multi-device target resolution:
+  // Individual user contacts must be sent to <digits>@c.us so WhatsApp routes and delivers them.
+  // Sending directly to a raw @lid leaves messages stalled in local ack: 0 (pending outbox).
+  let targetChatId = chatId;
+  if (chatId.endsWith('@lid')) {
+    let resolvedPhone = rawPhone ? normalizeToDigits(rawPhone) : '';
+    if (!resolvedPhone && waClient.pupPage) {
+      try {
+        resolvedPhone = await waClient.pupPage.evaluate((lid) => {
+          try {
+            const widFactory = window.require('WAWebWidFactory');
+            const apiContact = window.require('WAWebApiContact');
+            const contactColl = window.require('WAWebCollections')?.Contact;
+            const wid = widFactory.createWidFromWidLike(lid);
+            const alt = apiContact ? apiContact.getAlternateUserWid(wid) : null;
+            if (alt && alt._serialized && alt._serialized.endsWith('@c.us')) {
+              return alt.user;
+            }
+            const contact = contactColl ? contactColl.get(lid) : null;
+            if (contact && contact.phoneNumber) {
+              return String(contact.phoneNumber).replace(/\D+/g, '');
+            }
+          } catch (_) {}
+          return '';
+        }, chatId);
+      } catch (_) {}
+    }
+    if (resolvedPhone) {
+      targetChatId = `${resolvedPhone}@c.us`;
+      console.log(`[bridge] Resolved desk chat LID ${chatId} -> destination JID ${targetChatId}`);
+    }
+  }
+
+  try {
+    if (typeof waClient.sendPresenceAvailable === 'function') {
+      waClient.sendPresenceAvailable().catch(() => {});
+    }
+
+    let response;
+    try {
+      response = await waClient.sendMessage(targetChatId, message);
+    } catch (sendErr) {
+      const errStr = String(sendErr?.message || sendErr);
+      if (errStr.includes('getChat') || errStr.includes('WWebJS') || errStr.includes('undefined')) {
+        console.warn('[bridge] Desk send error encountered, re-injecting and retrying once:', errStr);
+        await ensureWWebJSInjected();
+        response = await waClient.sendMessage(targetChatId, message);
+      } else {
+        throw sendErr;
+      }
+    }
+
+    const delivery = serializeSendResult(response);
+    return res.json({
+      ok: true,
+      messageId: delivery.messageId,
+      delivery,
+      msg: {
+        id: delivery.messageId,
+        chatId,
+        fromMe: true,
+        body: message,
+        timestamp: Date.now(),
+        type: 'chat',
+        ack: delivery.ack ?? 1,
+      },
+    });
+  } catch (error) {
+    const details = error && error.message ? error.message : String(error);
+    console.error(`[bridge] Desk send to ${targetChatId} failed:`, details);
+    return res.status(500).json({ ok: false, message: details });
+  }
+});
+
+app.post('/api/chats/:chatId/mark-read', async (req, res) => {
+  if (!waClient || !connected) {
+    return res.json({ ok: false, message: 'Not connected' });
+  }
+
+  try {
+    const chat = await waClient.getChatById(req.params.chatId);
+    if (chat) {
+      await chat.sendSeen();
+    }
+    return res.json({ ok: true });
+  } catch (error) {
+    return res.json({ ok: false, message: error?.message || String(error) });
+  }
+});
+
+app.get('/api/debug/screenshot', async (req, res) => {
+  if (!waClient || !waClient.pupPage) {
+    return res.status(500).send('No pupPage');
+  }
+  try {
+    const buf = await waClient.pupPage.screenshot({ fullPage: false });
+    res.setHeader('Content-Type', 'image/png');
+    return res.send(buf);
+  } catch (err) {
+    return res.status(500).send(err.message);
+  }
+});
+
+app.post('/api/session/takeover', async (req, res) => {
+  if (!waClient || !waClient.pupPage) {
+    return res.status(503).json({ ok: false, message: 'No pupPage' });
+  }
+  try {
+    const clicked = await waClient.pupPage.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
+      for (const btn of buttons) {
+        const text = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+        if (text === 'use here') {
+          btn.click();
+          return true;
+        }
+      }
+      return false;
+    });
+    return res.json({ ok: true, clicked });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 function startServer() {

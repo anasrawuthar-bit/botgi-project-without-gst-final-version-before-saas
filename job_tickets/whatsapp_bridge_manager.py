@@ -100,9 +100,44 @@ def bridge_process_snapshot(settings_obj=None) -> dict:
         'running': _process_is_running(pid),
         'reachable': _bridge_is_reachable(settings_obj),
         'base_url': _settings_base_url(settings_obj),
-        'log_file': str(LOG_FILE),
-        'error_log_file': str(ERR_LOG_FILE),
     }
+
+
+def _cleanup_chrome_locks(settings_obj=None) -> None:
+    if os.name == 'nt':
+        try:
+            ps_cmd = (
+                "Get-CimInstance Win32_Process | "
+                "Where-Object { ($_.CommandLine -like '*botgi_whatsapp_auth*' -or $_.Path -like '*puppeteer*chrome*') -and $_.Name -eq 'chrome.exe' } | "
+                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+            )
+            subprocess.run(['powershell', '-NoProfile', '-Command', ps_cmd], capture_output=True, timeout=10)
+        except Exception:
+            pass
+
+    client_id = os.environ.get('WA_CLIENT_ID', 'botgi_default')
+    auth_root = Path(os.environ.get('WA_AUTH_ROOT') or (Path.home() / '.botgi_whatsapp_auth'))
+    session_dir = auth_root / f'session-{client_id}'
+    for lock_name in ['lockfile', 'DevToolsActivePort', 'SingletonLock', 'SingletonCookie', 'SingletonSocket']:
+        lock_file = session_dir / lock_name
+        try:
+            if lock_file.exists():
+                lock_file.unlink()
+        except OSError:
+            pass
+
+
+def _kill_port_owner(port: int = 3001) -> None:
+    if os.name == 'nt':
+        try:
+            ps_cmd = f"(Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue).OwningProcess | Select-Object -Unique"
+            completed = subprocess.run(['powershell', '-NoProfile', '-Command', ps_cmd], capture_output=True, text=True, timeout=5)
+            for line in (completed.stdout or '').splitlines():
+                line = line.strip()
+                if line.isdigit() and int(line) > 0:
+                    subprocess.run(['taskkill', '/PID', line, '/T', '/F'], capture_output=True, timeout=5)
+        except Exception:
+            pass
 
 
 def start_bridge(settings_obj=None) -> dict:
@@ -122,14 +157,8 @@ def start_bridge(settings_obj=None) -> dict:
             'process': bridge_process_snapshot(settings_obj),
         }
 
-    pid = _read_pid()
-    if _process_is_running(pid):
-        return {
-            'ok': True,
-            'started': False,
-            'message': 'Bridge process is already running.',
-            'process': bridge_process_snapshot(settings_obj),
-        }
+    stop_bridge()
+    _cleanup_chrome_locks()
 
     server_js = BRIDGE_DIR / 'server.js'
     node_modules = BRIDGE_DIR / 'node_modules'
@@ -137,14 +166,14 @@ def start_bridge(settings_obj=None) -> dict:
         return {
             'ok': False,
             'started': False,
-            'error': f'Bridge server file not found: {server_js}',
+            'error': 'WhatsApp bridge server component is missing.',
             'process': bridge_process_snapshot(settings_obj),
         }
     if not node_modules.exists():
         return {
             'ok': False,
             'started': False,
-            'error': 'Bridge dependencies are missing. Run npm install inside whatsapp_bridge.',
+            'error': 'WhatsApp bridge dependencies are not installed on the system.',
             'process': bridge_process_snapshot(settings_obj),
         }
 
@@ -157,13 +186,20 @@ def start_bridge(settings_obj=None) -> dict:
             'process': bridge_process_snapshot(settings_obj),
         }
 
+    auth_root = Path.home() / '.botgi_whatsapp_auth'
     env = os.environ.copy()
     env.setdefault('WA_BRIDGE_PORT', _bridge_port(settings_obj))
     env.setdefault('WA_CLIENT_ID', 'botgi_default')
     env.setdefault('WA_HEADLESS', 'true')
+    env.setdefault('WA_AUTH_ROOT', str(auth_root))
 
-    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
-    with LOG_FILE.open('a', encoding='utf-8') as stdout, ERR_LOG_FILE.open('a', encoding='utf-8') as stderr:
+    creationflags = 0
+    if os.name == 'nt':
+        creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'DETACHED_PROCESS', 0)
+
+    stdout = os.open(str(LOG_FILE), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    stderr = os.open(str(ERR_LOG_FILE), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    try:
         process = subprocess.Popen(
             [node_exe, 'server.js'],
             cwd=str(BRIDGE_DIR),
@@ -171,7 +207,11 @@ def start_bridge(settings_obj=None) -> dict:
             stdout=stdout,
             stderr=stderr,
             creationflags=creationflags,
+            close_fds=(os.name != 'nt'),
         )
+    finally:
+        os.close(stdout)
+        os.close(stderr)
 
     _write_pid(process.pid)
     time.sleep(1)
@@ -186,10 +226,7 @@ def start_bridge(settings_obj=None) -> dict:
 
 def stop_bridge() -> dict:
     pid = _read_pid()
-    if not pid:
-        return {'ok': True, 'stopped': False, 'message': 'No bridge PID file found.'}
-
-    if _process_is_running(pid):
+    if pid and _process_is_running(pid):
         if os.name == 'nt':
             subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True, text=True, timeout=15)
         else:
@@ -198,15 +235,21 @@ def stop_bridge() -> dict:
             if _process_is_running(pid):
                 os.kill(pid, 9)
 
+    _kill_port_owner(3001)
+    _cleanup_chrome_locks()
     _remove_pid()
     return {'ok': True, 'stopped': True, 'message': 'Bridge process stopped.'}
 
 
 def clear_bridge_session(settings_obj=None) -> dict:
+    _cleanup_chrome_locks(settings_obj)
     client_id = os.environ.get('WA_CLIENT_ID', 'botgi_default')
-    auth_root = Path(os.environ.get('WA_AUTH_ROOT') or BRIDGE_DIR / '.wwebjs_auth')
+    auth_root = Path(os.environ.get('WA_AUTH_ROOT') or (Path.home() / '.botgi_whatsapp_auth'))
     session_dir = auth_root / f'session-{client_id}'
     shutil.rmtree(session_dir, ignore_errors=True)
+    # Also clean legacy dir if it exists
+    legacy_dir = BRIDGE_DIR / '.wwebjs_auth' / f'session-{client_id}'
+    shutil.rmtree(legacy_dir, ignore_errors=True)
     return {'ok': True, 'cleared': True, 'session_dir': str(session_dir)}
 
 
@@ -227,5 +270,6 @@ def restart_bridge(settings_obj=None, *, clear_session: bool = False) -> dict:
 def ensure_bridge_running(settings_obj=None) -> dict:
     if _bridge_is_reachable(settings_obj):
         return bridge_process_snapshot(settings_obj)
+    stop_bridge()
     start_bridge(settings_obj)
     return bridge_process_snapshot(settings_obj)

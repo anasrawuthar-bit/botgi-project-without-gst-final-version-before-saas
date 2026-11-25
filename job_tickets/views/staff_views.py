@@ -2035,7 +2035,7 @@ def staff_job_detail(request, job_code):
             with transaction.atomic():
                 job.status = new_status
                 update_fields = ['status', 'updated_at']
-                if new_status == 'Closed' and not job.closed_at:
+                if new_status == 'Closed':
                     job.closed_at = timezone.now()
                     update_fields.append('closed_at')
                 if new_status == 'Closed' and not job.feedback_due_at:
@@ -2465,6 +2465,7 @@ def staff_job_detail(request, job_code):
 
     context = {
         'job': job,
+        'closed_dates': get_job_closed_dates(job, history_logs=history_logs),
         'service_logs': job.service_logs.all(),
         'history_logs': history_logs,
         'total_parts_cost': job.part_total,
@@ -3316,7 +3317,12 @@ def task_dashboard(request):
     # Technician filter
     tech_id = request.GET.get('tech')
     if tech_id == 'pool':
-        qs = qs.filter(Q(is_open_to_all=True) | Q(assigned_to__isnull=True))
+        qs = qs.filter(
+            assigned_to__isnull=True,
+            assigned_user__isnull=True,
+            claimed_at__isnull=True,
+            status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS]
+        )
     elif tech_id:
         qs = qs.filter(assigned_to_id=tech_id)
 
@@ -3356,7 +3362,9 @@ def task_dashboard(request):
     in_progress_count = base_qs.filter(status=Task.STATUS_IN_PROGRESS).count()
     done_count = base_qs.filter(status=Task.STATUS_DONE).count()
     pool_count = base_qs.filter(
-        Q(is_open_to_all=True) | Q(assigned_to__isnull=True),
+        assigned_to__isnull=True,
+        assigned_user__isnull=True,
+        claimed_at__isnull=True,
         status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
     ).count()
     alarm_count = base_qs.filter(

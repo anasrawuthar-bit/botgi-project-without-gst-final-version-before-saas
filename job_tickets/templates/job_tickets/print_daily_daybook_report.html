@@ -100,6 +100,9 @@
             </form>
         </div>
         <div class="d-flex align-items-center gap-2">
+            <button type="button" class="btn btn-outline-primary btn-sm" id="print-send-daybook-email-btn" data-date="{{ target_date_str }}">
+                <i class="fas fa-envelope me-1"></i>Email Summary
+            </button>
             <a href="{% url 'export_daily_daybook_csv' %}?date={{ target_date_str }}" class="btn btn-outline-secondary btn-sm">
                 <i class="fas fa-file-csv me-1"></i>Export CSV
             </a>
@@ -397,4 +400,46 @@
     </div>
 
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const emailBtn = document.getElementById('print-send-daybook-email-btn');
+    if (emailBtn) {
+        emailBtn.addEventListener('click', async function () {
+            const reportDate = emailBtn.getAttribute('data-date') || '';
+            const recipientOverride = prompt('Enter recipient email address (leave empty to use configured company email):', '');
+            if (recipientOverride === null) return;
+            
+            emailBtn.disabled = true;
+            const originalHtml = emailBtn.innerHTML;
+            emailBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Sending...';
+            try {
+                const response = await fetch("{% url 'email_daily_report_send_api' %}", {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': '{{ csrf_token }}',
+                    },
+                    body: JSON.stringify({
+                        date: reportDate,
+                        email: recipientOverride.trim(),
+                    }),
+                });
+                const payload = await response.json();
+                if (response.ok && payload.ok) {
+                    const sentTo = (payload.sent_recipients || []).join(', ') || 'recipient';
+                    alert(`Daily report email successfully sent to: ${sentTo}`);
+                } else {
+                    alert(`Failed to send email report: ${payload.error || payload.message || 'Unknown error'}`);
+                }
+            } catch (err) {
+                alert(`Error: ${err.message}`);
+            } finally {
+                emailBtn.disabled = false;
+                emailBtn.innerHTML = originalHtml;
+            }
+        });
+    }
+});
+</script>
 {% endblock %}

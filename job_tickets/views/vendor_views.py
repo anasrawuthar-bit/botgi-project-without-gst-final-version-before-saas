@@ -253,7 +253,7 @@ def request_specialized_service(request, job_code):
 
 @login_required
 def mark_service_returned(request, service_id):
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "vendor_management")
     if denied:
         return denied
 
@@ -359,7 +359,7 @@ def mark_service_returned(request, service_id):
 @require_POST
 def edit_returned_service_amounts(request, service_id):
     """Edit vendor cost, bill number, return date, and client charge after marking returned."""
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "vendor_management")
     if denied:
         return denied
 
@@ -499,7 +499,7 @@ def edit_returned_service_amounts(request, service_id):
 @login_required
 @require_POST
 def record_vendor_payment(request, vendor_id):
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "vendor_management")
     if denied:
         return denied
 
@@ -659,7 +659,7 @@ INVENTORY_ENTRY_CONFIG = {
 
 @login_required
 def vendor_dashboard(request):
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "vendor_management")
     if denied:
         return denied
     current_workspace = getattr(request, 'current_workspace', None)
@@ -806,7 +806,7 @@ def vendor_dashboard(request):
 @require_POST
 def edit_vendor(request, vendor_id):
     """Edit an existing vendor."""
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "vendor_management")
     if denied:
         return denied
     
@@ -834,7 +834,7 @@ def edit_vendor(request, vendor_id):
 @require_POST
 def toggle_vendor_status(request, vendor_id):
     """Enable or disable a vendor."""
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "vendor_management")
     if denied:
         return denied
 

@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:http/http.dart' as http;
-
 import '../config/app_config.dart';
 import '../models/task_model.dart';
+import '../utils/app_exceptions.dart';
+import 'api_client.dart';
 import 'auth_service.dart';
 
 class TasksService {
@@ -13,25 +13,7 @@ class TasksService {
 
   /// Converts exceptions and raw server responses into clear, human-friendly error messages.
   static String formatError(Object error) {
-    if (error is SocketException) {
-      return 'Unable to reach server. Please check your internet connection.';
-    }
-    if (error is TimeoutException) {
-      return 'Server response timed out. Please try again.';
-    }
-    if (error is FormatException) {
-      return 'Server response format was invalid.';
-    }
-    final str = error.toString().replaceFirst('Exception: ', '').trim();
-    if (str.contains('SocketException') ||
-        str.contains('Failed host lookup') ||
-        str.contains('Network is unreachable')) {
-      return 'Network connection lost. Please check your internet connection.';
-    }
-    if (str.contains('Connection refused') || str.contains('Connection timed out')) {
-      return 'Server is temporarily unreachable. Please try again.';
-    }
-    return str.isNotEmpty ? str : 'An unexpected error occurred. Please try again.';
+    return AppException.getDisplayMessage(error);
   }
 
   final AuthService _authService;
@@ -48,8 +30,9 @@ class TasksService {
     String query = '',
     bool mineOnly = false,
     bool poolOnly = false,
+    bool createdByMe = false,
   }) {
-    return '${status}_${priority}_${query}_${mineOnly}_$poolOnly';
+    return '${status}_${priority}_${query}_${mineOnly}_${poolOnly}_$createdByMe';
   }
 
   TaskListResponse? getCachedTasksWithMetrics({
@@ -58,6 +41,7 @@ class TasksService {
     String query = '',
     bool mineOnly = false,
     bool poolOnly = false,
+    bool createdByMe = false,
   }) {
     final key = _buildCacheKey(
       status: status,
@@ -65,6 +49,7 @@ class TasksService {
       query: query,
       mineOnly: mineOnly,
       poolOnly: poolOnly,
+      createdByMe: createdByMe,
     );
     return _tasksCache[key];
   }
@@ -79,28 +64,25 @@ class TasksService {
     String query = '',
     bool mineOnly = false,
     bool poolOnly = false,
+    bool createdByMe = false,
   }) async {
     final queryParams = <String, String>{};
     if (status.isNotEmpty) queryParams['status'] = status;
     if (priority.isNotEmpty) queryParams['priority'] = priority;
-    if (query.isNotEmpty) queryParams['query'] = query;
+    if (query.isNotEmpty) {
+      queryParams['q'] = query;
+      queryParams['query'] = query;
+    }
     if (mineOnly) queryParams['mine'] = '1';
     if (poolOnly) queryParams['pool'] = '1';
+    if (createdByMe) queryParams['created_by'] = '1';
 
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/').replace(
       queryParameters: queryParams.isEmpty ? null : queryParams,
     );
 
-    final response = await http.get(uri, headers: _authService.authHeaders());
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load tasks.');
-    }
+    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final tasksJson = body['tasks'];
     final metricsJson = body['metrics'];
@@ -129,6 +111,7 @@ class TasksService {
       query: query,
       mineOnly: mineOnly,
       poolOnly: poolOnly,
+      createdByMe: createdByMe,
     );
     _tasksCache[key] = result;
 
@@ -141,6 +124,7 @@ class TasksService {
     String query = '',
     bool mineOnly = false,
     bool poolOnly = false,
+    bool createdByMe = false,
   }) async {
     final response = await fetchTasksWithMetrics(
       status: status,
@@ -148,29 +132,22 @@ class TasksService {
       query: query,
       mineOnly: mineOnly,
       poolOnly: poolOnly,
+      createdByMe: createdByMe,
     );
     return response.tasks;
   }
 
   Future<TaskModel> fetchTaskDetail(int taskId) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/');
-    final response = await http.get(uri, headers: _authService.authHeaders());
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode == 403) {
-      throw Exception(body['message'] ?? 'You do not have access to this task.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load task details.');
-    }
+    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final taskJson = body['task'];
     if (taskJson is! Map<String, dynamic>) {
-      throw Exception('Malformed task detail response.');
+      throw const AppException(
+        message: 'Malformed task detail response received from server.',
+        type: AppExceptionType.validation,
+      );
     }
 
     return TaskModel.fromJson(taskJson);
@@ -178,25 +155,62 @@ class TasksService {
 
   Future<TaskModel> acceptTask(int taskId) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/accept/');
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       uri,
       headers: _authService.authHeaders(),
     );
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to claim task.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final taskJson = body['task'];
     if (taskJson is! Map<String, dynamic>) {
-      throw Exception('Malformed task response from server.');
+      throw const AppException(
+        message: 'Malformed task response from server.',
+        type: AppExceptionType.validation,
+      );
     }
 
+    invalidateTasksCache();
+    return TaskModel.fromJson(taskJson);
+  }
+
+  Future<TaskModel> releaseTask(int taskId) async {
+    final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/release/');
+    final response = await _authService.apiClient.post(
+      uri,
+      headers: _authService.authHeaders(),
+    );
+    final body = ApiClient.safeJsonDecode(response.body);
+
+    final taskJson = body['task'];
+    if (taskJson is! Map<String, dynamic>) {
+      throw const AppException(
+        message: 'Malformed task response from server.',
+        type: AppExceptionType.validation,
+      );
+    }
+
+    invalidateTasksCache();
+    return TaskModel.fromJson(taskJson);
+  }
+
+  Future<TaskModel> reassignTask(int taskId, int assignedUserId) async {
+    final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/reassign/');
+    final response = await _authService.apiClient.post(
+      uri,
+      headers: _authService.authHeaders(),
+      body: jsonEncode({'assigned_user_id': assignedUserId}),
+    );
+    final body = ApiClient.safeJsonDecode(response.body);
+
+    final taskJson = body['task'];
+    if (taskJson is! Map<String, dynamic>) {
+      throw const AppException(
+        message: 'Malformed task response from server.',
+        type: AppExceptionType.validation,
+      );
+    }
+
+    invalidateTasksCache();
     return TaskModel.fromJson(taskJson);
   }
 
@@ -206,6 +220,8 @@ class TasksService {
     String priority = 'medium',
     String? dueDate,
     int? assignedToId,
+    int? assignedUserId,
+    bool isPrivateChat = false,
     bool assignToMe = false,
     bool isOpenToAll = false,
     bool hasAlarm = false,
@@ -223,11 +239,14 @@ class TasksService {
     if (dueDate != null && dueDate.isNotEmpty) payload['due_date'] = dueDate;
     if (isOpenToAll) {
       payload['is_open_to_all'] = true;
+    } else if (assignedUserId != null) {
+      payload['assigned_user_id'] = assignedUserId;
     } else if (assignedToId != null) {
       payload['assigned_to_id'] = assignedToId;
     } else if (assignToMe) {
       payload['assign_to_me'] = true;
     }
+    if (isPrivateChat) payload['is_private_chat'] = true;
     if (hasAlarm) payload['has_alarm'] = true;
     if (alarmTime != null && alarmTime.isNotEmpty) payload['alarm_time'] = alarmTime;
     if (jobReferenceId != null) payload['job_reference_id'] = jobReferenceId;
@@ -236,24 +255,19 @@ class TasksService {
       payload['initial_message'] = initialMessage;
     }
 
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       uri,
       headers: _authService.authHeaders(),
       body: jsonEncode(payload),
     );
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired.');
-    }
-    if (response.statusCode != 201 && response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to create task.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final taskJson = body['task'];
     if (taskJson is! Map<String, dynamic>) {
-      throw Exception('Malformed task response from server.');
+      throw const AppException(
+        message: 'Malformed task response from server.',
+        type: AppExceptionType.validation,
+      );
     }
 
     invalidateTasksCache();
@@ -267,6 +281,8 @@ class TasksService {
     String? priority,
     String? dueDate,
     int? assignedToId,
+    bool? hasAlarm,
+    String? alarmTime,
   }) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/');
     final payload = <String, dynamic>{};
@@ -275,25 +291,22 @@ class TasksService {
     if (priority != null) payload['priority'] = priority;
     if (dueDate != null) payload['due_date'] = dueDate;
     if (assignedToId != null) payload['assigned_to_id'] = assignedToId;
+    if (hasAlarm != null) payload['has_alarm'] = hasAlarm;
+    if (alarmTime != null) payload['alarm_time'] = alarmTime;
 
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       uri,
       headers: _authService.authHeaders(),
       body: jsonEncode(payload),
     );
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to update task.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final taskJson = body['task'];
     if (taskJson is! Map<String, dynamic>) {
-      throw Exception('Malformed update response.');
+      throw const AppException(
+        message: 'Malformed update response from server.',
+        type: AppExceptionType.validation,
+      );
     }
 
     invalidateTasksCache();
@@ -302,43 +315,29 @@ class TasksService {
 
   Future<void> updateTaskStatus(int taskId, String status) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/status/');
-    final response = await http.post(
+    await _authService.apiClient.post(
       uri,
       headers: _authService.authHeaders(),
       body: jsonEncode({'status': status}),
     );
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to update task status.');
-    }
     invalidateTasksCache();
   }
 
   Future<TaskMessageModel> sendTaskMessage(int taskId, String bodyText) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/message/');
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       uri,
       headers: _authService.authHeaders(),
       body: jsonEncode({'body': bodyText}),
     );
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to send message.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final msgJson = body['message'];
     if (msgJson is! Map<String, dynamic>) {
-      throw Exception('Malformed message response.');
+      throw const AppException(
+        message: 'Malformed message response from server.',
+        type: AppExceptionType.validation,
+      );
     }
 
     return TaskMessageModel.fromJson(msgJson);
@@ -352,12 +351,8 @@ class TasksService {
       queryParameters: queryParams.isEmpty ? null : queryParams,
     );
 
-    final response = await http.get(uri, headers: _authService.authHeaders());
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to fetch messages.');
-    }
+    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final messagesJson = body['messages'];
     if (messagesJson is! List) return [];
@@ -370,12 +365,8 @@ class TasksService {
 
   Future<List<TechnicianItem>> fetchTechnicians() async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/technicians/');
-    final response = await http.get(uri, headers: _authService.authHeaders());
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load technicians.');
-    }
+    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final techsJson = body['technicians'];
     if (techsJson is! List) return [];
@@ -394,12 +385,8 @@ class TasksService {
       queryParameters: queryParams.isEmpty ? null : queryParams,
     );
 
-    final response = await http.get(uri, headers: _authService.authHeaders());
-    final body = _safeJsonDecode(response.body);
-
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load jobs list.');
-    }
+    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final jobsJson = body['jobs'];
     if (jobsJson is! List) return [];
@@ -408,18 +395,6 @@ class TasksService {
         .whereType<Map<String, dynamic>>()
         .map(QuickJobItem.fromJson)
         .toList(growable: false);
-  }
-
-  Map<String, dynamic> _safeJsonDecode(String payload) {
-    try {
-      final decoded = jsonDecode(payload);
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
-      }
-      return {'message': payload};
-    } catch (_) {
-      return {'message': payload};
-    }
   }
 
   /// Connect to the real-time WebSocket room for a specific task with automatic reconnection.

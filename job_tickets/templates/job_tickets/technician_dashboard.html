@@ -67,12 +67,11 @@
                     <th style="text-align:right">Stock Sale</th>
                     <th style="text-align:right">Service Charge</th>
                     <th style="text-align:right">Total</th>
-                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
                 {% for job in search_results %}
-                <tr>
+                <tr class="clickable-row" data-href="{% url 'job_detail_technician' job.job_code %}">
                     <td><strong>{{ job.job_code }}</strong></td>
                     <td>{{ job.customer_name }}</td>
                     <td>{{ job.device_type }}</td>
@@ -88,11 +87,6 @@
                     <td style="text-align:right">₹{{ job.stock_total|default_if_none:0|floatformat:2 }}</td>
                     <td style="text-align:right">₹{{ job.service_total|floatformat:2 }}</td>
                     <td style="text-align:right"><strong>₹{{ job.total|floatformat:2 }}</strong></td>
-                    <td>
-                        <a href="{% url 'job_detail_technician' job.job_code %}" class="btn btn-sm btn-primary">
-                            <i class="fas fa-eye"></i> View
-                        </a>
-                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -477,34 +471,21 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function playAlarmBuzzer() {
-        try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            const ctx = new AudioCtx();
-            function b(t, f) {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sawtooth';
-                osc.frequency.setValueAtTime(f, t);
-                gain.gain.setValueAtTime(0.25, t);
-                gain.gain.exponentialRampToValueAtTime(0.01, t + 0.2);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(t);
-                osc.stop(t + 0.2);
-            }
-            const now = ctx.currentTime;
-            b(now, 880);
-            b(now + 0.25, 880);
-            b(now + 0.5, 1174.66);
-        } catch (_) {}
+        if (window.ZynDeskAlarm) {
+            window.ZynDeskAlarm.playTune(false);
+        }
     }
 
     function showTaskAssignedAlert(data) {
-        if (data.has_alarm) {
+        const triggerMs = data.alarm_time_iso ? Date.parse(data.alarm_time_iso) : NaN;
+        const isFutureAlarm = data.has_alarm && !isNaN(triggerMs) && triggerMs > Date.now() + 5000;
+        if (data.has_alarm && !isFutureAlarm) {
             playAlarmBuzzer();
         } else {
             playChime();
+        }
+        if (isFutureAlarm && window.ZynDeskAlarm) {
+            window.ZynDeskAlarm.pollNow();
         }
 
         const isPool = data.is_open_to_all;

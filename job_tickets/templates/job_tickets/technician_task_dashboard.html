@@ -295,32 +295,18 @@
     }
 
     function playAlarmTone() {
-        try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            const ctx = new AudioCtx();
-            function tone(time, freq, dur) {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sawtooth';
-                osc.frequency.setValueAtTime(freq, time);
-                gain.gain.setValueAtTime(0.3, time);
-                gain.gain.exponentialRampToValueAtTime(0.01, time + dur);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(time);
-                osc.stop(time + dur);
-            }
-            const t = ctx.currentTime;
-            tone(t, 880, 0.2);
-            tone(t + 0.25, 880, 0.2);
-            tone(t + 0.5, 1174.66, 0.35);
-        } catch(e) {
-            console.warn('Alarm tone error', e);
+        if (window.ZynDeskAlarm) {
+            window.ZynDeskAlarm.playTune(false);
         }
     }
 
     function showAlarmBanner(data) {
+        const triggerMs = data.alarm_time_iso ? Date.parse(data.alarm_time_iso) : NaN;
+        if (!isNaN(triggerMs) && triggerMs > Date.now() + 5000) {
+            if (window.ZynDeskAlarm) window.ZynDeskAlarm.pollNow();
+            showLiveToast(`Scheduled Alarm Task: "${data.title}" (${data.alarm_time})`, 'warning');
+            return;
+        }
         playAlarmTone();
         const banner = document.createElement('div');
         banner.className = 'alert alert-danger shadow-lg border-2 border-danger position-fixed top-0 start-50 translate-middle-x mt-3 d-flex align-items-center gap-3';

@@ -1619,12 +1619,27 @@ class Task(models.Model):
         default=STATUS_OPEN,
         db_index=True,
     )
+    task_code = models.CharField(
+        max_length=32,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text='Unique identifier e.g. TSK-261122-001',
+    )
     assigned_to = models.ForeignKey(
         TechnicianProfile,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name='tasks',
+    )
+    assigned_user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='assigned_tasks_as_user',
+        help_text='Direct user assigned (technician or staff).',
     )
     created_by = models.ForeignKey(
         User,
@@ -1646,6 +1661,12 @@ class Task(models.Model):
         db_index=True,
         help_text='If True, any technician can claim/accept this task from the shared pool.',
     )
+    is_private_chat = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text='If True, chat communication is private between creator and assignee.',
+    )
+    claimed_at = models.DateTimeField(null=True, blank=True)
     has_alarm = models.BooleanField(
         default=False,
         db_index=True,
@@ -1659,6 +1680,8 @@ class Task(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    resolution_notes = models.TextField(blank=True, default='', help_text='Notes when completed or reason when unable to complete.')
 
     class Meta:
         ordering = [
@@ -1675,19 +1698,122 @@ class Task(models.Model):
         ]
 
     def __str__(self):
-        tech = self.assigned_to.user.username if self.assigned_to else ('Open Pool' if self.is_open_to_all else 'Unassigned')
-        return f"[{self.get_priority_display()}] {self.title} → {tech} ({self.status})"
+        assignee = self.get_assigned_name()
+        code = f"#{self.task_code} " if self.task_code else ""
+        return f"{code}[{self.get_priority_display()}] {self.title} → {assignee} ({self.status})"
+
+    def save(self, *args, **kwargs):
+        if not self.task_code:
+            today_str = timezone.now().strftime('%y%m%d')
+            prefix = f"TSK-{today_str}-"
+            last_task = Task.objects.filter(task_code__startswith=prefix).order_by('-task_code').first()
+            if last_task and last_task.task_code.startswith(prefix):
+                try:
+                    seq = int(last_task.task_code.split('-')[-1]) + 1
+                except (ValueError, IndexError):
+                    seq = 1
+            else:
+                seq = 1
+            self.task_code = f"{prefix}{seq:03d}"
+
+        # Synchronize assigned_user and assigned_to
+        if self.assigned_to and not self.assigned_user:
+            self.assigned_user = self.assigned_to.user
+        elif self.assigned_user and not self.assigned_to and hasattr(self.assigned_user, 'technician_profile'):
+            self.assigned_to = self.assigned_user.technician_profile
+        elif not self.assigned_user:
+            self.assigned_to = None
+
+        super().save(*args, **kwargs)
+
+    def get_assigned_name(self):
+        if self.is_open_to_all or (not self.assigned_user and not self.assigned_to):
+            return "Open Pool"
+        if self.assigned_user:
+            return self.assigned_user.get_full_name() or self.assigned_user.username
+        if self.assigned_to and self.assigned_to.user:
+            return self.assigned_to.user.get_full_name() or self.assigned_to.user.username
+        return "Unassigned"
+
+    def get_assigned_user(self):
+        if self.assigned_user:
+            return self.assigned_user
+        if self.assigned_to and self.assigned_to.user:
+            return self.assigned_to.user
+        return None
 
     @property
     def is_claimable(self):
-        """Returns True if the task is in the shared pool or unassigned and still active."""
-        return (self.assigned_to_id is None or self.is_open_to_all) and self.status in [self.STATUS_OPEN, self.STATUS_IN_PROGRESS]
+        """Returns True if the task is unclaimed/unassigned and still active."""
+        is_unassigned = (self.assigned_user_id is None and self.assigned_to_id is None and self.claimed_at is None)
+        return is_unassigned and self.status in [self.STATUS_OPEN, self.STATUS_IN_PROGRESS]
+
+    def claim(self, user):
+        """Claim this task from the open pool for any user (technician or staff)."""
+        old_assigned = self.get_assigned_name()
+        self.assigned_user = user
+        if hasattr(user, 'technician_profile'):
+            self.assigned_to = user.technician_profile
+        else:
+            self.assigned_to = None
+        self.is_open_to_all = False
+        self.claimed_at = timezone.now()
+        if self.status == self.STATUS_OPEN:
+            self.status = self.STATUS_IN_PROGRESS
+        self.save()
+
+        TaskAuditLog.objects.create(
+            task=self,
+            actor=user,
+            action=TaskAuditLog.ACTION_CLAIMED,
+            description=f"@{user.username} claimed task from open pool.",
+            old_values={'assigned_to': old_assigned, 'is_open_to_all': True},
+            new_values={'assigned_to': user.username, 'is_open_to_all': False, 'status': self.status},
+        )
+        return self
+
+    def release_to_pool(self, user):
+        """Release task back to open pool for anyone to claim."""
+        old_assigned = self.get_assigned_name()
+        self.assigned_user = None
+        self.assigned_to = None
+        self.is_open_to_all = True
+        self.save()
+
+        TaskAuditLog.objects.create(
+            task=self,
+            actor=user,
+            action=TaskAuditLog.ACTION_RELEASED,
+            description=f"@{user.username} released task back to open pool.",
+            old_values={'assigned_to': old_assigned, 'is_open_to_all': False},
+            new_values={'assigned_to': None, 'is_open_to_all': True},
+        )
+        return self
+
+    def reassign(self, new_user, actor):
+        """Reassign task to another staff member or technician."""
+        old_assigned = self.get_assigned_name()
+        self.assigned_user = new_user
+        if hasattr(new_user, 'technician_profile'):
+            self.assigned_to = new_user.technician_profile
+        else:
+            self.assigned_to = None
+        self.is_open_to_all = False
+        self.save()
+
+        TaskAuditLog.objects.create(
+            task=self,
+            actor=actor,
+            action=TaskAuditLog.ACTION_REASSIGNED,
+            description=f"@{actor.username} reassigned task to @{new_user.username}.",
+            old_values={'assigned_to': old_assigned},
+            new_values={'assigned_to': new_user.username, 'is_open_to_all': False},
+        )
+        return self
 
     def accept_by_technician(self, technician):
         """Claim this task for a technician."""
-        self.assigned_to = technician
-        self.is_open_to_all = False
-        self.save(update_fields=['assigned_to', 'is_open_to_all', 'updated_at'])
+        return self.claim(technician.user)
 
     def mark_in_progress(self):
         self.status = self.STATUS_IN_PROGRESS
@@ -1697,6 +1823,41 @@ class Task(models.Model):
         self.status = self.STATUS_DONE
         self.completed_at = timezone.now()
         self.save(update_fields=['status', 'completed_at', 'updated_at'])
+
+    def complete_by_user(self, user, note=''):
+        """Mark task as completed by a user and record audit log."""
+        self.status = self.STATUS_DONE
+        self.completed_at = timezone.now()
+        self.save()
+
+        TaskAuditLog.objects.create(
+            task=self,
+            actor=user,
+            action=TaskAuditLog.ACTION_STATUS_CHANGED,
+            description=f"@{user.username} marked task as completed. {note}".strip(),
+            new_values={'status': self.STATUS_DONE, 'completed_at': self.completed_at.isoformat()},
+        )
+        return self
+
+    def mark_unable_to_complete(self, user, reason=''):
+        """Mark task as unable to complete with an explanation and record audit log."""
+        self.status = self.STATUS_CANCELLED
+        self.cancelled_at = timezone.now()
+        self.resolution_notes = reason
+        self.save()
+
+        TaskAuditLog.objects.create(
+            task=self,
+            actor=user,
+            action=TaskAuditLog.ACTION_STATUS_CHANGED,
+            description=f"@{user.username} marked task as unable to complete. Reason: {reason}".strip(),
+            new_values={
+                'status': self.STATUS_CANCELLED,
+                'cancelled_at': self.cancelled_at.isoformat(),
+                'resolution_notes': reason
+            },
+        )
+        return self
 
     def mark_cancelled(self):
         self.status = self.STATUS_CANCELLED
@@ -1733,6 +1894,290 @@ class TaskMessage(models.Model):
 
     def __str__(self):
         return f"[Task {self.task_id}] {self.sender.username}: {self.body[:40]}"
+
+
+class ChatChannel(models.Model):
+    """
+    Workspace central team chat channel or task-scoped private discussion thread.
+    """
+    CHANNEL_TYPE_GROUP = 'group'
+    CHANNEL_TYPE_TASK_PRIVATE = 'task_private'
+    CHANNEL_TYPE_DIRECT = 'direct'
+    CHANNEL_TYPE_CHOICES = [
+        (CHANNEL_TYPE_GROUP, 'Workspace Group Chat'),
+        (CHANNEL_TYPE_TASK_PRIVATE, 'Task Private Thread'),
+        (CHANNEL_TYPE_DIRECT, 'Direct Message'),
+    ]
+
+    workspace = models.ForeignKey(
+        CompanyWorkspace,
+        on_delete=models.CASCADE,
+        related_name='chat_channels',
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    channel_type = models.CharField(
+        max_length=20,
+        choices=CHANNEL_TYPE_CHOICES,
+        default=CHANNEL_TYPE_GROUP,
+        db_index=True,
+    )
+    name = models.CharField(max_length=150)
+    task = models.ForeignKey(
+        Task,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='chat_channels',
+    )
+    is_private = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f"{self.name} ({self.get_channel_type_display()})"
+
+    @classmethod
+    def get_or_create_workspace_group(cls, workspace=None):
+        """Retrieve or create the main workspace team group chat."""
+        channel = cls.objects.filter(
+            workspace=workspace,
+            channel_type=cls.CHANNEL_TYPE_GROUP,
+            is_private=False,
+        ).first()
+        if not channel:
+            channel = cls.objects.create(
+                workspace=workspace,
+                channel_type=cls.CHANNEL_TYPE_GROUP,
+                is_private=False,
+                name='Team Workplace Chat',
+            )
+        return channel
+
+    @classmethod
+    def get_or_create_task_channel(cls, task):
+        """Retrieve or create a task-specific private discussion channel."""
+        channel = cls.objects.filter(
+            workspace=task.workspace,
+            task=task,
+            channel_type=cls.CHANNEL_TYPE_TASK_PRIVATE,
+        ).first()
+        if not channel:
+            channel = cls.objects.create(
+                workspace=task.workspace,
+                task=task,
+                channel_type=cls.CHANNEL_TYPE_TASK_PRIVATE,
+                name=f"Task #{task.task_code or task.id}",
+                is_private=True,
+            )
+        # Ensure creator and assignee are members
+        if task.created_by:
+            ChannelMember.objects.get_or_create(channel=channel, user=task.created_by)
+        assigned_user = task.get_assigned_user()
+        if assigned_user:
+            ChannelMember.objects.get_or_create(channel=channel, user=assigned_user)
+        return channel
+
+    @classmethod
+    def get_or_create_dm_channel(cls, user1, user2, workspace=None):
+        """Retrieve or create a 1-on-1 direct message channel between two users."""
+        if not user1 or not user2 or user1.id == user2.id:
+            return None
+        # Look for existing direct channel containing both members
+        channel = cls.objects.filter(
+            channel_type=cls.CHANNEL_TYPE_DIRECT,
+            members__user=user1,
+        ).filter(
+            members__user=user2,
+        ).first()
+
+        if not channel:
+            u1_name = user1.get_full_name() or user1.username
+            u2_name = user2.get_full_name() or user2.username
+            channel = cls.objects.create(
+                workspace=workspace,
+                channel_type=cls.CHANNEL_TYPE_DIRECT,
+                name=f"DM: {u1_name} & {u2_name}",
+                is_private=True,
+            )
+            ChannelMember.objects.get_or_create(channel=channel, user=user1)
+            ChannelMember.objects.get_or_create(channel=channel, user=user2)
+        return channel
+
+    def get_display_name_for(self, user):
+        """Returns the appropriate title for the viewing user (e.g. partner's name for DMs)."""
+        if self.channel_type == self.CHANNEL_TYPE_DIRECT:
+            other_member = self.members.exclude(user=user).select_related('user').first()
+            if other_member and other_member.user:
+                return other_member.user.get_full_name() or other_member.user.username
+            return "Direct Message"
+        if self.channel_type == self.CHANNEL_TYPE_TASK_PRIVATE and self.task:
+            return f"Task #{self.task.task_code or self.task.id}: {self.task.title}"
+        return self.name
+
+
+class ChannelMember(models.Model):
+    """Member participation and read receipt tracking in a chat channel."""
+    channel = models.ForeignKey(ChatChannel, on_delete=models.CASCADE, related_name='members')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='chat_memberships')
+    last_read_message_id = models.BigIntegerField(default=0)
+    last_read_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = ('channel', 'user')
+        indexes = [
+            models.Index(fields=['channel', 'user']),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} in {self.channel.name}"
+
+
+class ChatMessage(models.Model):
+    """
+    Chat message supporting text, task cards, voice notes, photos, documents, and system notices.
+    WhatsApp-style hybrid storage: Text is stored permanently in the Cloud DB for searching,
+    while heavy media files are cached locally on client devices with a 7-day transient relay on server.
+    """
+    MSG_TEXT = 'text'
+    MSG_TASK_CARD = 'task_card'
+    MSG_VOICE = 'voice'
+    MSG_PHOTO = 'photo'
+    MSG_DOCUMENT = 'document'
+    MSG_SYSTEM = 'system'
+    MESSAGE_TYPE_CHOICES = [
+        (MSG_TEXT, 'Text Message'),
+        (MSG_TASK_CARD, 'Task Card'),
+        (MSG_VOICE, 'Voice Note'),
+        (MSG_PHOTO, 'Photo'),
+        (MSG_DOCUMENT, 'Document'),
+        (MSG_SYSTEM, 'System Notification'),
+    ]
+
+    channel = models.ForeignKey(ChatChannel, on_delete=models.CASCADE, related_name='messages')
+    sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_chat_messages')
+    message_type = models.CharField(max_length=20, choices=MESSAGE_TYPE_CHOICES, default=MSG_TEXT, db_index=True)
+    text_content = models.TextField(blank=True, default='')
+
+    # Linked task for task cards and task notifications
+    linked_task = models.ForeignKey(Task, on_delete=models.SET_NULL, null=True, blank=True, related_name='chat_card_messages')
+
+    # Quoted Reply
+    reply_to = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='replies'
+    )
+
+    # Mentions
+    mentions = models.ManyToManyField(
+        User,
+        blank=True,
+        related_name='mentioned_in_messages'
+    )
+
+    # Delivery timestamp
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+    # WhatsApp-Style Transient Media Gateway
+    media_file = models.FileField(upload_to='chat_transit/%Y/%m/%d/', blank=True, null=True)
+    media_file_name = models.CharField(max_length=255, blank=True, default='')
+    media_file_size = models.PositiveIntegerField(default=0)
+    media_duration_seconds = models.PositiveIntegerField(default=0)
+    media_expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    is_purged_from_transit = models.BooleanField(default=False)
+
+    # Deletion controls (Delete for Me / Delete for Everyone)
+    is_deleted_for_everyone = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    deleted_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='deleted_chat_messages',
+    )
+    deleted_for_users = models.ManyToManyField(
+        User,
+        blank=True,
+        related_name='hidden_chat_messages',
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f"[{self.get_message_type_display()}] {self.sender.username}: {self.text_content[:30]}"
+
+    def save(self, *args, **kwargs):
+        if self.media_file and not self.media_expires_at:
+            self.media_expires_at = timezone.now() + timezone.timedelta(days=7)
+        super().save(*args, **kwargs)
+        # Update channel timestamp
+        if self.channel_id:
+            ChatChannel.objects.filter(id=self.channel_id).update(updated_at=timezone.now())
+
+
+class MessageReadReceipt(models.Model):
+    """
+    Granular per-message read timestamp (essential for Message Info and read receipt timeline).
+    """
+    message = models.ForeignKey(ChatMessage, on_delete=models.CASCADE, related_name='read_receipts')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='message_reads')
+    read_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        unique_together = ('message', 'user')
+        indexes = [
+            models.Index(fields=['message', 'user']),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} read msg #{self.message_id} at {self.read_at}"
+
+
+class TaskAuditLog(models.Model):
+    """
+    Immutable audit trail for all task lifecycle events:
+    creation, claiming from open pool, reassignments, releases, status changes, and edits.
+    """
+    ACTION_CREATED = 'created'
+    ACTION_CLAIMED = 'claimed'
+    ACTION_REASSIGNED = 'reassigned'
+    ACTION_RELEASED = 'released_to_pool'
+    ACTION_STATUS_CHANGED = 'status_changed'
+    ACTION_EDITED = 'edited'
+    ACTION_CHOICES = [
+        (ACTION_CREATED, 'Task Created'),
+        (ACTION_CLAIMED, 'Task Claimed from Pool'),
+        (ACTION_REASSIGNED, 'Task Reassigned'),
+        (ACTION_RELEASED, 'Released to Open Pool'),
+        (ACTION_STATUS_CHANGED, 'Status Changed'),
+        (ACTION_EDITED, 'Task Details Edited'),
+    ]
+
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name='audit_logs')
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='task_audit_actions')
+    action = models.CharField(max_length=32, choices=ACTION_CHOICES, db_index=True)
+    description = models.TextField(blank=True, default='')
+    old_values = models.JSONField(default=dict, blank=True)
+    new_values = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        actor_name = self.actor.username if self.actor else 'System'
+        return f"Task #{self.task.task_code or self.task_id} - {self.action} by {actor_name} at {self.created_at.strftime('%Y-%m-%d %H:%M')}"
 
 
 class ServiceLog(models.Model):
@@ -2240,7 +2685,7 @@ class PlatformSettings(models.Model):
         default="+91 9567227005",
         help_text="WhatsApp support number displayed in footer.",
     )
-    website = models.URLField(blank=True, default="https://corezyn.com")
+    website = models.URLField(blank=True, default="https://corezyn.in")
 
     class Meta:
         verbose_name = "Platform Settings"
@@ -2265,8 +2710,8 @@ class PlatformSettings(models.Model):
         settings_obj, created = cls.objects.get_or_create(id=1)
         if not created and settings_obj.billing_author_name in ("GI HOSTINGS", "GI Hostings", "CoreZen", ""):
             settings_obj.billing_author_name = "CoreZyn"
-            if settings_obj.website in ("https://gihostings.com", "http://gihostings.com", "https://corezen.in", ""):
-                settings_obj.website = "https://corezyn.com"
+            if settings_obj.website in ("https://gihostings.com", "http://gihostings.com", "https://corezen.in", "https://corezyn.com", ""):
+                settings_obj.website = "https://corezyn.in"
             settings_obj.save(update_fields=['billing_author_name', 'website'])
         return settings_obj
 
@@ -3298,6 +3743,8 @@ class MobileAppRelease(models.Model):
     release_notes = models.TextField(blank=True, help_text="What's new in this version.")
     min_version_code = models.PositiveIntegerField(default=1, help_text="Older builds below this will be forced to update.")
     is_active = models.BooleanField(default=True, db_index=True)
+    sha256_checksum = models.CharField(max_length=64, blank=True, default='', help_text="SHA-256 binary integrity hash.")
+    package_name = models.CharField(max_length=150, blank=True, default='', help_text="Application package ID.")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='uploaded_app_releases')
@@ -3349,6 +3796,190 @@ class MobileQrLoginToken(models.Model):
     @property
     def is_valid(self):
         return (not self.is_used) and (self.expires_at > timezone.now())
+
+
+class SMTPSettings(models.Model):
+    """
+    Dynamic SMTP Email configuration for sending system notifications,
+    service updates, and security verification OTPs.
+    """
+    workspace = models.ForeignKey(
+        'CompanyWorkspace',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='smtp_settings',
+    )
+    host = models.CharField(max_length=255, blank=True, default='', help_text="e.g. smtp.gmail.com or smtp.office365.com")
+    port = models.PositiveIntegerField(default=587, help_text="Standard ports: 587 (TLS), 465 (SSL), or 25")
+    username = models.CharField(max_length=255, blank=True, help_text="SMTP account username or email address")
+    password = models.CharField(max_length=255, blank=True, help_text="SMTP app password or secret")
+    use_tls = models.BooleanField(default=True, help_text="Use TLS connection (recommended for port 587)")
+    use_ssl = models.BooleanField(default=False, help_text="Use SSL connection (recommended for port 465)")
+    from_email = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Sender address e.g. Your Company <noreply@yourdomain.com>"
+    )
+    is_verified = models.BooleanField(default=False, help_text="True if connection was tested successfully")
+    last_tested_at = models.DateTimeField(null=True, blank=True)
+    notify_daily_report = models.BooleanField(
+        default=False,
+        help_text="Automatically send daily business summary report via Email."
+    )
+    daily_report_email = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Recipient email address(es) for daily report (comma-separated)."
+    )
+    daily_report_time = models.TimeField(
+        default=datetime.time(21, 0),
+        help_text="Scheduled time to dispatch automatic daily email report (e.g. 21:00 for 9:00 PM)."
+    )
+    daily_report_last_sent_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Last date for which the automatic daily email report was dispatched."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'SMTP Setting'
+        verbose_name_plural = 'SMTP Settings'
+
+    def __str__(self):
+        status = "Verified" if self.is_verified else "Unverified"
+        return f"SMTP ({self.host}:{self.port}) - {status}"
+
+    @classmethod
+    def get_settings(cls, workspace=None):
+        """Retrieve workspace SMTP settings or global fallback."""
+        if workspace:
+            settings_obj = cls.objects.filter(workspace=workspace).first()
+            if settings_obj:
+                return settings_obj
+        settings_obj = cls.objects.filter(workspace__isnull=True).first()
+        if not settings_obj:
+            settings_obj = cls.objects.create(
+                workspace=workspace if workspace else None,
+                host='',
+                port=587,
+                from_email='',
+            )
+        return settings_obj
+
+
+class DataWipeRecoveryVault(models.Model):
+    """
+    30-Day Recovery Vault snapshot created before any factory reset / wipe.
+    Preserves all operational tables (tickets, customers, billing, expenses, etc.)
+    with compressed JSON payload for 30 days.
+    """
+    STATUS_ACTIVE = 'ACTIVE'
+    STATUS_RESTORED = 'RESTORED'
+    STATUS_PURGED = 'PURGED'
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, 'Active (Restorable)'),
+        (STATUS_RESTORED, 'Restored'),
+        (STATUS_PURGED, 'Purged'),
+    ]
+
+    vault_id = models.CharField(max_length=64, unique=True, db_index=True)
+    workspace = models.ForeignKey(
+        'CompanyWorkspace',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='recovery_vaults',
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name='created_data_wipe_vaults',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_ACTIVE, db_index=True)
+    restored_at = models.DateTimeField(null=True, blank=True)
+    restored_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='restored_data_wipe_vaults',
+    )
+    summary_meta = models.JSONField(default=dict, blank=True)
+    payload_json = models.TextField(help_text="Gzipped Base64 JSON payload of the entire relational snapshot.")
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Recovery Vault {self.vault_id} ({self.status}) - Expires {self.expires_at.strftime('%Y-%m-%d')}"
+
+    @property
+    def is_expired(self):
+        return timezone.now() > self.expires_at
+
+    @property
+    def days_remaining(self):
+        if self.is_expired:
+            return 0
+        diff = self.expires_at - timezone.now()
+        return max(0, diff.days)
+
+
+# Import Sales CRM Models
+from .models_crm import (
+    SalesLead,
+    LeadPayment,
+    LeadActivityLog,
+    LeadStickyNote,
+    LeadCameraAnglePhoto,
+    CRMLeadCategory,
+    CRMPipelineStage,
+    get_or_create_default_crm_categories,
+    get_or_create_default_crm_stages,
+)
+
+
+class MobileDeviceToken(models.Model):
+    """Stores registered FCM push notification tokens for technician mobile devices."""
+    PLATFORM_ANDROID = 'android'
+    PLATFORM_IOS = 'ios'
+    PLATFORM_CHOICES = [
+        (PLATFORM_ANDROID, 'Android'),
+        (PLATFORM_IOS, 'iOS'),
+    ]
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='fcm_tokens',
+    )
+    workspace = models.ForeignKey(
+        'CompanyWorkspace',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='fcm_tokens',
+    )
+    token = models.CharField(max_length=512, unique=True, db_index=True)
+    platform = models.CharField(max_length=20, choices=PLATFORM_CHOICES, default=PLATFORM_ANDROID)
+    device_name = models.CharField(max_length=200, blank=True, default='')
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f"{self.user.username} ({self.platform}) - {'Active' if self.is_active else 'Inactive'}"
+
 
 
 

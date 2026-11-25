@@ -8,6 +8,7 @@ class TaskModel {
     required this.status,
     required this.statusDisplay,
     required this.dueDate,
+    this.dueDateIso = '',
     required this.createdAt,
     required this.completedAt,
     required this.createdBy,
@@ -19,9 +20,13 @@ class TaskModel {
     this.isOpenToAll = false,
     this.hasAlarm = false,
     this.alarmTime = '',
+    this.alarmTimeIso = '',
     this.isClaimable = false,
     this.canAccept = false,
     this.jobReference,
+    this.taskCode = '',
+    this.isPrivateChat = false,
+    this.claimedAt = '',
     this.attachmentsCount = 0,
     this.messagesCount = 0,
     this.attachments = const [],
@@ -36,6 +41,7 @@ class TaskModel {
   final String status;
   final String statusDisplay;
   final String dueDate;
+  final String dueDateIso;
   final String createdAt;
   final String completedAt;
   final String createdBy;
@@ -47,8 +53,24 @@ class TaskModel {
   final bool isOpenToAll;
   final bool hasAlarm;
   final String alarmTime;
+  final String alarmTimeIso;
   final bool isClaimable;
+
+  DateTime? get effectiveAlarmDateTime {
+    if (alarmTimeIso.isNotEmpty) {
+      final dt = DateTime.tryParse(alarmTimeIso);
+      if (dt != null) return dt.toLocal();
+    }
+    if (alarmTime.isNotEmpty) {
+      final dt = DateTime.tryParse(alarmTime.replaceFirst(' ', 'T'));
+      if (dt != null) return dt.toLocal();
+    }
+    return null;
+  }
   final bool canAccept;
+  final String taskCode;
+  final bool isPrivateChat;
+  final String claimedAt;
   final TaskJobReference? jobReference;
   final int attachmentsCount;
   final int messagesCount;
@@ -65,6 +87,7 @@ class TaskModel {
       status: (json['status'] ?? 'open').toString(),
       statusDisplay: (json['status_display'] ?? 'Open').toString(),
       dueDate: (json['due_date'] ?? '').toString(),
+      dueDateIso: (json['due_date_iso'] ?? '').toString(),
       createdAt: (json['created_at'] ?? '').toString(),
       completedAt: (json['completed_at'] ?? '').toString(),
       createdBy: (json['created_by'] ?? '').toString(),
@@ -78,8 +101,12 @@ class TaskModel {
       isOpenToAll: json['is_open_to_all'] == true,
       hasAlarm: json['has_alarm'] == true,
       alarmTime: (json['alarm_time'] ?? '').toString(),
+      alarmTimeIso: (json['alarm_time_iso'] ?? '').toString(),
       isClaimable: json['is_claimable'] == true,
       canAccept: json['can_accept'] == true,
+      taskCode: (json['task_code'] ?? '').toString(),
+      isPrivateChat: json['is_private_chat'] == true,
+      claimedAt: (json['claimed_at'] ?? '').toString(),
       jobReference: json['job_reference'] is Map<String, dynamic>
           ? TaskJobReference.fromJson(json['job_reference'] as Map<String, dynamic>)
           : null,
@@ -172,6 +199,8 @@ class TaskMetrics {
     this.open = 0,
     this.done = 0,
     this.pool = 0,
+    this.myTasks = 0,
+    this.assignedByMe = 0,
   });
 
   final int total;
@@ -181,6 +210,8 @@ class TaskMetrics {
   final int open;
   final int done;
   final int pool;
+  final int myTasks;
+  final int assignedByMe;
 
   factory TaskMetrics.fromJson(Map<String, dynamic> json) {
     return TaskMetrics(
@@ -191,6 +222,8 @@ class TaskMetrics {
       open: (json['open'] is int) ? json['open'] as int : int.tryParse('${json['open']}') ?? 0,
       done: (json['done'] is int) ? json['done'] as int : int.tryParse('${json['done']}') ?? 0,
       pool: (json['pool'] is int) ? json['pool'] as int : int.tryParse('${json['pool']}') ?? 0,
+      myTasks: (json['my_tasks'] is int) ? json['my_tasks'] as int : int.tryParse('${json['my_tasks']}') ?? 0,
+      assignedByMe: (json['assigned_by_me'] is int) ? json['assigned_by_me'] as int : int.tryParse('${json['assigned_by_me']}') ?? 0,
     );
   }
 }

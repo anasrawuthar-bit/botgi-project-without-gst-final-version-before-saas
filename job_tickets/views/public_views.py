@@ -35,9 +35,20 @@ def client_login(request):
             field_label='Phone Number',
         )
 
+        if not job_code and customer_phone and not customer_phone_error:
+            matched_job = JobTicket.objects.filter(
+                customer_phone__in=phone_lookup_variants(customer_phone)
+            ).order_by('-created_at').first()
+            if matched_job:
+                job_code = matched_job.job_code
+            else:
+                return render(request, 'job_tickets/client_login.html', {
+                    'error': 'No service ticket found associated with this phone number.',
+                })
+
         if not job_code:
             return render(request, 'job_tickets/client_login.html', {
-                'error': 'Job Ticket Number is required.',
+                'error': 'Job Ticket Number or Registered Phone Number is required.',
             })
         if customer_phone_error:
             return render(request, 'job_tickets/client_login.html', {
@@ -149,7 +160,12 @@ def client_status(request, job_code):
 
 @login_required
 def client_phone_lookup(request):
-    if not request.user.is_staff or not user_has_staff_access(request.user, "staff_dashboard"):
+    if not request.user.is_staff or not (
+        user_has_staff_access(request.user, "staff_dashboard")
+        or user_has_staff_access(request.user, "client_management")
+        or user_has_staff_access(request.user, "crm")
+        or user_has_staff_access(request.user, "whatsapp_desk")
+    ):
         return JsonResponse({'ok': False, 'message': 'Unauthorized'}, status=403)
 
     phone = request.GET.get('phone')
@@ -164,7 +180,12 @@ def job_ticket_lookup(request):
     Looks up a previous job ticket by job code or device serial number.
     Returns customer info, device details, and any related batch devices for pre-filling.
     """
-    if not request.user.is_staff or not user_has_staff_access(request.user, "staff_dashboard"):
+    if not request.user.is_staff or not (
+        user_has_staff_access(request.user, "staff_dashboard")
+        or user_has_staff_access(request.user, "client_management")
+        or user_has_staff_access(request.user, "crm")
+        or user_has_staff_access(request.user, "whatsapp_desk")
+    ):
         return JsonResponse({'ok': False, 'message': 'Unauthorized'}, status=403)
 
     raw_query = (request.GET.get('q') or request.GET.get('job_code') or '').strip()
@@ -340,7 +361,10 @@ def technician_app_landing(request):
 
 
 def get_job_status_data(request):
-    if not request.user.is_staff or not user_has_staff_access(request.user, "staff_dashboard"):
+    if not request.user.is_staff or not (
+        user_has_staff_access(request.user, "staff_dashboard")
+        or user_has_staff_access(request.user, "job_status_change")
+    ):
         return JsonResponse({'error': 'Unauthorized'}, status=403)
 
     pending_jobs = list(JobTicket.objects.filter(status='Pending').values('job_code', 'customer_name', 'device_type'))

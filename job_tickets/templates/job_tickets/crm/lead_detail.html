@@ -1,0 +1,2437 @@
+{% extends 'job_tickets/base.html' %}
+{% load static %}
+
+{% block title %}Lead #{{ lead.lead_code }} | Sales CRM{% endblock %}
+
+{% block auto_page_title %}{% endblock %}
+
+{% block extra_css %}
+<style>
+    .lead-detail-wrapper {
+        padding: 1.25rem;
+    }
+    .lead-header-banner {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 1.25rem 1.5rem;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+        margin-bottom: 1.25rem;
+    }
+    /* 6-Stage Visual Stepper */
+    .crm-stepper {
+        display: flex;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 0.5rem;
+        margin-bottom: 1.25rem;
+        overflow-x: auto;
+    }
+    .crm-step-item {
+        flex: 1;
+        min-width: 130px;
+        text-align: center;
+        padding: 0.65rem 0.5rem;
+        border-radius: 8px;
+        cursor: pointer;
+        position: relative;
+        transition: all 0.2s ease;
+        user-select: none;
+    }
+    .crm-step-item:hover {
+        background: #e2e8f0;
+    }
+    .crm-step-item.active {
+        background: #2563eb;
+        color: #ffffff !important;
+        font-weight: 700;
+        box-shadow: 0 2px 6px rgba(37,99,235,0.25);
+    }
+    .crm-step-item.active .step-icon {
+        color: #ffffff !important;
+    }
+    .crm-step-item.completed {
+        background: #f0fdf4;
+        color: #15803d;
+        font-weight: 600;
+    }
+    .crm-step-item.completed .step-icon {
+        color: #16a34a;
+    }
+    .crm-step-item.stage-lost {
+        background: #fef2f2;
+        color: #dc2626;
+    }
+
+    /* Cards */
+    .lead-content-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+        margin-bottom: 1.25rem;
+        overflow: hidden;
+    }
+    .lead-card-header {
+        padding: 0.85rem 1.25rem;
+        border-bottom: 1px solid #f1f5f9;
+        background: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .lead-card-body {
+        padding: 1.25rem;
+    }
+
+    /* Spec Key-Value Item */
+    .spec-item {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 0.75rem 1rem;
+    }
+    .spec-label {
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #64748b;
+        font-weight: 600;
+        margin-bottom: 0.25rem;
+    }
+    .spec-value {
+        font-size: 0.95rem;
+        font-weight: 700;
+        color: #0f172a;
+    }
+
+    /* Timeline */
+    .timeline-item {
+        position: relative;
+        padding-left: 1.75rem;
+        padding-bottom: 1rem;
+        border-left: 2px solid #e2e8f0;
+    }
+    .timeline-item:last-child {
+        border-left-color: transparent;
+        padding-bottom: 0;
+    }
+    .timeline-marker {
+        position: absolute;
+        left: -7px;
+        top: 2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #2563eb;
+        border: 2px solid #ffffff;
+        box-shadow: 0 0 0 2px #93c5fd;
+    }
+
+    /* ── Windows Sticky Notes Styles ── */
+    .sticky-notes-board {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+        gap: 1.15rem;
+        margin-top: 0.75rem;
+    }
+    .sticky-note-item {
+        border-radius: 8px;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
+        display: flex;
+        flex-direction: column;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+        position: relative;
+        overflow: hidden;
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        min-height: 240px;
+    }
+    .sticky-note-item:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 10px 22px rgba(0, 0, 0, 0.12);
+    }
+    .sticky-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.45rem 0.75rem;
+        font-size: 0.75rem;
+        user-select: none;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+    .sticky-body {
+        padding: 0.85rem 1rem;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+    }
+    .sticky-content {
+        min-height: 85px;
+        outline: none;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
+    .sticky-content:empty:before {
+        content: attr(data-placeholder);
+        color: rgba(0, 0, 0, 0.4);
+    }
+    .sticky-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.35rem 0.6rem;
+        border-top: 1px solid rgba(0, 0, 0, 0.06);
+        background: rgba(255, 255, 255, 0.3);
+        border-radius: 0 0 8px 8px;
+    }
+    .sticky-tool-btn {
+        background: transparent;
+        border: none;
+        width: 26px;
+        height: 26px;
+        border-radius: 4px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.8rem;
+        color: inherit;
+        opacity: 0.75;
+        cursor: pointer;
+        transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    .sticky-tool-btn:hover {
+        opacity: 1;
+        background: rgba(0, 0, 0, 0.08);
+    }
+    /* Sticky Theme Colors */
+    .sticky-yellow { background-color: #fef9c3; color: #713f12; border-color: #fef08a; }
+    .sticky-yellow .sticky-header { background-color: #fef08a; }
+
+    .sticky-green { background-color: #dcfce7; color: #14532d; border-color: #bbf7d0; }
+    .sticky-green .sticky-header { background-color: #bbf7d0; }
+
+    .sticky-pink { background-color: #fce7f3; color: #831843; border-color: #fbcfe8; }
+    .sticky-pink .sticky-header { background-color: #fbcfe8; }
+
+    .sticky-blue { background-color: #e0f2fe; color: #0c4a6e; border-color: #bae6fd; }
+    .sticky-blue .sticky-header { background-color: #bae6fd; }
+
+    .sticky-purple { background-color: #f3e8ff; color: #581c87; border-color: #e9d5ff; }
+    .sticky-purple .sticky-header { background-color: #e9d5ff; }
+
+    .sticky-dark { background-color: #1e293b; color: #f8fafc; border-color: #334155; }
+    .sticky-dark .sticky-header { background-color: #0f172a; }
+    .sticky-dark .sticky-content:empty:before { color: rgba(255, 255, 255, 0.4); }
+    .sticky-dark .sticky-toolbar { background: rgba(0, 0, 0, 0.2); }
+    .sticky-dark .sticky-tool-btn:hover { background: rgba(255, 255, 255, 0.15); }
+
+    /* Checklist sub-items */
+    .sticky-checklist {
+        margin-top: 0.75rem;
+        padding-top: 0.5rem;
+        border-top: 1px dashed rgba(0, 0, 0, 0.1);
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+    }
+    .sticky-dark .sticky-checklist {
+        border-top-color: rgba(255, 255, 255, 0.15);
+    }
+    .checklist-item-row {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: 0.82rem;
+    }
+    .checklist-item-row.is-done .checklist-text {
+        text-decoration: line-through;
+        opacity: 0.55;
+    }
+    .checklist-checkbox {
+        cursor: pointer;
+    }
+    .checklist-del-btn {
+        opacity: 0;
+        background: transparent;
+        border: none;
+        color: inherit;
+        font-size: 0.7rem;
+        padding: 0 4px;
+        cursor: pointer;
+    }
+    .checklist-item-row:hover .checklist-del-btn {
+        opacity: 0.7;
+    }
+    .checklist-add-input {
+        background: rgba(255, 255, 255, 0.6);
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        border-radius: 4px;
+        padding: 3px 8px;
+        font-size: 0.78rem;
+        color: inherit;
+        outline: none;
+        width: 100%;
+    }
+    .sticky-dark .checklist-add-input {
+        background: rgba(255, 255, 255, 0.1);
+        border-color: rgba(255, 255, 255, 0.2);
+    }
+    .color-dot {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        display: inline-block;
+        cursor: pointer;
+        border: 1px solid rgba(0, 0, 0, 0.15);
+    }
+
+    /* CCTV Camera Angle Photos */
+    .camera-angle-card {
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .camera-angle-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.08) !important;
+    }
+    .camera-img-wrap .camera-img-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.35);
+        opacity: 0;
+        transition: opacity 0.2s ease;
+    }
+    .camera-img-wrap:hover .camera-img-overlay {
+        opacity: 1;
+    }
+    .camera-img-wrap img {
+        transition: transform 0.3s ease;
+    }
+    .camera-img-wrap:hover img {
+        transform: scale(1.04);
+    }
+    .text-truncate-2 {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+</style>
+
+{% endblock %}
+
+{% block content %}
+<div class="lead-detail-wrapper">
+    <!-- Breadcrumb & Back -->
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <nav aria-label="breadcrumb">
+            <ol class="breadcrumb mb-0 small">
+                <li class="breadcrumb-item"><a href="{% url 'crm_pipeline' %}" class="text-decoration-none">Sales CRM</a></li>
+                <li class="breadcrumb-item active" aria-current="page">Lead #{{ lead.lead_code }}</li>
+            </ol>
+        </nav>
+        <a href="{% url 'crm_pipeline' %}" class="btn btn-sm btn-outline-secondary">
+            <i class="fa-solid fa-arrow-left me-1"></i> Back to Pipeline
+        </a>
+    </div>
+
+    {% if lead.is_deleted %}
+    <!-- Deleted Archive Warning Banner -->
+    <div class="alert alert-danger border-danger-subtle d-flex flex-wrap align-items-center justify-content-between p-3 mb-3 rounded-3 shadow-xs gap-3">
+        <div class="d-flex align-items-center gap-3">
+            <div class="rounded-circle d-flex align-items-center justify-content-center bg-danger text-white flex-shrink-0" style="width: 42px; height: 42px;">
+                <i class="fa-solid fa-box-archive fa-lg"></i>
+            </div>
+            <div>
+                <h6 class="fw-bold text-danger mb-0">This Sales Lead is in the Deleted Archive</h6>
+                <div class="small text-dark mt-0.5">
+                    <strong>Reason:</strong> {{ lead.deletion_reason|default:"No reason specified" }}
+                    {% if lead.deleted_at %}&bull; <span class="text-muted">Deleted {{ lead.deleted_at|date:"d M Y, h:i A" }}{% if lead.deleted_by %} by {{ lead.deleted_by.get_full_name|default:lead.deleted_by.username }}{% endif %}</span>{% endif %}
+                </div>
+            </div>
+        </div>
+        <form method="post" action="{% url 'crm_lead_restore' lead.id %}" class="m-0">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-success fw-bold px-3 shadow-xs">
+                <i class="fa-solid fa-rotate-left me-1"></i> Restore to Active Pipeline
+            </button>
+        </form>
+    </div>
+    {% endif %}
+
+    <!-- Executive Header Banner -->
+    <div class="lead-header-banner">
+        <div class="row align-items-center g-3">
+            <div class="col-lg-7">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span class="badge bg-dark text-white fw-bold px-2 py-1">
+                        #{{ lead.lead_code }}
+                    </span>
+
+                    <!-- Category Badge -->
+                    <span class="badge px-2.5 py-1" style="background-color: #f1f5f9; color: #334155; border: 1px solid #cbd5e1;">
+                        {{ lead.category_name }}
+                    </span>
+
+                    <!-- Priority Badge -->
+                    {% if lead.priority == 'hot' %}
+                        <span class="badge bg-danger-subtle text-danger border border-danger">High Priority</span>
+                    {% elif lead.priority == 'warm' %}
+                        <span class="badge bg-warning-subtle text-warning border border-warning">Medium Priority</span>
+                    {% else %}
+                        <span class="badge bg-secondary-subtle text-muted border">Low Priority</span>
+                    {% endif %}
+
+                    <!-- Client Registration Status & Profile Link -->
+                    {% if lead.client %}
+                        <span class="badge bg-success-subtle text-success border border-success px-2 py-1 small">
+                            <i class="fa-solid fa-user-check me-1"></i>Registered Client
+                        </span>
+                        <a href="{% url 'client_dashboard' %}?client_id={{ lead.client.id }}" target="_blank" class="badge bg-primary-subtle text-primary border border-primary-subtle text-decoration-none px-2.5 py-1 small fw-semibold" title="View Customer Profile in Client Directory">
+                            <i class="fa-solid fa-address-card me-1"></i>Customer Profile ↗
+                        </a>
+                    {% else %}
+                        <a href="{% url 'client_dashboard' %}?q={{ lead.customer_phone }}" target="_blank" class="badge bg-primary-subtle text-primary border border-primary-subtle text-decoration-none px-2.5 py-1 small fw-semibold" title="Search or Register Customer Profile">
+                            <i class="fa-solid fa-address-card me-1"></i>Customer Profile ↗
+                        </a>
+                    {% endif %}
+
+                    <!-- Staff Ownership Badge -->
+                    <span class="badge bg-light text-dark border px-2 py-1 small" title="Staff managing this lead">
+                        <i class="fa-solid fa-user-tie me-1 text-primary"></i>Managed by: <strong>{% if lead.assigned_to %}{{ lead.assigned_to.get_full_name|default:lead.assigned_to }}{% else %}Unassigned{% endif %}</strong>
+                    </span>
+                </div>
+
+                <!-- Customer Name & Title -->
+                <h3 class="fw-bold text-dark mb-1">{{ lead.customer_name }}</h3>
+                <div class="text-muted small mb-2">
+                    <span class="fw-semibold text-secondary">{{ lead.title }}</span>
+                </div>
+
+                <!-- Contact & Location Strip -->
+                <div class="d-flex flex-wrap align-items-center gap-3 text-muted small">
+                    <span>
+                        <i class="fa-solid fa-phone text-primary me-1"></i><strong>{{ lead.customer_phone }}</strong>
+                    </span>
+                    {% if lead.site_location %}
+                    <span>
+                        <i class="fa-solid fa-location-dot text-danger me-1"></i>{{ lead.site_location }}
+                    </span>
+                    {% endif %}
+                    {% if lead.customer_email %}
+                    <span>
+                        <i class="fa-solid fa-envelope text-secondary me-1"></i>{{ lead.customer_email }}
+                    </span>
+                    {% endif %}
+                    <span>
+                        <i class="fa-regular fa-calendar text-secondary me-1"></i>Created {{ lead.created_at|date:"d M Y, h:i A" }}
+                    </span>
+                </div>
+            </div>
+
+            <!-- Quick Action Buttons -->
+            <div class="col-lg-5 text-lg-end">
+                <div class="d-flex flex-wrap align-items-center justify-content-lg-end gap-2">
+                    <!-- WhatsApp Direct -->
+                    <a href="https://wa.me/{{ lead.customer_phone|cut:'+'|cut:' ' }}" target="_blank" class="btn btn-success fw-bold shadow-sm px-3">
+                        <i class="fa-brands fa-whatsapp me-1"></i> WhatsApp
+                    </a>
+
+                    <!-- Direct Phone Call -->
+                    <a href="tel:{{ lead.customer_phone }}" class="btn btn-outline-primary px-3">
+                        <i class="fa-solid fa-phone me-1"></i> Call
+                    </a>
+
+                    {% if lead.is_deleted %}
+                    <!-- Restore Action -->
+                    <form method="post" action="{% url 'crm_lead_restore' lead.id %}" class="d-inline">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-success fw-bold px-3">
+                            <i class="fa-solid fa-rotate-left me-1"></i> Restore Lead
+                        </button>
+                    </form>
+                    {% else %}
+                        {% if can_edit %}
+                        <!-- Transfer Lead Button -->
+                        <button type="button" class="btn btn-outline-warning text-dark fw-bold px-3 shadow-xs" data-bs-toggle="modal" data-bs-target="#transferLeadModal" {% if lead.is_transfer_pending %}disabled title="A transfer is already pending for this lead"{% endif %}>
+                            <i class="fa-solid fa-arrow-right-arrow-left text-warning me-1"></i> Transfer Lead
+                        </button>
+
+                        <!-- Edit Lead -->
+                        <a href="{% url 'crm_lead_update' lead.id %}" class="btn btn-light border px-2.5" title="Edit Lead">
+                            <i class="fa-solid fa-pen-to-square"></i>
+                        </a>
+
+                        <!-- Delete Lead (Triggers Reason Modal) -->
+                        <button type="button" class="btn btn-outline-danger px-2.5" title="Delete Lead" data-bs-toggle="modal" data-bs-target="#deleteLeadModal">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                        {% else %}
+                        <!-- Read-Only Badge for Non-Owner Staff -->
+                        <span class="badge bg-secondary-subtle text-secondary border px-3 py-2 fw-semibold">
+                            <i class="fa-solid fa-lock text-muted me-1"></i> Read-Only ({% if lead.assigned_to %}{{ lead.assigned_to.get_full_name|default:lead.assigned_to }}{% else %}Other Staff{% endif %})
+                        </span>
+                        {% endif %}
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% if lead.is_transfer_pending %}
+    <!-- ── REVERSIBLE LEAD TRANSFER PENDING BANNER ── -->
+    <div class="alert alert-warning border-warning d-flex flex-wrap align-items-center justify-content-between p-3 mb-3 rounded-3 shadow-xs gap-3">
+        <div class="d-flex align-items-center gap-3">
+            <div class="rounded-circle d-flex align-items-center justify-content-center bg-warning text-white flex-shrink-0" style="width: 44px; height: 44px;">
+                <i class="fa-solid fa-arrow-right-arrow-left fa-lg"></i>
+            </div>
+            <div>
+                {% if lead.transfer_to == request.user %}
+                <h6 class="fw-bold text-dark mb-0">
+                    Incoming Lead Transfer Request
+                </h6>
+                <div class="small text-dark mt-0.5">
+                    <strong>{{ lead.transfer_requested_by.get_full_name|default:lead.transfer_requested_by.username }}</strong> requested to transfer ownership of this lead to you.
+                    {% if lead.transfer_notes %}<div class="fst-italic text-secondary mt-1">"{{ lead.transfer_notes }}"</div>{% endif %}
+                </div>
+                {% elif lead.transfer_requested_by == request.user or request.user.is_superuser %}
+                <h6 class="fw-bold text-dark mb-0">
+                    Lead Transfer Pending Recipient Acceptance
+                </h6>
+                <div class="small text-dark mt-0.5">
+                    You requested to transfer this lead to <strong>{{ lead.transfer_to.get_full_name|default:lead.transfer_to.username }}</strong> on {{ lead.transfer_requested_at|date:"d M Y, h:i A" }}.
+                    {% if lead.transfer_notes %}<div class="fst-italic text-secondary mt-1">"{{ lead.transfer_notes }}"</div>{% endif %}
+                </div>
+                {% else %}
+                <h6 class="fw-bold text-dark mb-0">
+                    Transfer in Progress
+                </h6>
+                <div class="small text-dark mt-0.5">
+                    Pending handover from <strong>{{ lead.transfer_requested_by.get_full_name|default:lead.transfer_requested_by.username }}</strong> to <strong>{{ lead.transfer_to.get_full_name|default:lead.transfer_to.username }}</strong>.
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-2">
+            {% if lead.transfer_to == request.user %}
+            <form method="post" action="{% url 'crm_lead_transfer_accept' lead.id %}" class="m-0">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-success fw-bold px-3 shadow-xs">
+                    <i class="fa-solid fa-check me-1"></i> Accept Lead
+                </button>
+            </form>
+            <form method="post" action="{% url 'crm_lead_transfer_decline' lead.id %}" class="m-0" onsubmit="return confirm('Decline this lead transfer request?');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-danger fw-semibold px-3">
+                    <i class="fa-solid fa-xmark me-1"></i> Decline
+                </button>
+            </form>
+            {% elif lead.transfer_requested_by == request.user or request.user.is_superuser %}
+            <form method="post" action="{% url 'crm_lead_transfer_cancel' lead.id %}" class="m-0" onsubmit="return confirm('Cancel this transfer request and keep this lead in your pipeline?');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-warning text-dark fw-bold px-3 shadow-xs">
+                    <i class="fa-solid fa-rotate-left me-1"></i> Cancel / Revoke Transfer (തിരിച്ചെടുക്കുക)
+                </button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Dynamic Visual Status Stepper -->
+    <div class="crm-stepper" id="pipeline-stepper">
+        {% for stg in stages_list %}
+        <div class="crm-step-item {% if lead.stage == stg.code %}active{% elif lead.is_closed_lost and stg.is_lost_stage %}stage-lost active{% endif %}"
+             data-stage-key="{{ stg.code }}"
+             {% if can_edit %}onclick="changeLeadStage('{{ stg.code }}')"{% else %}style="cursor: not-allowed; opacity: 0.85;" title="Read-only: Lead managed by {% if lead.assigned_to %}{{ lead.assigned_to.get_full_name|default:lead.assigned_to }}{% else %}staff{% endif %}"{% endif %}>
+            <span class="d-block fw-bold mb-1" style="font-size: 0.85rem;">#{{ forloop.counter }}</span>
+            <span style="font-size: 0.8rem;">{{ stg.name }}</span>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- Main Content Grid -->
+    <div class="row g-3">
+        <!-- ═══════════ LEFT COLUMN (Technical & Specs - 7/12 width) ═══════════ -->
+        <div class="col-lg-7">
+            <!-- ── CARD 1: TECHNICAL REQUIREMENTS & SPECIFICATIONS ── -->
+            <div class="lead-content-card">
+                <div class="lead-card-header">
+                    <h6 class="fw-bold text-dark mb-0">
+                        <i class="fa-solid fa-sliders text-primary me-2"></i>Technical Requirements & Specifications
+                    </h6>
+                    <span class="badge bg-light text-muted border text-uppercase small">{{ lead.get_category_display|default:'General Inquiry' }}</span>
+                </div>
+                <div class="lead-card-body">
+                    {% if specs_display %}
+                        <div class="row g-2">
+                            {% for spec in specs_display %}
+                            <div class="col-md-4 col-sm-6">
+                                <div class="spec-item">
+                                    <div class="spec-label">{{ spec.label }}</div>
+                                    <div class="spec-value {% if spec.is_bool %}{% if spec.bool_val %}text-success{% else %}text-muted{% endif %}{% endif %}">
+                                        {% if spec.is_bool %}
+                                            {% if spec.bool_val %}✓ Yes{% else %}✗ No{% endif %}
+                                        {% else %}
+                                            {{ spec.value }}
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    {% else %}
+                        <div class="text-muted small py-2">
+                            <i class="fa-solid fa-circle-info me-1"></i>No detailed specifications recorded.
+                            {% if lead.title %}<div class="mt-1 text-dark fw-semibold">{{ lead.title }}</div>{% endif %}
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            {% if lead.category == 'cctv' %}
+            <!-- ── CARD 1.5: CCTV CAMERA ANGLES & SITE SURVEY COVERAGE ── -->
+            <div class="lead-content-card" id="cctvCameraAnglesCard">
+                <div class="lead-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <h6 class="fw-bold text-dark mb-0">
+                            <i class="fa-solid fa-video text-primary me-2"></i>Camera Angles & Site Survey Coverage
+                        </h6>
+                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2.5 py-1 rounded-pill small fw-bold" id="cameraAnglesCountBadge">
+                            {{ camera_photos|length }} Angle{{ camera_photos|length|pluralize }}
+                        </span>
+                    </div>
+                    {% if can_edit %}
+                    <button type="button" class="btn btn-sm btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addCameraAngleModal">
+                        <i class="fa-solid fa-camera me-1"></i> Add Camera Angle
+                    </button>
+                    {% endif %}
+                </div>
+                <div class="lead-card-body">
+                    <div id="cameraAnglesEmptyState" class="text-center py-4 text-muted {% if camera_photos %}d-none{% endif %}">
+                        <div class="mb-2">
+                            <i class="fa-solid fa-video fa-2x text-secondary opacity-50"></i>
+                        </div>
+                        <div class="fw-semibold text-dark">No Camera Angles Captured Yet</div>
+                        <p class="small text-muted mb-3" style="max-width: 440px; margin: 0 auto;">
+                            Upload site survey photos covering specific camera angles (e.g. Main Entrance, Cash Counter, Driveway) to document field of view and installation planning.
+                        </p>
+                        {% if can_edit %}
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#addCameraAngleModal">
+                            <i class="fa-solid fa-plus-circle me-1"></i> Upload First Camera Angle
+                        </button>
+                        {% endif %}
+                    </div>
+
+                    <div id="cameraAnglesGalleryGrid" class="row g-3 row-cols-1 row-cols-sm-2 row-cols-md-3 {% if not camera_photos %}d-none{% endif %}">
+                        {% for photo in camera_photos %}
+                        <div class="col camera-angle-col" id="camera-angle-card-{{ photo.id }}">
+                            <div class="card h-100 border shadow-sm rounded-3 overflow-hidden camera-angle-card position-relative">
+                                <div class="camera-img-wrap position-relative bg-dark" style="aspect-ratio: 16/9; overflow: hidden; cursor: pointer;"
+                                     onclick="openCameraAngleLightbox('{{ photo.photo_url }}', '{{ photo.camera_label|escapejs }}', '{{ photo.coverage_notes|escapejs }}', '{{ photo.created_at|date:'d M Y, h:i A' }}', '{% if photo.uploaded_by %}{{ photo.uploaded_by.get_full_name|default:photo.uploaded_by|escapejs }}{% else %}Staff{% endif %}')">
+                                    <img src="{{ photo.photo_url }}" alt="{{ photo.camera_label }}" class="w-100 h-100 object-fit-cover" loading="lazy">
+                                    <span class="badge bg-dark bg-opacity-75 text-white position-absolute top-0 start-0 m-2 px-2 py-1 small fw-semibold">
+                                        <i class="fa-solid fa-video me-1 text-info"></i>{{ photo.camera_label }}
+                                    </span>
+                                    <div class="camera-img-overlay d-flex align-items-center justify-content-center">
+                                        <span class="btn btn-sm btn-light bg-opacity-90 rounded-pill shadow-sm px-3">
+                                            <i class="fa-solid fa-magnifying-glass-plus me-1 text-primary"></i>Preview
+                                        </span>
+                                    </div>
+                                </div>
+                                <div class="card-body p-2.5 d-flex flex-column justify-content-between">
+                                    <div>
+                                        <div class="fw-bold text-dark text-truncate small mb-1" title="{{ photo.camera_label }}">
+                                            {{ photo.camera_label }}
+                                        </div>
+                                        {% if photo.coverage_notes %}
+                                        <p class="small text-muted mb-2 lh-sm text-truncate-2" style="font-size: 0.78rem;" title="{{ photo.coverage_notes }}">
+                                            <i class="fa-solid fa-eye me-1 text-secondary"></i>{{ photo.coverage_notes }}
+                                        </p>
+                                        {% else %}
+                                        <p class="small text-muted mb-2 fst-italic" style="font-size: 0.75rem;">No coverage notes</p>
+                                        {% endif %}
+                                    </div>
+                                    <div class="d-flex align-items-center justify-content-between pt-2 border-top mt-auto">
+                                        <span class="small text-muted" style="font-size: 0.72rem;">
+                                            <i class="fa-regular fa-clock me-1"></i>{{ photo.created_at|date:"d M Y" }}
+                                        </span>
+                                        {% if can_edit %}
+                                        <button type="button" class="btn btn-sm btn-link text-danger p-0 border-0 text-decoration-none"
+                                                onclick="deleteCameraAnglePhoto({{ photo.id }}, '{{ photo.camera_label|escapejs }}')"
+                                                title="Delete Angle Photo">
+                                            <i class="fa-solid fa-trash-can"></i>
+                                        </button>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
+            <!-- ── CARD 2.5: WINDOWS STICKY NOTES BOARD ── -->
+            <div class="lead-content-card">
+                <div class="lead-card-header d-flex align-items-center justify-content-between">
+                    <div class="d-flex align-items-center gap-2">
+                        <h6 class="fw-bold text-dark mb-0">
+                            <i class="fa-solid fa-note-sticky text-warning me-2"></i>Sticky Notes (Windows Desk)
+                        </h6>
+                        <span class="badge bg-light text-secondary border" id="stickyNotesCountBadge">{{ sticky_notes|length }}</span>
+                    </div>
+                    <div>
+                        {% if can_edit %}
+                        <button type="button" class="btn btn-xs btn-primary fw-semibold shadow-xs" onclick="createNewStickyNote()">
+                            <i class="fa-solid fa-plus me-1"></i> New Note
+                        </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="lead-card-body p-3">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <span class="text-muted small">
+                            <i class="fa-solid fa-lightbulb text-warning me-1"></i> Fast post-it notes with rich formatting &amp; interactive sub-items checklist.
+                        </span>
+                    </div>
+
+                    <div class="sticky-notes-board" id="stickyNotesBoard">
+                        {% for snote in sticky_notes %}
+                        <div class="sticky-note-item sticky-{{ snote.color }}" id="sticky-note-{{ snote.id }}" data-note-id="{{ snote.id }}" data-color="{{ snote.color }}" data-pinned="{{ snote.is_pinned|yesno:'true,false' }}">
+                            <div class="sticky-header">
+                                <div class="d-flex align-items-center gap-1.5">
+                                    {% if can_edit %}
+                                    <button type="button" class="btn btn-xs p-0 border-0 text-inherit pin-btn {% if snote.is_pinned %}text-warning{% endif %}" onclick="togglePinStickyNote({{ snote.id }})" title="{% if snote.is_pinned %}Unpin Note{% else %}Pin Note to Top{% endif %}">
+                                        <i class="fa-solid fa-thumbtack"></i>
+                                    </button>
+                                    {% else %}
+                                        {% if snote.is_pinned %}<i class="fa-solid fa-thumbtack text-warning"></i>{% endif %}
+                                    {% endif %}
+                                    <span class="small fw-semibold opacity-75 author-label">{% if snote.created_by %}{{ snote.created_by.get_full_name|default:snote.created_by }}{% else %}Staff{% endif %}</span>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    {% if can_edit %}
+                                    <div class="dropdown">
+                                        <button class="btn btn-xs p-0 border-0 text-inherit opacity-75" type="button" data-bs-toggle="dropdown" title="Change Color">
+                                            <i class="fa-solid fa-palette"></i>
+                                        </button>
+                                        <ul class="dropdown-menu dropdown-menu-end p-2 shadow border-0" style="min-width: 140px;">
+                                            <li class="d-flex gap-1.5 justify-content-center">
+                                                <span class="color-dot" style="background:#fef08a;" onclick="setStickyColor({{ snote.id }}, 'yellow')" title="Yellow"></span>
+                                                <span class="color-dot" style="background:#bbf7d0;" onclick="setStickyColor({{ snote.id }}, 'green')" title="Green"></span>
+                                                <span class="color-dot" style="background:#fbcfe8;" onclick="setStickyColor({{ snote.id }}, 'pink')" title="Pink"></span>
+                                                <span class="color-dot" style="background:#bae6fd;" onclick="setStickyColor({{ snote.id }}, 'blue')" title="Blue"></span>
+                                                <span class="color-dot" style="background:#e9d5ff;" onclick="setStickyColor({{ snote.id }}, 'purple')" title="Purple"></span>
+                                                <span class="color-dot" style="background:#1e293b;" onclick="setStickyColor({{ snote.id }}, 'dark')" title="Dark"></span>
+                                            </li>
+                                        </ul>
+                                    </div>
+                                    <button type="button" class="btn btn-xs p-0 border-0 text-inherit opacity-75 hover-opacity-100" onclick="deleteStickyNote({{ snote.id }})" title="Delete Note">
+                                        <i class="fa-solid fa-trash-can"></i>
+                                    </button>
+                                    {% endif %}
+                                </div>
+                            </div>
+                            <div class="sticky-body">
+                                <div class="sticky-content" contenteditable="{% if can_edit %}true{% else %}false{% endif %}" data-placeholder="Write a note here..." onblur="scheduleAutoSave({{ snote.id }})">{{ snote.content|safe }}</div>
+
+                                <!-- Sub-items Checklist -->
+                                <div class="sticky-checklist" id="checklist-{{ snote.id }}">
+                                    {% for item in snote.checklist_data %}
+                                    <div class="checklist-item-row {% if item.done %}is-done{% endif %}" data-text="{{ item.text }}">
+                                        <input type="checkbox" class="checklist-checkbox form-check-input m-0" {% if item.done %}checked{% endif %} {% if can_edit %}onchange="toggleChecklistItem({{ snote.id }}, this)"{% else %}disabled{% endif %}>
+                                        <span class="checklist-text flex-grow-1">{{ item.text }}</span>
+                                        {% if can_edit %}
+                                        <button type="button" class="checklist-del-btn" onclick="removeChecklistItem({{ snote.id }}, this)" title="Remove item">
+                                            <i class="fa-solid fa-xmark"></i>
+                                        </button>
+                                        {% endif %}
+                                    </div>
+                                    {% endfor %}
+                                    {% if can_edit %}
+                                    <div class="mt-1">
+                                        <input type="text" class="checklist-add-input" placeholder="+ Add sub-item (press Enter)" onkeydown="handleAddChecklistKey(event, {{ snote.id }})">
+                                    </div>
+                                    {% endif %}
+                                </div>
+                            </div>
+                            {% if can_edit %}
+                            <div class="sticky-toolbar">
+                                <button type="button" class="sticky-tool-btn" onclick="formatStickyText('bold')" title="Bold (Ctrl+B)"><strong>B</strong></button>
+                                <button type="button" class="sticky-tool-btn" onclick="formatStickyText('italic')" title="Italic (Ctrl+I)"><em>I</em></button>
+                                <button type="button" class="sticky-tool-btn" onclick="formatStickyText('underline')" title="Underline (Ctrl+U)"><u>U</u></button>
+                                <button type="button" class="sticky-tool-btn" onclick="formatStickyText('strikeThrough')" title="Strikethrough"><s>S</s></button>
+                                <button type="button" class="sticky-tool-btn" onclick="formatStickyText('insertUnorderedList')" title="Bullet List"><i class="fa-solid fa-list-ul"></i></button>
+                                <span class="ms-auto small opacity-50 save-status" id="save-status-{{ snote.id }}" style="font-size: 0.68rem;">Saved</span>
+                            </div>
+                            {% endif %}
+                        </div>
+                        {% empty %}
+                        <div class="text-center py-4 text-muted w-100" id="emptyStickyNotesMsg" style="grid-column: 1 / -1;">
+                            <i class="fa-regular fa-note-sticky fa-2x mb-2 text-warning opacity-50 d-block"></i>
+                            <div class="small fw-semibold">No sticky notes yet</div>
+                            <p class="small text-muted mb-0">Click "+ New Note" to add Windows-style notes, checklists, and specs.</p>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- ── CARD 3: ACTIVITY TIMELINE ── -->
+            <div class="lead-content-card">
+                <div class="lead-card-header d-flex align-items-center justify-content-between" style="cursor: pointer;" data-bs-toggle="collapse" data-bs-target="#activityHistoryCollapse" role="button">
+                    <div class="d-flex align-items-center gap-2">
+                        <h6 class="fw-bold text-dark mb-0">
+                            <i class="fa-solid fa-clock-rotate-left text-primary me-2"></i>Activity History
+                        </h6>
+                        <span class="badge bg-light text-secondary border">{{ activities|length }} logs</span>
+                    </div>
+                    <button class="btn btn-xs btn-outline-secondary d-inline-flex align-items-center gap-1.5" type="button" 
+                            data-bs-toggle="collapse" data-bs-target="#activityHistoryCollapse" 
+                            aria-expanded="false" aria-controls="activityHistoryCollapse" id="activityCollapseToggleBtn">
+                        <span id="activityCollapseBtnLabel" class="small">Show ({{ activities|length }})</span>
+                        <i class="fa-solid fa-chevron-down" id="activityCollapseChevron"></i>
+                    </button>
+                </div>
+                <!-- Collapsible Activity List (Hidden by default) -->
+                <div class="collapse" id="activityHistoryCollapse">
+                    <div class="lead-card-body pt-3">
+                        <div class="timeline-list">
+                            {% for act in activities %}
+                            <div class="timeline-item">
+                                <div class="timeline-marker"></div>
+                                <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <span class="fw-bold text-dark small">
+                                        {% if act.action_type == 'stage_change' %}
+                                            <i class="fa-solid fa-shuffle text-primary me-1"></i>Stage Updated
+                                        {% elif act.action_type == 'quote_uploaded' %}
+                                            <i class="fa-solid fa-file-invoice text-success me-1"></i>Quotation Updated
+                                        {% elif act.action_type == 'created' %}
+                                            <i class="fa-solid fa-plus-circle text-info me-1"></i>Lead Registered
+                                        {% elif act.action_type == 'deleted' %}
+                                            <i class="fa-solid fa-trash-can text-danger me-1"></i>Moved to Archive
+                                        {% elif act.action_type == 'restored' %}
+                                            <i class="fa-solid fa-rotate-left text-success me-1"></i>Restored
+                                        {% else %}
+                                            <i class="fa-solid fa-comment-dots text-secondary me-1"></i>Follow-up Note
+                                        {% endif %}
+                                    </span>
+                                    <span class="text-muted" style="font-size: 0.72rem;">
+                                        {{ act.created_at|date:"d M Y, h:i A" }}
+                                        {% if act.user %} &bull; {{ act.user.username }}{% endif %}
+                                    </span>
+                                </div>
+                                <p class="small text-muted mb-0" style="white-space: pre-wrap;">{{ act.note }}</p>
+                            </div>
+                            {% empty %}
+                            <p class="text-muted small mb-0">No activity logged yet.</p>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══════════ RIGHT COLUMN (Deal Progress & Financials - 5/12 width) ═══════════ -->
+        <div class="col-lg-5">
+            <!-- ── FOLLOW-UP STATUS & SCHEDULER ── -->
+            <div class="lead-content-card">
+                <div class="lead-card-header">
+                    <h6 class="fw-bold text-dark mb-0">
+                        <i class="fa-solid fa-bell text-warning me-2"></i>Follow-up Status
+                    </h6>
+                </div>
+                <div class="lead-card-body">
+                    {% if lead.stage == 'won' %}
+                        <div class="alert alert-success py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
+                            <i class="fa-solid fa-circle-check fa-lg"></i>
+                            <div>
+                                <strong class="d-block small">Deal Won &amp; Completed!</strong>
+                                <span class="small" style="font-size: 0.76rem;">Lead has been successfully closed.</span>
+                            </div>
+                        </div>
+                    {% elif lead.stage == 'lost' %}
+                        <div class="alert alert-secondary py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
+                            <i class="fa-solid fa-circle-xmark fa-lg"></i>
+                            <div>
+                                <strong class="d-block small">Deal Closed (Lost)</strong>
+                                <span class="small" style="font-size: 0.76rem;">Reason: {{ lead.lost_reason|default:'Dropped' }}</span>
+                            </div>
+                        </div>
+                    {% elif lead.is_overdue %}
+                        <div class="alert alert-danger py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
+                            <i class="fa-solid fa-triangle-exclamation fa-lg"></i>
+                            <div>
+                                <strong class="d-block small">Overdue Follow-up!</strong>
+                                <span class="small" style="font-size: 0.76rem;">Was scheduled for {{ lead.next_follow_up|date:"d M Y" }} ({{ lead.overdue_days }} days ago).</span>
+                            </div>
+                        </div>
+                    {% elif lead.is_due_today %}
+                        <div class="alert alert-warning py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
+                            <i class="fa-solid fa-bell fa-lg"></i>
+                            <div>
+                                <strong class="d-block small">Due Today!</strong>
+                                <span class="small" style="font-size: 0.76rem;">Call / follow-up scheduled for today.</span>
+                            </div>
+                        </div>
+                    {% elif lead.next_follow_up %}
+                        <div class="alert alert-info py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
+                            <i class="fa-regular fa-calendar fa-lg"></i>
+                            <div>
+                                <strong class="d-block small">Scheduled</strong>
+                                <span class="small" style="font-size: 0.76rem;">{{ lead.next_follow_up|date:"l, d M Y" }}</span>
+                            </div>
+                        </div>
+                    {% else %}
+                        <p class="text-muted small mb-3">No future follow-up scheduled.</p>
+                    {% endif %}
+
+                    <!-- Latest Discussion Snippet -->
+                    {% with note_to_show=latest_note|default:activities.first %}
+                    {% if note_to_show %}
+                    <div class="p-2.5 mb-3 rounded-2 bg-light border">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <span class="fw-bold text-secondary" style="font-size: 0.71rem; letter-spacing: 0.3px;">
+                                <i class="fa-solid fa-comment-dots text-primary me-1"></i>LAST DISCUSSION NOTE
+                            </span>
+                            <span class="text-muted" style="font-size: 0.68rem;">
+                                {{ note_to_show.created_at|date:"d M, h:i A" }}
+                                {% if note_to_show.user %}&bull; {{ note_to_show.user.username }}{% endif %}
+                            </span>
+                        </div>
+                        <div class="small text-dark fst-italic mb-0" style="font-size: 0.78rem; line-height: 1.35; white-space: pre-wrap;">"{{ note_to_show.note }}"</div>
+                    </div>
+                    {% endif %}
+                    {% endwith %}
+
+                    {% if can_edit %}
+                    <!-- Reschedule & Follow-up Note Form -->
+                    <form method="post" action="{% url 'crm_lead_add_note' lead.id %}" class="m-0">
+                        {% csrf_token %}
+                        <div class="mb-2.5">
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <label class="form-label small text-dark mb-0 fw-bold" style="font-size: 0.76rem;">Next Follow-up Date</label>
+                                <span class="text-muted" style="font-size: 0.68rem;">Quick set:</span>
+                            </div>
+
+                            <!-- 1-Click Quick Date Shortcuts -->
+                            <div class="d-flex flex-wrap gap-1 mb-1.5">
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0.5 px-1.5 rounded-pill" onclick="setQuickFollowUpDate(0)" title="Schedule for Today" style="font-size: 0.7rem;">Today</button>
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0.5 px-1.5 rounded-pill" onclick="setQuickFollowUpDate(1)" title="Schedule for Tomorrow" style="font-size: 0.7rem;">Tomorrow</button>
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0.5 px-1.5 rounded-pill" onclick="setQuickFollowUpDate(2)" title="Schedule in 2 days" style="font-size: 0.7rem;">+2 Days</button>
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-0.5 px-1.5 rounded-pill" onclick="setQuickFollowUpDate(7)" title="Schedule in 1 week" style="font-size: 0.7rem;">+1 Week</button>
+                            </div>
+
+                            <input type="date" name="next_follow_up" id="next-followup-date-input" value="{{ lead.next_follow_up|date:'Y-m-d' }}" class="form-control form-control-sm" required>
+                        </div>
+                        <div class="mb-2.5">
+                            <label class="form-label small text-dark mb-1 fw-bold" style="font-size: 0.76rem;">Follow-up Note / Discussion</label>
+                            <textarea name="note" class="form-control form-control-sm" rows="2" placeholder="Record discussion or next follow-up agenda..."></textarea>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm w-100 fw-bold py-1.5 shadow-xs">
+                            <i class="fa-solid fa-calendar-check me-1"></i> Save Follow-up
+                        </button>
+                    </form>
+                    {% else %}
+                    <div class="alert alert-light border small text-muted mb-0 py-2">
+                        <i class="fa-solid fa-lock me-1 text-secondary"></i>Follow-up management is read-only (owned by {% if lead.assigned_to %}{{ lead.assigned_to.get_full_name|default:lead.assigned_to }}{% else %}staff{% endif %}).
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- ── CARD: QUOTATION & FINANCIAL SETTLEMENT (SUITABLE RIGHT SIDE) ── -->
+            <div class="lead-content-card">
+                <div class="lead-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h6 class="fw-bold text-dark mb-0">
+                        <i class="fa-solid fa-file-invoice-dollar text-success me-2"></i>Quotation & Financial Settlement
+                    </h6>
+                    <div class="d-flex align-items-center gap-2">
+                        {% if can_edit %}
+                        <button type="button" class="btn btn-xs btn-primary fw-bold shadow-xs px-2.5 py-1" data-bs-toggle="modal" data-bs-target="#recordPaymentModal">
+                            <i class="fa-solid fa-plus-circle me-1"></i> Record Payment
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline-secondary fw-semibold px-2 py-1" data-bs-toggle="modal" data-bs-target="#uploadQuoteModal">
+                            <i class="fa-solid fa-pen-to-square me-1"></i> Edit Quote
+                        </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="lead-card-body">
+                    <!-- 3-Column Financial Metric Ribbon -->
+                    <div class="row g-2 mb-3">
+                        <!-- Quoted Deal Value -->
+                        <div class="col-4">
+                            <div class="p-2.5 bg-light rounded-3 border h-100">
+                                <span class="small text-muted text-uppercase fw-bold d-block" style="font-size: 0.68rem; letter-spacing: 0.04em;">Deal Value</span>
+                                <div class="h5 fw-bold text-dark mb-0 mt-1 font-monospace">₹{{ lead.deal_value|floatformat:0 }}</div>
+                                <div class="text-muted mt-0.5 text-truncate" style="font-size: 0.7rem;">
+                                    {% if lead.quotation_number %}
+                                        Ref: <strong>{{ lead.quotation_number }}</strong>
+                                    {% else %}
+                                        Total agreed
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Total Received -->
+                        <div class="col-4">
+                            <div class="p-2.5 bg-success-subtle rounded-3 border border-success-subtle h-100">
+                                <div class="d-flex align-items-center justify-content-between">
+                                    <span class="small text-success text-uppercase fw-bold" style="font-size: 0.68rem; letter-spacing: 0.04em;">Received</span>
+                                    <span class="badge bg-success text-white px-1.5 py-0.5" style="font-size: 0.65rem;">{{ lead.payment_progress_pct }}%</span>
+                                </div>
+                                <div class="h5 fw-bold text-success mb-0 mt-1 font-monospace">₹{{ lead.total_paid|floatformat:0 }}</div>
+                                <div class="progress mt-1.5" style="height: 5px; background-color: rgba(22, 163, 74, 0.2);">
+                                    <div class="progress-bar bg-success" role="progressbar" style="width: {{ lead.payment_progress_pct }}%;" aria-valuenow="{{ lead.payment_progress_pct }}" aria-valuemin="0" aria-valuemax="100"></div>
+                                </div>
+                                <div class="text-muted mt-0.5" style="font-size: 0.7rem;">
+                                    {{ payments|length }} payment{{ payments|length|pluralize }}
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Balance Due -->
+                        <div class="col-4">
+                            {% if lead.payment_status == 'paid' %}
+                            <div class="p-2.5 bg-success-subtle rounded-3 border border-success h-100 d-flex flex-column justify-content-between">
+                                <div>
+                                    <div class="d-flex align-items-center justify-content-between">
+                                        <span class="small text-success text-uppercase fw-bold" style="font-size: 0.68rem; letter-spacing: 0.04em;">Remaining Balance</span>
+                                        <span class="badge bg-success text-white px-1.5 py-0.5" style="font-size: 0.65rem;">Settled</span>
+                                    </div>
+                                    <div class="h5 fw-bold text-success mb-0 mt-1 font-monospace">₹0</div>
+                                </div>
+                                <div class="text-success mt-0.5 fw-semibold" style="font-size: 0.68rem;">
+                                    <i class="fa-solid fa-circle-check me-0.5"></i>Settled in full
+                                </div>
+                            </div>
+                            {% elif lead.payment_status == 'overpaid' %}
+                            <div class="p-2.5 bg-info-subtle rounded-3 border border-info h-100">
+                                <div class="d-flex align-items-center justify-content-between">
+                                    <span class="small text-info text-uppercase fw-bold" style="font-size: 0.68rem; letter-spacing: 0.04em;">Excess</span>
+                                    <span class="badge bg-info text-white px-1.5 py-0.5" style="font-size: 0.65rem;">Surplus</span>
+                                </div>
+                                <div class="h5 fw-bold text-info mb-0 mt-1 font-monospace">₹{{ lead.total_paid|add:"-"|add:lead.deal_value|floatformat:0 }}</div>
+                                <div class="text-muted mt-0.5" style="font-size: 0.7rem;">Exceeds quote</div>
+                            </div>
+                            {% else %}
+                            <div class="p-2.5 bg-light rounded-3 border h-100">
+                                <div class="d-flex align-items-center justify-content-between">
+                                    <span class="small text-danger text-uppercase fw-bold" style="font-size: 0.68rem; letter-spacing: 0.04em;">Remaining Balance</span>
+                                    {% if lead.payment_status == 'partial' %}
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning px-1.5 py-0.5" style="font-size: 0.65rem;">Partial</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary-subtle text-secondary border px-1.5 py-0.5" style="font-size: 0.65rem;">Unpaid</span>
+                                    {% endif %}
+                                </div>
+                                <div class="h5 fw-bold text-danger mb-0 mt-1 font-monospace">₹{{ lead.balance_amount|floatformat:0 }}</div>
+                                <div class="text-muted mt-0.5" style="font-size: 0.7rem;">
+                                    {% if lead.payment_status == 'partial' %}
+                                        Bal ₹{{ lead.balance_amount|floatformat:0 }}
+                                    {% else %}
+                                        No payments
+                                    {% endif %}
+                                </div>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <!-- Attached Quotation File & Quotation Dispatch -->
+                    <div class="row g-2 mb-2.5">
+                        <div class="col-12">
+                            {% if lead.quotation_file %}
+                            <div class="p-2 bg-light rounded-3 border d-flex align-items-center justify-content-between">
+                                <div class="d-flex align-items-center gap-2">
+                                    <i class="fa-solid fa-file-pdf text-danger fa-xl"></i>
+                                    <div>
+                                        <div class="fw-bold text-dark small text-truncate" style="max-width: 220px;">
+                                            Attached Quotation Document
+                                        </div>
+                                        <div class="text-muted" style="font-size: 0.7rem;">External Billing PDF / Photo</div>
+                                    </div>
+                                </div>
+                                <div class="d-flex align-items-center gap-1.5">
+                                    <a href="{{ lead.quotation_file.url }}" target="_blank" class="btn btn-xs btn-primary py-1 px-2" title="View / Open File">
+                                        <i class="fa-solid fa-eye me-1"></i>View
+                                    </a>
+                                    <a href="{{ lead.quotation_file.url }}" download class="btn btn-xs btn-outline-secondary py-1 px-2" title="Download">
+                                        <i class="fa-solid fa-download"></i>
+                                    </a>
+                                </div>
+                            </div>
+                            {% else %}
+                            <div class="p-2 bg-light rounded-3 border text-center text-muted small">
+                                <div class="d-flex align-items-center justify-content-center gap-2">
+                                    <i class="fa-solid fa-file-circle-plus text-secondary opacity-50"></i>
+                                    <span>No quotation file attached.</span>
+                                    {% if can_edit %}
+                                    <button type="button" class="btn btn-link btn-xs p-0 fw-bold" data-bs-toggle="modal" data-bs-target="#uploadQuoteModal">
+                                        Upload File
+                                    </button>
+                                    {% endif %}
+                                </div>
+                            </div>
+                            {% endif %}
+                        </div>
+
+                        <div class="col-12">
+                            {% if lead.quotation_file or lead.deal_value > 0 %}
+                            <div class="p-2 bg-success-subtle rounded-3 border border-success d-flex align-items-center justify-content-between gap-2">
+                                <div class="small text-truncate" style="font-size: 0.78rem;">
+                                    <i class="fa-brands fa-whatsapp text-success me-1"></i>
+                                    <strong>WhatsApp Quote:</strong> Ready to share.
+                                </div>
+                                <a href="https://wa.me/{{ lead.customer_phone|cut:'+'|cut:' ' }}?text=Hello%20{{ lead.customer_name|urlencode }},%20regarding%20your%20inquiry%20for%20{{ lead.get_category_display|urlencode }}:%20your%20quotation%20total%20is%20Rs.{{ lead.deal_value|floatformat:2 }}.%20Please%20let%20us%20know%20your%20convenience."
+                                   target="_blank"
+                                   class="btn btn-xs btn-success fw-bold px-2 py-1 shadow-sm text-nowrap" style="font-size: 0.74rem;">
+                                    <i class="fa-brands fa-whatsapp me-1"></i> Send Quote
+                                </a>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    {% if lead.quotation_notes %}
+                    <div class="small text-muted mb-3 p-2 bg-light rounded border" style="font-size: 0.76rem;">
+                        <strong>Quotation Terms / Notes:</strong> {{ lead.quotation_notes }}
+                    </div>
+                    {% endif %}
+
+                    <!-- ── PAYMENT INSTALLMENT LEDGER TABLE ── -->
+                    <div class="mt-3 pt-2.5 border-top">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <h6 class="fw-bold text-dark small mb-0 text-uppercase" style="letter-spacing: 0.05em; font-size: 0.76rem;">
+                                <i class="fa-solid fa-receipt text-primary me-1.5"></i>Payment Installments History ({{ payments|length }})
+                            </h6>
+                            {% if can_edit and lead.balance_amount > 0 %}
+                            <button type="button" class="btn btn-xs btn-outline-primary fw-bold py-0.5 px-2" data-bs-toggle="modal" data-bs-target="#recordPaymentModal">
+                                + Next Installment
+                            </button>
+                            {% endif %}
+                        </div>
+
+                        {% if payments %}
+                        <div class="table-responsive rounded-3 border bg-white">
+                            <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.78rem;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th class="ps-2.5 py-1.5 text-muted fw-bold">Date</th>
+                                        <th class="py-1.5 text-muted fw-bold">Receipt</th>
+                                        <th class="py-1.5 text-muted fw-bold">Mode</th>
+                                        <th class="py-1.5 text-end text-muted fw-bold">Amount</th>
+                                        <th class="py-1.5 text-muted fw-bold text-center">Slip</th>
+                                        <th class="pe-2.5 py-1.5 text-end text-muted fw-bold">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for p in payments %}
+                                    <tr>
+                                        <td class="ps-2.5 fw-bold text-dark text-nowrap" style="font-size: 0.75rem;">
+                                            {{ p.payment_date|date:"d M Y" }}
+                                        </td>
+                                        <td>
+                                            <span class="badge bg-light text-dark border font-monospace" style="font-size: 0.7rem;">
+                                                {{ p.payment_code }}
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div class="d-flex align-items-center gap-1">
+                                                {% if p.payment_method == 'cash' %}
+                                                    <i class="fa-solid fa-money-bill-wave text-success" title="Cash"></i>
+                                                {% elif p.payment_method == 'upi' %}
+                                                    <i class="fa-solid fa-qrcode text-primary" title="UPI"></i>
+                                                {% elif p.payment_method == 'bank_transfer' %}
+                                                    <i class="fa-solid fa-building-columns text-info" title="Bank Transfer"></i>
+                                                {% elif p.payment_method == 'cheque' %}
+                                                    <i class="fa-solid fa-money-check text-warning" title="Cheque"></i>
+                                                {% else %}
+                                                    <i class="fa-solid fa-credit-card text-secondary" title="Card"></i>
+                                                {% endif %}
+                                                <span class="fw-semibold text-dark" style="font-size: 0.74rem;">{{ p.get_payment_method_display }}</span>
+                                            </div>
+                                            {% if p.reference_no %}
+                                                <div class="text-muted text-truncate" style="font-size: 0.68rem; max-width: 100px;">Ref: {{ p.reference_no }}</div>
+                                            {% endif %}
+                                        </td>
+                                        <td class="text-end fw-bold text-success font-monospace" style="font-size: 0.82rem;">
+                                            ₹{{ p.amount|floatformat:0 }}
+                                        </td>
+                                        <td class="text-center">
+                                            {% if p.receipt_file %}
+                                                <a href="{{ p.receipt_file.url }}" target="_blank" class="btn btn-xs btn-outline-secondary py-0 px-1 rounded" title="View slip">
+                                                    <i class="fa-solid fa-paperclip"></i>
+                                                </a>
+                                            {% else %}
+                                                <span class="text-muted" style="font-size: 0.7rem;">—</span>
+                                            {% endif %}
+                                        </td>
+                                        <td class="pe-2.5 text-end text-nowrap">
+                                            <!-- WhatsApp Receipt -->
+                                            <a href="https://wa.me/{{ lead.customer_phone|cut:'+'|cut:' ' }}?text=Hello%20{{ lead.customer_name|urlencode }},%0A%0AWe%20have%20received%20your%20payment%20of%20Rs.{{ p.amount|floatformat:2 }}%20via%20{{ p.get_payment_method_display|urlencode }}{% if p.reference_no %}%20(Ref:%20{{ p.reference_no|urlencode }}){% endif %}%20for%20{{ lead.lead_code }}.%0A%0A%E2%80%A2%20Total%20Paid:%20Rs.{{ lead.total_paid|floatformat:2 }}%0A%E2%80%A2%20Remaining%20Balance:%20Rs.{{ lead.balance_amount|floatformat:2 }}%0A%0AThank%20you!%20-%20{{ lead.company.name|urlencode }}"
+                                               target="_blank"
+                                               class="btn btn-xs btn-outline-success py-0.5 px-1.5 rounded me-0.5"
+                                               title="Send WhatsApp Receipt">
+                                                <i class="fa-brands fa-whatsapp text-success"></i>
+                                            </a>
+
+                                            {% if can_edit %}
+                                            <!-- Delete Payment -->
+                                            <form method="post" action="{% url 'crm_lead_payment_delete' p.id %}" class="d-inline" onsubmit="return confirm('Delete payment receipt {{ p.payment_code }} of ₹{{ p.amount }}?');">
+                                                {% csrf_token %}
+                                                <button type="submit" class="btn btn-xs btn-outline-danger py-0.5 px-1.5 rounded" title="Delete Payment">
+                                                    <i class="fa-solid fa-trash-can"></i>
+                                                </button>
+                                            </form>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <div class="p-2.5 bg-light rounded-3 border text-center text-muted small">
+                            <i class="fa-solid fa-hand-holding-dollar fa-lg mb-1 text-secondary opacity-50"></i>
+                            <div class="fw-semibold" style="font-size: 0.78rem;">No payments recorded yet.</div>
+                            {% if can_edit %}
+                            <div class="text-muted" style="font-size: 0.72rem;">Click "+ Next Installment" to record an advance or payment.</div>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- ── CLOSURE DETAILS (IF WON / LOST) ── -->
+            {% if lead.stage == 'won' %}
+            <div class="lead-content-card border-success">
+                <div class="lead-card-header bg-success-subtle text-success d-flex align-items-center justify-content-between">
+                    <h6 class="fw-bold mb-0"><i class="fa-solid fa-circle-check me-2"></i>Deal Won & Completed</h6>
+                    {% if can_edit %}
+                    <button type="button" class="btn btn-sm btn-outline-success py-0.5 px-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#markWonModal" style="font-size: 0.75rem;">
+                        <i class="fa-solid fa-pen-to-square me-1"></i>Edit Invoice #
+                    </button>
+                    {% endif %}
+                </div>
+                <div class="lead-card-body">
+                    <div class="small text-muted">Recorded Invoice Number:</div>
+                    <div class="h5 fw-bold text-dark mb-0">{{ lead.external_invoice_number|default:'Not recorded' }}</div>
+                </div>
+            </div>
+            {% elif lead.stage == 'lost' %}
+            <div class="lead-content-card border-danger">
+                <div class="lead-card-header bg-danger-subtle text-danger d-flex align-items-center justify-content-between">
+                    <h6 class="fw-bold mb-0"><i class="fa-solid fa-circle-xmark me-2"></i>Deal Lost / Dropped</h6>
+                    {% if can_edit %}
+                    <button type="button" class="btn btn-sm btn-outline-danger py-0.5 px-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#markLostModal" style="font-size: 0.75rem;">
+                        <i class="fa-solid fa-pen-to-square me-1"></i>Edit Reason
+                    </button>
+                    {% endif %}
+                </div>
+                <div class="lead-card-body">
+                    <div class="small text-muted">Reason:</div>
+                    <div class="fw-bold text-dark mb-0">{{ lead.lost_reason|default:'Customer cancelled' }}</div>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════ UPLOAD QUOTATION MODAL ═══════════ -->
+<div class="modal fade" id="uploadQuoteModal" tabindex="-1" aria-labelledby="uploadQuoteModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content shadow border-0">
+            <form method="post" action="{% url 'crm_lead_quotation_upload' lead.id %}" enctype="multipart/form-data">
+                {% csrf_token %}
+                <div class="modal-header border-bottom py-2.5 px-3 bg-light">
+                    <h5 class="modal-title fw-bold text-dark mb-0" id="uploadQuoteModalLabel">
+                        <i class="fa-solid fa-file-invoice text-primary me-2"></i>Update Quotation
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Quoted Deal Value (₹) <span class="text-danger">*</span></label>
+                        <input type="number" step="0.01" name="deal_value" value="{{ lead.deal_value }}" class="form-control" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Quotation / Bill Number</label>
+                        <input type="text" name="quotation_number" value="{{ lead.quotation_number }}" class="form-control" placeholder="Quotation / Bill Number">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Upload Quotation File (PDF / Image)</label>
+                        <input type="file" name="quotation_file" class="form-control" accept=".pdf,.png,.jpg,.jpeg">
+                        <span class="form-text small">Attach quotation or invoice PDF / photo.</span>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small text-muted mb-1">Quotation Notes (Warranty, terms, validity)</label>
+                        <textarea name="quotation_notes" class="form-control" rows="2" placeholder="Quotation Notes / Terms">{{ lead.quotation_notes }}</textarea>
+                    </div>
+                </div>
+                <div class="modal-footer border-top py-2.5 px-3 bg-light">
+                    <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-bold px-4">
+                        <i class="fa-solid fa-save me-1"></i> Save Quotation
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════ RECORD PAYMENT MODAL ═══════════ -->
+<div class="modal fade" id="recordPaymentModal" tabindex="-1" aria-labelledby="recordPaymentModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content shadow border-0 rounded-4 overflow-hidden">
+            <form method="post" action="{% url 'crm_lead_payment_add' lead.id %}" enctype="multipart/form-data">
+                {% csrf_token %}
+                <div class="modal-header border-bottom py-2.5 px-3 bg-light">
+                    <h5 class="modal-title fw-bold text-dark mb-0" id="recordPaymentModalLabel">
+                        <i class="fa-solid fa-receipt text-success me-2"></i>Record Payment Received
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <!-- Lead & Balance Snippet -->
+                    <div class="p-2.5 bg-light rounded-3 border mb-3 d-flex align-items-center justify-content-between">
+                        <div>
+                            <span class="small text-muted d-block" style="font-size: 0.72rem;">Customer / Lead</span>
+                            <strong class="text-dark">{{ lead.customer_name }}</strong>
+                            <span class="badge bg-secondary-subtle text-dark border ms-1">{{ lead.lead_code }}</span>
+                        </div>
+                        <div class="text-end">
+                            <span class="small text-muted d-block" style="font-size: 0.72rem;">Balance Due</span>
+                            <strong class="text-danger">₹{{ lead.balance_amount|floatformat:2 }}</strong>
+                        </div>
+                    </div>
+
+                    <!-- Payment Amount -->
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">
+                            Amount Received (₹) <span class="text-danger">*</span>
+                        </label>
+                        <input type="number" step="0.01" min="0.01" name="amount" id="paymentAmountInput"
+                               value="{% if lead.balance_amount > 0 %}{{ lead.balance_amount }}{% else %}{{ lead.deal_value }}{% endif %}"
+                               class="form-control form-control-lg fw-bold text-success font-monospace" required>
+
+                        <!-- Quick Shortcuts -->
+                        <div class="d-flex flex-wrap gap-1.5 mt-2">
+                            {% if lead.balance_amount > 0 %}
+                            <button type="button" class="btn btn-xs btn-outline-secondary rounded-pill" onclick="setPaymentAmount('{{ lead.balance_amount }}')">
+                                Full Balance (₹{{ lead.balance_amount|floatformat:0 }})
+                            </button>
+                            {% endif %}
+                            {% if lead.deal_value > 0 %}
+                            <button type="button" class="btn btn-xs btn-outline-secondary rounded-pill" onclick="setPaymentAmount('{{ lead.deal_value }}')">
+                                Total Deal (₹{{ lead.deal_value|floatformat:0 }})
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3">
+                        <!-- Date -->
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold text-dark mb-1">Payment Date</label>
+                            <input type="date" name="payment_date" value="{{ today|date:'Y-m-d' }}" class="form-control form-control-sm" required>
+                        </div>
+
+                        <!-- Method -->
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold text-dark mb-1">Payment Method <span class="text-danger">*</span></label>
+                            <select name="payment_method" class="form-select form-select-sm" required>
+                                <option value="upi" selected>UPI / GPay / PhonePe</option>
+                                <option value="cash">Cash in Hand</option>
+                                <option value="bank_transfer">Bank Transfer / NEFT / IMPS</option>
+                                <option value="cheque">Cheque</option>
+                                <option value="card">Debit / Credit Card</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Deposit Account (Cash Drawer / Bank) -->
+                    {% if financial_accounts %}
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">
+                            Deposit to Account <span class="text-muted fw-normal">(Optional cash/bank ledger sync)</span>
+                        </label>
+                        <select name="financial_account" class="form-select form-select-sm">
+                            <option value="">-- Do not deposit to financial accounts --</option>
+                            {% for acc in financial_accounts %}
+                            <option value="{{ acc.id }}">
+                                {{ acc.name }} ({{ acc.get_account_type_display }}) - Bal: ₹{{ acc.current_balance|floatformat:2 }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
+
+                    <!-- Reference / UTR Number -->
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Transaction Ref / UTR / Cheque #</label>
+                        <input type="text" name="reference_no" class="form-control form-control-sm" placeholder="Transaction Reference / Cheque No.">
+                    </div>
+
+                    <!-- Slip / Screenshot Upload -->
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Attach Receipt Slip / Screenshot (Optional)</label>
+                        <input type="file" name="receipt_file" class="form-control form-control-sm" accept=".pdf,.png,.jpg,.jpeg">
+                        <span class="form-text small" style="font-size: 0.72rem;">GPay / PhonePe screenshot or bank deposit slip.</span>
+                    </div>
+
+                    <!-- Notes -->
+                    <div class="mb-3">
+                        <label class="form-label small text-muted mb-1">Notes / Description</label>
+                        <input type="text" name="notes" class="form-control form-control-sm" placeholder="Payment Notes">
+                    </div>
+
+                    <!-- Auto-advance stage checkbox -->
+                    {% if lead.stage in 'new,requirements,quote_sent' %}
+                    <div class="p-2.5 bg-primary-subtle rounded-3 border border-primary-subtle d-flex align-items-center gap-2">
+                        <input class="form-check-input mt-0" type="checkbox" name="auto_advance_stage" value="1" id="autoAdvanceStageCheck" checked>
+                        <label class="form-check-label small fw-semibold text-primary mb-0" for="autoAdvanceStageCheck">
+                            Automatically advance stage to "In Progress / Installation"
+                        </label>
+                    </div>
+                    {% endif %}
+                </div>
+                <div class="modal-footer border-top py-2.5 px-3 bg-light">
+                    <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success fw-bold px-4">
+                        <i class="fa-solid fa-check-circle me-1"></i> Confirm & Record Payment
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+
+
+<!-- Delete Lead with Reason Modal -->
+<div class="modal fade" id="deleteLeadModal" tabindex="-1" aria-labelledby="deleteLeadModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width: 480px;">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <form method="post" action="{% url 'crm_lead_delete' lead.id %}">
+                {% csrf_token %}
+                <div class="modal-header bg-danger-subtle py-3 px-4 border-0">
+                    <div class="d-flex align-items-center gap-2.5">
+                        <div class="rounded-circle d-flex align-items-center justify-content-center bg-danger text-white flex-shrink-0" style="width: 38px; height: 38px;">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </div>
+                        <div>
+                            <h6 class="modal-title fw-bold text-danger mb-0" id="deleteLeadModalLabel">Move Lead to Archive</h6>
+                            <span class="small text-muted">#{{ lead.lead_code }} &bull; {{ lead.customer_name }}</span>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="small text-muted mb-3">
+                        This lead will be removed from the active pipeline and preserved in the <strong>Deleted Leads Archive</strong>. Please select or state the reason for deletion.
+                    </p>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold small text-dark">Reason for Deletion <span class="text-danger">*</span></label>
+                        <select class="form-select form-select-sm" name="reason_preset" id="leadDeletePreset" required>
+                            <option value="" disabled selected>-- Select a Reason --</option>
+                            <option value="Customer not interested / Cancelled requirement">Customer not interested / Cancelled requirement</option>
+                            <option value="Purchased from competitor">Purchased from competitor</option>
+                            <option value="Budget constraint / Price too high">Budget constraint / Price too high</option>
+                            <option value="Duplicate or accidental inquiry">Duplicate or accidental inquiry</option>
+                            <option value="Invalid contact details / Spam">Invalid contact details / Spam</option>
+                            <option value="Converted outside CRM">Converted outside CRM</option>
+                            <option value="Other Reason">Other Reason (Specify below)</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label fw-bold small text-dark">Additional Explanation / Remarks</label>
+                        <textarea class="form-control form-control-sm" name="deletion_reason" rows="2" placeholder="Provide any additional context or details..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light py-2.5 px-4 border-0 d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-3.5 rounded-pill fw-semibold" data-bs-dismiss="modal">
+                        Cancel
+                    </button>
+                    <button type="submit" class="btn btn-sm btn-danger px-3.5 rounded-pill fw-semibold shadow-xs">
+                        <i class="fa-solid fa-trash-can me-1"></i> Confirm Deletion
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════ REVERSIBLE LEAD TRANSFER MODAL ═══════════ -->
+<div class="modal fade" id="transferLeadModal" tabindex="-1" aria-labelledby="transferLeadModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width: 480px;">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <form method="post" action="{% url 'crm_lead_transfer_initiate' lead.id %}">
+                {% csrf_token %}
+                <div class="modal-header bg-warning-subtle py-3 px-4 border-0">
+                    <div class="d-flex align-items-center gap-2.5">
+                        <div class="rounded-circle d-flex align-items-center justify-content-center bg-warning text-white flex-shrink-0" style="width: 38px; height: 38px;">
+                            <i class="fa-solid fa-arrow-right-arrow-left"></i>
+                        </div>
+                        <div>
+                            <h6 class="modal-title fw-bold text-dark mb-0" id="transferLeadModalLabel">Transfer Lead Ownership</h6>
+                            <span class="small text-muted">#{{ lead.lead_code }} &bull; {{ lead.customer_name }}</span>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="small text-muted mb-3">
+                        Transfer this lead to another staff member. The recipient must accept to complete the handover. You can <strong>cancel/revoke (തിരിച്ചെടുക്കാൻ)</strong> the transfer anytime before they accept.
+                    </p>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold small text-dark mb-1">Select Recipient Staff <span class="text-danger">*</span></label>
+                        <select class="form-select" name="transfer_to_user_id" required>
+                            <option value="" disabled selected>-- Select Staff Member --</option>
+                            {% for st in available_transfer_staff %}
+                            <option value="{{ st.id }}">{{ st.get_full_name|default:st.username }} ({{ st.username }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label fw-bold small text-dark mb-1">Handover Notes / Instructions (Optional)</label>
+                        <textarea class="form-control" name="transfer_notes" rows="3" placeholder="Provide background context, customer preferences, or action items for the recipient..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light py-2.5 px-4 border-0 d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-3.5 rounded-pill fw-semibold" data-bs-dismiss="modal">
+                        Cancel
+                    </button>
+                    <button type="submit" class="btn btn-sm btn-warning px-4 rounded-pill fw-bold shadow-xs text-dark">
+                        <i class="fa-solid fa-paper-plane me-1"></i> Send Transfer Request
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+
+
+<!-- Mark Deal as Won Modal -->
+<div class="modal fade" id="markWonModal" tabindex="-1" aria-labelledby="markWonModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width: 480px;">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-success-subtle py-3 px-4 border-0">
+                <div class="d-flex align-items-center gap-2.5">
+                    <div class="rounded-circle d-flex align-items-center justify-content-center bg-success text-white flex-shrink-0" style="width: 38px; height: 38px;">
+                        <i class="fa-solid fa-trophy"></i>
+                    </div>
+                    <div>
+                        <h6 class="modal-title fw-bold text-success mb-0" id="markWonModalLabel">Mark Deal as Won</h6>
+                        <span class="small text-muted">#{{ lead.lead_code }} &bull; {{ lead.customer_name }}</span>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="d-flex align-items-center justify-content-between p-2.5 bg-light rounded-3 mb-3 border">
+                    <span class="small text-muted fw-semibold">Deal Quoted Value</span>
+                    <span class="fw-bold text-dark fs-6">&#8377;{{ lead.deal_value|floatformat:2 }}</span>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label fw-bold small text-dark mb-1">
+                        Invoice / Bill Number <span class="text-muted fw-normal">(Optional)</span>
+                    </label>
+                    <input type="text" id="wonInvoiceNumberInput" class="form-control" placeholder="Invoice / Bill Number" value="{{ lead.external_invoice_number|default:'' }}">
+                    <div class="form-text text-muted small mt-1">
+                        Enter the tax invoice or sales bill number generated for this completed deal.
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light py-2.5 px-4 border-0 d-flex justify-content-end gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary px-3.5 rounded-pill fw-semibold" data-bs-dismiss="modal">
+                    Cancel
+                </button>
+                <button type="button" id="confirmWonBtn" class="btn btn-sm btn-success px-4 rounded-pill fw-bold shadow-xs">
+                    <i class="fa-solid fa-trophy me-1"></i> Confirm Deal Won
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Mark Deal as Lost Modal -->
+<div class="modal fade" id="markLostModal" tabindex="-1" aria-labelledby="markLostModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width: 480px;">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-danger-subtle py-3 px-4 border-0">
+                <div class="d-flex align-items-center gap-2.5">
+                    <div class="rounded-circle d-flex align-items-center justify-content-center bg-danger text-white flex-shrink-0" style="width: 38px; height: 38px;">
+                        <i class="fa-solid fa-ban"></i>
+                    </div>
+                    <div>
+                        <h6 class="modal-title fw-bold text-danger mb-0" id="markLostModalLabel">Mark Deal as Lost</h6>
+                        <span class="small text-muted">#{{ lead.lead_code }} &bull; {{ lead.customer_name }}</span>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="small text-muted mb-3">
+                    Please provide the reason for dropping or losing this deal for pipeline reports and analytics.
+                </p>
+                <div class="mb-3">
+                    <label class="form-label fw-bold small text-dark mb-1">Reason Category <span class="text-danger">*</span></label>
+                    <select class="form-select form-select-sm" id="lostReasonPreset">
+                        <option value="" disabled {% if not lead.lost_reason %}selected{% endif %}>-- Select a Reason --</option>
+                        <option value="Customer price objection / Budget constraint">Customer price objection / Budget constraint</option>
+                        <option value="Purchased from competitor">Purchased from competitor</option>
+                        <option value="Customer cancelled / Requirement postponed">Customer cancelled / Requirement postponed</option>
+                        <option value="Unreachable / No response to follow-ups">Unreachable / No response to follow-ups</option>
+                        <option value="Product / Brand not available in stock">Product / Brand not available in stock</option>
+                        <option value="Other Reason">Other Reason (Specify below)</option>
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label fw-bold small text-dark mb-1">Additional Reason Details</label>
+                    <textarea class="form-control form-control-sm" id="lostReasonInput" rows="2" placeholder="Provide any extra details or explanation...">{{ lead.lost_reason|default:'' }}</textarea>
+                </div>
+            </div>
+            <div class="modal-footer bg-light py-2.5 px-4 border-0 d-flex justify-content-end gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary px-3.5 rounded-pill fw-semibold" data-bs-dismiss="modal">
+                    Cancel
+                </button>
+                <button type="button" id="confirmLostBtn" class="btn btn-sm btn-danger px-3.5 rounded-pill fw-bold shadow-xs">
+                    <i class="fa-solid fa-ban me-1"></i> Confirm Deal Lost
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if lead.category == 'cctv' %}
+<!-- ═══════════ ADD CAMERA ANGLE PHOTO MODAL (BATCH DRAG & DROP) ═══════════ -->
+<div class="modal fade" id="addCameraAngleModal" tabindex="-1" aria-labelledby="addCameraAngleModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content shadow border-0 rounded-4 overflow-hidden">
+            <div class="modal-header border-bottom py-2.5 px-3 bg-light">
+                <div class="d-flex align-items-center gap-2">
+                    <div class="rounded-circle bg-primary bg-opacity-10 p-2 text-primary d-flex align-items-center justify-content-center" style="width: 36px; height: 36px;">
+                        <i class="fa-solid fa-video"></i>
+                    </div>
+                    <div>
+                        <h5 class="modal-title fw-bold text-dark mb-0" id="addCameraAngleModalLabel">
+                            Upload Camera Angle Photos
+                        </h5>
+                        <div class="text-muted small" style="font-size: 0.75rem;">
+                            Drag & drop multiple camera survey photos, name each camera, and upload in batch
+                        </div>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3 p-md-4">
+                <!-- DRAG AND DROP ZONE -->
+                <div id="cameraDropZone" class="border border-2 border-dashed border-primary border-opacity-50 rounded-4 p-4 text-center bg-primary bg-opacity-10 position-relative" style="cursor: pointer; transition: all 0.2s ease;">
+                    <input type="file" id="cameraAngleFileInput" multiple accept="image/*" class="position-absolute top-0 start-0 w-100 h-100 opacity-0" style="cursor: pointer; z-index: 5;">
+                    <div class="py-2" style="pointer-events: none;">
+                        <div class="mb-2">
+                            <i class="fa-solid fa-cloud-arrow-up fa-3x text-primary opacity-75"></i>
+                        </div>
+                        <div class="fw-bold text-dark fs-6 mb-1">
+                            Drag & Drop Multiple Camera Photos Here
+                        </div>
+                        <div class="text-muted small">
+                            or <span class="text-primary text-decoration-underline fw-semibold">click to browse</span> from device (Select all cameras at once)
+                        </div>
+                        <div class="d-inline-flex align-items-center gap-1.5 badge bg-white text-secondary border mt-2 px-2.5 py-1 fw-normal">
+                            <i class="fa-solid fa-camera me-1 text-primary"></i>Supports multiple camera angles (Camera 1, 2, 3...)
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BATCH PREVIEW & LABELS QUEUE -->
+                <div id="cameraAngleBatchQueueSection" class="mt-3 d-none">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <div class="fw-bold text-dark small">
+                            <i class="fa-solid fa-list-check text-primary me-1.5"></i>Photos Ready to Upload (<span id="batchQueueCountBadge">0</span>)
+                        </div>
+                        <button type="button" id="clearAllBatchBtn" class="btn btn-sm btn-outline-danger py-0 px-2 small" style="font-size: 0.75rem;">
+                            <i class="fa-solid fa-trash-can me-1"></i>Clear All
+                        </button>
+                    </div>
+
+                    <div id="cameraAngleBatchList" class="d-flex flex-column gap-2 overflow-auto pe-1" style="max-height: 320px;">
+                        <!-- Staged camera angle items rendered dynamically -->
+                    </div>
+                </div>
+
+                <div id="cameraAngleUploadError" class="alert alert-danger py-2 px-3 small d-none mt-3"></div>
+            </div>
+            <div class="modal-footer border-top py-2.5 px-3 bg-light d-flex justify-content-between align-items-center">
+                <span id="batchFooterSummary" class="text-muted small">
+                    No photos selected yet
+                </span>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-light border btn-sm px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" id="saveCameraAngleBtn" class="btn btn-primary btn-sm fw-bold px-3 shadow-sm" disabled>
+                        <i class="fa-solid fa-cloud-arrow-up me-1"></i> Upload Photos
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════ CAMERA ANGLE LIGHTBOX MODAL ═══════════ -->
+<div class="modal fade" id="cameraAngleLightboxModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content shadow-lg border-0 rounded-4 overflow-hidden bg-dark text-white">
+            <div class="modal-header border-secondary py-2.5 px-3 bg-dark">
+                <div>
+                    <h5 class="modal-title fw-bold text-white mb-0" id="lightboxCameraLabel">Camera Angle</h5>
+                    <div class="small text-secondary" id="lightboxMetaInfo"></div>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-0 text-center bg-black position-relative d-flex align-items-center justify-content-center" style="min-height: 380px; max-height: 75vh; overflow: hidden;">
+                <img id="lightboxMainImg" src="" alt="Camera Angle" class="img-fluid" style="max-height: 75vh; width: auto; object-fit: contain;">
+            </div>
+            <div class="modal-footer border-secondary py-2 px-3 bg-dark d-flex align-items-center justify-content-between">
+                <div class="text-start flex-grow-1 me-3">
+                    <div class="small text-light text-truncate" id="lightboxNotesText"></div>
+                </div>
+                <a id="lightboxDownloadBtn" href="#" target="_blank" class="btn btn-sm btn-outline-light px-3">
+                    <i class="fa-solid fa-up-right-from-square me-1"></i> Full Size
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+    // ── 1-Click Visual Stepper Stage Switcher ──
+    window.changeLeadStage = function(targetStage) {
+        {% if not can_edit %}
+        alert("Permission denied. Only the assigned staff member ({% if lead.assigned_to %}{{ lead.assigned_to.get_full_name|default:lead.assigned_to }}{% else %}staff{% endif %}) or an administrator can update this lead.");
+        return;
+        {% endif %}
+
+        if (targetStage === '{{ lead.stage }}') {
+            if (targetStage === 'won') {
+                const wonModalEl = document.getElementById('markWonModal');
+                if (wonModalEl) bootstrap.Modal.getOrCreateInstance(wonModalEl).show();
+            } else if (targetStage === 'lost') {
+                const lostModalEl = document.getElementById('markLostModal');
+                if (lostModalEl) bootstrap.Modal.getOrCreateInstance(lostModalEl).show();
+            }
+            return;
+        }
+
+        if (targetStage === 'won') {
+            const wonModalEl = document.getElementById('markWonModal');
+            if (wonModalEl) {
+                bootstrap.Modal.getOrCreateInstance(wonModalEl).show();
+                setTimeout(() => document.getElementById('wonInvoiceNumberInput')?.focus(), 350);
+            }
+            return;
+        }
+
+        if (targetStage === 'lost') {
+            const lostModalEl = document.getElementById('markLostModal');
+            if (lostModalEl) {
+                bootstrap.Modal.getOrCreateInstance(lostModalEl).show();
+                setTimeout(() => document.getElementById('lostReasonPreset')?.focus(), 350);
+            }
+            return;
+        }
+
+        executeStageChange(targetStage, '', '', null);
+    };
+
+    function executeStageChange(stage, invoiceNum, lostReason, btnToDisable) {
+        const originalHtml = btnToDisable ? btnToDisable.innerHTML : null;
+        if (btnToDisable) {
+            btnToDisable.disabled = true;
+            btnToDisable.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i> Updating...';
+        }
+
+        const csrfToken = '{{ csrf_token }}';
+        const formData = new FormData();
+        formData.append('stage', stage);
+        if (invoiceNum) formData.append('external_invoice_number', invoiceNum);
+        if (lostReason) formData.append('lost_reason', lostReason);
+
+        fetch("{% url 'crm_lead_stage_update_api' lead.id %}", {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.ok) {
+                window.location.reload();
+            } else {
+                alert(data.message || 'Error updating stage');
+                if (btnToDisable) {
+                    btnToDisable.disabled = false;
+                    btnToDisable.innerHTML = originalHtml;
+                }
+            }
+        })
+        .catch(() => {
+            window.location.reload();
+        });
+    }
+
+    document.getElementById('confirmWonBtn')?.addEventListener('click', function() {
+        const invNum = document.getElementById('wonInvoiceNumberInput')?.value?.trim() || '';
+        executeStageChange('won', invNum, '', this);
+    });
+
+    document.getElementById('wonInvoiceNumberInput')?.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            document.getElementById('confirmWonBtn')?.click();
+        }
+    });
+
+    document.getElementById('lostReasonPreset')?.addEventListener('change', function() {
+        const text = document.getElementById('lostReasonInput');
+        if (text && this.value && this.value !== 'Other Reason') {
+            const prev = text.getAttribute('data-prev-preset');
+            if (!text.value.trim() || text.value === prev) {
+                text.value = this.value;
+            }
+            text.setAttribute('data-prev-preset', this.value);
+        }
+    });
+
+    document.getElementById('confirmLostBtn')?.addEventListener('click', function() {
+        const preset = document.getElementById('lostReasonPreset')?.value || '';
+        const custom = document.getElementById('lostReasonInput')?.value?.trim() || '';
+        const finalReason = custom || preset || 'Customer cancelled';
+        executeStageChange('lost', '', finalReason, this);
+    });
+
+    // ── Quick Follow-up Date Helper ──
+    window.setQuickFollowUpDate = function(daysToAdd) {
+        const d = new Date();
+        d.setDate(d.getDate() + daysToAdd);
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const formatted = `${yyyy}-${mm}-${dd}`;
+        const input = document.getElementById('next-followup-date-input');
+        if (input) {
+            input.value = formatted;
+            input.focus();
+        }
+    };
+
+    // ── Activity History Collapse Toggle & Persistence (Hidden by default) ──
+    const actCollapse = document.getElementById('activityHistoryCollapse');
+    const actChevron = document.getElementById('activityCollapseChevron');
+    const actBtnLabel = document.getElementById('activityCollapseBtnLabel');
+    const activitiesCount = '{{ activities|length }}';
+
+    if (actCollapse) {
+        // Default is hidden; only open if user previously expanded it
+        if (localStorage.getItem('crm_activity_collapse') === 'visible') {
+            bootstrap.Collapse.getOrCreateInstance(actCollapse, { toggle: false }).show();
+            if (actChevron) actChevron.className = 'fa-solid fa-chevron-up';
+            if (actBtnLabel) actBtnLabel.textContent = 'Hide';
+        } else {
+            if (actChevron) actChevron.className = 'fa-solid fa-chevron-down';
+            if (actBtnLabel) actBtnLabel.textContent = `Show (${activitiesCount})`;
+        }
+
+        actCollapse.addEventListener('hidden.bs.collapse', () => {
+            if (actChevron) actChevron.className = 'fa-solid fa-chevron-down';
+            if (actBtnLabel) actBtnLabel.textContent = `Show (${activitiesCount})`;
+            localStorage.setItem('crm_activity_collapse', 'hidden');
+        });
+
+        actCollapse.addEventListener('shown.bs.collapse', () => {
+            if (actChevron) actChevron.className = 'fa-solid fa-chevron-up';
+            if (actBtnLabel) actBtnLabel.textContent = 'Hide';
+            localStorage.setItem('crm_activity_collapse', 'visible');
+        });
+    }
+
+    // ── Windows Sticky Notes Logic ──
+    const leadId = '{{ lead.id }}';
+    const csrfToken = '{{ csrf_token }}';
+
+    window.formatStickyText = function(cmd) {
+        document.execCommand(cmd, false, null);
+    };
+
+    window.createNewStickyNote = function() {
+        const board = document.getElementById('stickyNotesBoard');
+        const emptyMsg = document.getElementById('emptyStickyNotesMsg');
+
+        fetch(`/staff/crm/lead/${leadId}/notes/save/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken
+            },
+            body: JSON.stringify({
+                color: 'yellow',
+                content: '',
+                checklist_data: [],
+                is_pinned: false
+            })
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success && data.note) {
+                if (emptyMsg) emptyMsg.remove();
+                const note = data.note;
+                const noteHtml = `
+                <div class="sticky-note-item sticky-${note.color}" id="sticky-note-${note.id}" data-note-id="${note.id}" data-color="${note.color}" data-pinned="false">
+                    <div class="sticky-header">
+                        <div class="d-flex align-items-center gap-1.5">
+                            <button type="button" class="btn btn-xs p-0 border-0 text-inherit pin-btn" onclick="togglePinStickyNote(${note.id})" title="Pin Note to Top">
+                                <i class="fa-solid fa-thumbtack"></i>
+                            </button>
+                            <span class="small fw-semibold opacity-75 author-label">${note.author}</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <div class="dropdown">
+                                <button class="btn btn-xs p-0 border-0 text-inherit opacity-75" type="button" data-bs-toggle="dropdown" title="Change Color">
+                                    <i class="fa-solid fa-palette"></i>
+                                </button>
+                                <ul class="dropdown-menu dropdown-menu-end p-2 shadow border-0" style="min-width: 140px;">
+                                    <li class="d-flex gap-1.5 justify-content-center">
+                                        <span class="color-dot" style="background:#fef08a;" onclick="setStickyColor(${note.id}, 'yellow')" title="Yellow"></span>
+                                        <span class="color-dot" style="background:#bbf7d0;" onclick="setStickyColor(${note.id}, 'green')" title="Green"></span>
+                                        <span class="color-dot" style="background:#fbcfe8;" onclick="setStickyColor(${note.id}, 'pink')" title="Pink"></span>
+                                        <span class="color-dot" style="background:#bae6fd;" onclick="setStickyColor(${note.id}, 'blue')" title="Blue"></span>
+                                        <span class="color-dot" style="background:#e9d5ff;" onclick="setStickyColor(${note.id}, 'purple')" title="Purple"></span>
+                                        <span class="color-dot" style="background:#1e293b;" onclick="setStickyColor(${note.id}, 'dark')" title="Dark"></span>
+                                    </li>
+                                </ul>
+                            </div>
+                            <button type="button" class="btn btn-xs p-0 border-0 text-inherit opacity-75 hover-opacity-100" onclick="deleteStickyNote(${note.id})" title="Delete Note">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="sticky-body">
+                        <div class="sticky-content" contenteditable="true" data-placeholder="Write a note here..." onblur="scheduleAutoSave(${note.id})"></div>
+                        <div class="sticky-checklist" id="checklist-${note.id}">
+                            <div class="mt-1">
+                                <input type="text" class="checklist-add-input" placeholder="+ Add sub-item (press Enter)" onkeydown="handleAddChecklistKey(event, ${note.id})">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sticky-toolbar">
+                        <button type="button" class="sticky-tool-btn" onclick="formatStickyText('bold')" title="Bold (Ctrl+B)"><strong>B</strong></button>
+                        <button type="button" class="sticky-tool-btn" onclick="formatStickyText('italic')" title="Italic (Ctrl+I)"><em>I</em></button>
+                        <button type="button" class="sticky-tool-btn" onclick="formatStickyText('underline')" title="Underline (Ctrl+U)"><u>U</u></button>
+                        <button type="button" class="sticky-tool-btn" onclick="formatStickyText('strikeThrough')" title="Strikethrough"><s>S</s></button>
+                        <button type="button" class="sticky-tool-btn" onclick="formatStickyText('insertUnorderedList')" title="Bullet List"><i class="fa-solid fa-list-ul"></i></button>
+                        <span class="ms-auto small opacity-50 save-status" id="save-status-${note.id}" style="font-size: 0.68rem;">Saved</span>
+                    </div>
+                </div>`;
+                board.insertAdjacentHTML('afterbegin', noteHtml);
+                const countBadge = document.getElementById('stickyNotesCountBadge');
+                if (countBadge) {
+                    countBadge.textContent = document.querySelectorAll('.sticky-note-item').length;
+                }
+                const newNoteEl = document.getElementById(`sticky-note-${note.id}`);
+                if (newNoteEl) {
+                    newNoteEl.querySelector('.sticky-content').focus();
+                }
+            }
+        });
+    };
+
+    window.setStickyColor = function(noteId, color) {
+        const noteEl = document.getElementById(`sticky-note-${noteId}`);
+        if (!noteEl) return;
+        noteEl.className = noteEl.className.replace(/\bsticky-\w+/g, '');
+        noteEl.classList.add(`sticky-${color}`);
+        noteEl.setAttribute('data-color', color);
+        scheduleAutoSave(noteId);
+    };
+
+    window.togglePinStickyNote = function(noteId) {
+        fetch(`/staff/crm/lead/notes/${noteId}/toggle-pin/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': csrfToken }
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                const noteEl = document.getElementById(`sticky-note-${noteId}`);
+                if (!noteEl) return;
+                const pinBtn = noteEl.querySelector('.pin-btn');
+                if (data.is_pinned) {
+                    pinBtn.classList.add('text-warning');
+                    noteEl.setAttribute('data-pinned', 'true');
+                    document.getElementById('stickyNotesBoard').prepend(noteEl);
+                } else {
+                    pinBtn.classList.remove('text-warning');
+                    noteEl.setAttribute('data-pinned', 'false');
+                }
+            }
+        });
+    };
+
+    window.deleteStickyNote = function(noteId) {
+        if (!confirm('Are you sure you want to delete this sticky note?')) return;
+        fetch(`/staff/crm/lead/notes/${noteId}/delete/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': csrfToken }
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                const noteEl = document.getElementById(`sticky-note-${noteId}`);
+                if (noteEl) noteEl.remove();
+                const total = document.querySelectorAll('.sticky-note-item').length;
+                const countBadge = document.getElementById('stickyNotesCountBadge');
+                if (countBadge) countBadge.textContent = total;
+                if (total === 0) {
+                    document.getElementById('stickyNotesBoard').innerHTML = `
+                    <div class="text-center py-4 text-muted w-100" id="emptyStickyNotesMsg" style="grid-column: 1 / -1;">
+                        <i class="fa-regular fa-note-sticky fa-2x mb-2 text-warning opacity-50 d-block"></i>
+                        <div class="small fw-semibold">No sticky notes yet</div>
+                        <p class="small text-muted mb-0">Click "+ New Note" to add Windows-style notes, checklists, and specs.</p>
+                    </div>`;
+                }
+            }
+        });
+    };
+
+    window.scheduleAutoSave = function(noteId) {
+        const noteEl = document.getElementById(`sticky-note-${noteId}`);
+        if (!noteEl) return;
+        const statusEl = document.getElementById(`save-status-${noteId}`);
+        if (statusEl) statusEl.textContent = 'Saving...';
+
+        const color = noteEl.getAttribute('data-color') || 'yellow';
+        const isPinned = noteEl.getAttribute('data-pinned') === 'true';
+        const content = noteEl.querySelector('.sticky-content').innerHTML;
+
+        const checklistItems = [];
+        noteEl.querySelectorAll('.checklist-item-row').forEach(row => {
+            const cb = row.querySelector('.checklist-checkbox');
+            const text = row.querySelector('.checklist-text').textContent.trim();
+            if (text) {
+                checklistItems.push({
+                    text: text,
+                    done: cb ? cb.checked : false
+                });
+            }
+        });
+
+        fetch(`/staff/crm/lead/${leadId}/notes/save/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken
+            },
+            body: JSON.stringify({
+                note_id: noteId,
+                color: color,
+                content: content,
+                checklist_data: checklistItems,
+                is_pinned: isPinned
+            })
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success && statusEl) {
+                statusEl.textContent = 'Saved';
+            }
+        })
+        .catch(() => {
+            if (statusEl) statusEl.textContent = 'Error';
+        });
+    };
+
+    window.toggleChecklistItem = function(noteId, checkbox) {
+        const row = checkbox.closest('.checklist-item-row');
+        if (row) {
+            row.classList.toggle('is-done', checkbox.checked);
+        }
+        scheduleAutoSave(noteId);
+    };
+
+    window.removeChecklistItem = function(noteId, btn) {
+        const row = btn.closest('.checklist-item-row');
+        if (row) {
+            row.remove();
+        }
+        scheduleAutoSave(noteId);
+    };
+
+    window.handleAddChecklistKey = function(event, noteId) {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            const input = event.target;
+            const text = input.value.trim();
+            if (!text) return;
+
+            const checklistContainer = document.getElementById(`checklist-${noteId}`);
+            if (!checklistContainer) return;
+
+            const itemHtml = `
+            <div class="checklist-item-row" data-text="${text.replace(/"/g, '&quot;')}">
+                <input type="checkbox" class="checklist-checkbox form-check-input m-0" onchange="toggleChecklistItem(${noteId}, this)">
+                <span class="checklist-text flex-grow-1">${text}</span>
+                <button type="button" class="checklist-del-btn" onclick="removeChecklistItem(${noteId}, this)" title="Remove item">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>`;
+
+            input.parentElement.insertAdjacentHTML('beforebegin', itemHtml);
+            input.value = '';
+            scheduleAutoSave(noteId);
+        }
+    };
+
+    window.setPaymentAmount = function(val) {
+        const input = document.getElementById('paymentAmountInput');
+        if (input && val) {
+            input.value = parseFloat(val).toFixed(2);
+            input.focus();
+        }
+    };
+
+    {% if lead.category == 'cctv' %}
+    // ── CCTV Camera Angle Photos Batch Drag & Drop Upload ──
+    let stagedBatch = [];
+    const cameraDropZone = document.getElementById('cameraDropZone');
+    const cameraAngleFileInput = document.getElementById('cameraAngleFileInput');
+    const batchQueueSection = document.getElementById('cameraAngleBatchQueueSection');
+    const batchListEl = document.getElementById('cameraAngleBatchList');
+    const batchQueueCountBadge = document.getElementById('batchQueueCountBadge');
+    const batchFooterSummary = document.getElementById('batchFooterSummary');
+    const saveCameraAngleBtn = document.getElementById('saveCameraAngleBtn');
+    const clearAllBatchBtn = document.getElementById('clearAllBatchBtn');
+    const cameraAngleUploadError = document.getElementById('cameraAngleUploadError');
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    function updateBatchUI() {
+        const count = stagedBatch.length;
+        if (batchQueueCountBadge) batchQueueCountBadge.textContent = count;
+        if (batchFooterSummary) {
+            batchFooterSummary.textContent = count === 0
+                ? 'No photos selected yet'
+                : `${count} photo${count === 1 ? '' : 's'} ready to upload`;
+        }
+        if (saveCameraAngleBtn) {
+            saveCameraAngleBtn.disabled = (count === 0);
+            saveCameraAngleBtn.innerHTML = count > 0
+                ? `<i class="fa-solid fa-cloud-arrow-up me-1"></i> Upload All (${count} Photo${count === 1 ? '' : 's'})`
+                : `<i class="fa-solid fa-cloud-arrow-up me-1"></i> Upload Photos`;
+        }
+        if (batchQueueSection) {
+            if (count > 0) {
+                batchQueueSection.classList.remove('d-none');
+            } else {
+                batchQueueSection.classList.add('d-none');
+            }
+        }
+    }
+
+    function renderBatchQueue() {
+        if (!batchListEl) return;
+        batchListEl.innerHTML = '';
+
+        stagedBatch.forEach((item, index) => {
+            const card = document.createElement('div');
+            card.className = 'card border rounded-3 p-2 bg-white shadow-2xs position-relative';
+            card.setAttribute('data-staged-id', item.id);
+            card.innerHTML = `
+                <div class="d-flex align-items-center gap-2.5">
+                    <div class="position-relative flex-shrink-0" style="width: 76px; height: 54px; border-radius: 6px; overflow: hidden; background: #222;">
+                        <img src="${item.previewUrl}" alt="Preview" class="w-100 h-100" style="object-fit: cover;">
+                        <span class="badge bg-dark bg-opacity-75 text-white position-absolute bottom-0 start-0 m-1 px-1 py-0.2" style="font-size: 0.65rem;">
+                            #${index + 1}
+                        </span>
+                    </div>
+                    <div class="flex-grow-1 min-w-0">
+                        <div class="row g-1.5">
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small fw-bold text-dark mb-0.5" style="font-size: 0.75rem;">
+                                    Camera Name / Label <span class="text-danger">*</span>
+                                </label>
+                                <input type="text" class="form-control form-control-sm staged-label-input"
+                                       value="${escapeHtml(item.label)}" placeholder="e.g. Camera ${index + 1}: Main Gate" required>
+                            </div>
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small text-muted mb-0.5" style="font-size: 0.75rem;">
+                                    Coverage / Lens Notes
+                                </label>
+                                <input type="text" class="form-control form-control-sm staged-notes-input"
+                                       value="${escapeHtml(item.notes)}" placeholder="e.g. 2.8mm wide angle, gate view">
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-danger border-0 p-1 flex-shrink-0 remove-staged-btn" title="Remove this photo">
+                        <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                </div>
+            `;
+
+            // Bind events for this item
+            const labelInput = card.querySelector('.staged-label-input');
+            labelInput.addEventListener('input', function(e) {
+                item.label = e.target.value;
+            });
+
+            const notesInput = card.querySelector('.staged-notes-input');
+            notesInput.addEventListener('input', function(e) {
+                item.notes = e.target.value;
+            });
+
+            const removeBtn = card.querySelector('.remove-staged-btn');
+            removeBtn.addEventListener('click', function() {
+                removeStagedPhoto(item.id);
+            });
+
+            batchListEl.appendChild(card);
+        });
+
+        updateBatchUI();
+    }
+
+    function removeStagedPhoto(id) {
+        const item = stagedBatch.find(x => x.id === id);
+        if (item && item.previewUrl) {
+            try { URL.revokeObjectURL(item.previewUrl); } catch(e){}
+        }
+        stagedBatch = stagedBatch.filter(x => x.id !== id);
+        renderBatchQueue();
+    }
+
+    function handleFiles(files) {
+        if (!files || files.length === 0) return;
+        if (cameraAngleUploadError) cameraAngleUploadError.classList.add('d-none');
+
+        const existingCount = document.querySelectorAll('.camera-angle-col').length;
+
+        Array.from(files).forEach((file) => {
+            if (!file.type.startsWith('image/')) return;
+            const seqNumber = existingCount + stagedBatch.length + 1;
+            const uniqueId = Date.now().toString(36) + Math.random().toString(36).substring(2, 7);
+            const previewUrl = URL.createObjectURL(file);
+            stagedBatch.push({
+                id: uniqueId,
+                file: file,
+                label: `Camera ${seqNumber}`,
+                notes: '',
+                previewUrl: previewUrl
+            });
+        });
+
+        renderBatchQueue();
+    }
+
+    if (cameraDropZone) {
+        ['dragenter', 'dragover'].forEach(eventName => {
+            cameraDropZone.addEventListener(eventName, function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                cameraDropZone.classList.add('border-primary', 'bg-primary-subtle');
+            }, false);
+        });
+
+        ['dragleave', 'dragend'].forEach(eventName => {
+            cameraDropZone.addEventListener(eventName, function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                cameraDropZone.classList.remove('border-primary', 'bg-primary-subtle');
+            }, false);
+        });
+
+        cameraDropZone.addEventListener('drop', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            cameraDropZone.classList.remove('border-primary', 'bg-primary-subtle');
+            if (e.dataTransfer && e.dataTransfer.files) {
+                handleFiles(e.dataTransfer.files);
+            }
+        }, false);
+    }
+
+    if (cameraAngleFileInput) {
+        cameraAngleFileInput.addEventListener('change', function(e) {
+            handleFiles(e.target.files);
+            cameraAngleFileInput.value = '';
+        });
+    }
+
+    if (clearAllBatchBtn) {
+        clearAllBatchBtn.addEventListener('click', function() {
+            stagedBatch.forEach(item => {
+                if (item.previewUrl) try { URL.revokeObjectURL(item.previewUrl); } catch(e){}
+            });
+            stagedBatch = [];
+            renderBatchQueue();
+        });
+    }
+
+    if (saveCameraAngleBtn) {
+        saveCameraAngleBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            if (cameraAngleUploadError) cameraAngleUploadError.classList.add('d-none');
+
+            if (stagedBatch.length === 0) {
+                if (cameraAngleUploadError) {
+                    cameraAngleUploadError.textContent = 'Please select or drop at least one camera photo.';
+                    cameraAngleUploadError.classList.remove('d-none');
+                }
+                return;
+            }
+
+            // Check if any label is empty
+            const emptyLabel = stagedBatch.find(x => !x.label || !x.label.trim());
+            if (emptyLabel) {
+                if (cameraAngleUploadError) {
+                    cameraAngleUploadError.textContent = 'Please provide a name/label for every camera photo.';
+                    cameraAngleUploadError.classList.remove('d-none');
+                }
+                return;
+            }
+
+            const formData = new FormData();
+            stagedBatch.forEach(item => {
+                formData.append('image_files', item.file);
+                formData.append('camera_labels', item.label.trim());
+                formData.append('coverage_notes', item.notes ? item.notes.trim() : '');
+            });
+
+            saveCameraAngleBtn.disabled = true;
+            saveCameraAngleBtn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Uploading ${stagedBatch.length} Photo${stagedBatch.length === 1 ? '' : 's'}...`;
+
+            fetch("{% url 'crm_lead_camera_photo_upload_api' lead.id %}", {
+                method: 'POST',
+                headers: {
+                    'X-CSRFToken': csrfToken
+                },
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (saveCameraAngleBtn) {
+                    saveCameraAngleBtn.disabled = false;
+                    saveCameraAngleBtn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up me-1"></i> Upload Photos`;
+                }
+                if (data.success) {
+                    const modalEl = document.getElementById('addCameraAngleModal');
+                    if (modalEl) bootstrap.Modal.getInstance(modalEl)?.hide();
+
+                    stagedBatch.forEach(item => {
+                        if (item.previewUrl) try { URL.revokeObjectURL(item.previewUrl); } catch(e){}
+                    });
+                    stagedBatch = [];
+
+                    window.location.reload();
+                } else {
+                    if (cameraAngleUploadError) {
+                        cameraAngleUploadError.textContent = data.error || 'Failed to upload camera photos.';
+                        cameraAngleUploadError.classList.remove('d-none');
+                    }
+                }
+            })
+            .catch(() => {
+                if (saveCameraAngleBtn) {
+                    saveCameraAngleBtn.disabled = false;
+                    saveCameraAngleBtn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up me-1"></i> Upload Photos`;
+                }
+                if (cameraAngleUploadError) {
+                    cameraAngleUploadError.textContent = 'Network or server error while uploading photos.';
+                    cameraAngleUploadError.classList.remove('d-none');
+                }
+            });
+        });
+    }
+
+    window.openCameraAngleLightbox = function(photoUrl, label, notes, dateStr, uploader) {
+        const modalEl = document.getElementById('cameraAngleLightboxModal');
+        if (!modalEl) return;
+
+        document.getElementById('lightboxCameraLabel').textContent = label || 'Camera Angle';
+        let meta = '';
+        if (dateStr) meta += `Captured on ${dateStr}`;
+        if (uploader) meta += ` by ${uploader}`;
+        document.getElementById('lightboxMetaInfo').textContent = meta;
+
+        document.getElementById('lightboxMainImg').src = photoUrl;
+        document.getElementById('lightboxNotesText').textContent = notes ? `Coverage: ${notes}` : '';
+        document.getElementById('lightboxDownloadBtn').href = photoUrl;
+
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    };
+
+    window.deleteCameraAnglePhoto = function(photoId, label) {
+        if (!confirm(`Are you sure you want to delete camera angle photo: "${label}"?`)) {
+            return;
+        }
+
+        fetch(`/staff/crm/lead/${leadId}/camera-photos/${photoId}/delete/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken
+            }
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                const cardCol = document.getElementById(`camera-angle-card-${photoId}`);
+                if (cardCol) cardCol.remove();
+
+                const remaining = document.querySelectorAll('.camera-angle-col').length;
+                const badge = document.getElementById('cameraAnglesCountBadge');
+                if (badge) badge.textContent = `${remaining} Angle${remaining === 1 ? '' : 's'}`;
+
+                if (remaining === 0) {
+                    const emptyState = document.getElementById('cameraAnglesEmptyState');
+                    const gallery = document.getElementById('cameraAnglesGalleryGrid');
+                    if (emptyState) emptyState.classList.remove('d-none');
+                    if (gallery) gallery.classList.add('d-none');
+                }
+            } else {
+                alert(data.error || 'Failed to delete photo.');
+            }
+        })
+        .catch(() => alert('Network error while deleting photo.'));
+    };
+    {% endif %}
+})();
+</script>
+
+{% endblock %}

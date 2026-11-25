@@ -30,7 +30,7 @@
     </thead>
     <tbody>
       {% for job in history_jobs %}
-      <tr>
+      <tr class="clickable-row" data-href="{% url 'job_detail_technician' job.job_code %}">
         <td><strong>{{ job.job_code }}</strong></td>
         <td>{{ job.customer_name }}</td>
         <td>

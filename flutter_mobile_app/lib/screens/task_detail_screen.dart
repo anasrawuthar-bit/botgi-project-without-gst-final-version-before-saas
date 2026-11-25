@@ -1,10 +1,17 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../config/app_config.dart';
 import '../models/task_model.dart';
 import '../services/jobs_service.dart';
+import '../services/notification_service.dart';
 import '../services/tasks_service.dart';
-import '../theme/app_colors.dart';
+import '../widgets/app_error_view.dart';
+import '../widgets/app_snackbar.dart';
 import '../widgets/priority_badge.dart';
 import 'job_detail_screen.dart';
 
@@ -26,14 +33,10 @@ class TaskDetailScreen extends StatefulWidget {
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
   TaskModel? _task;
-  List<TaskMessageModel> _messages = [];
   bool _isLoading = true;
   String? _errorMessage;
 
-  final TextEditingController _messageController = TextEditingController();
-  final ScrollController _chatScrollController = ScrollController();
   StreamSubscription<Map<String, dynamic>>? _chatSubscription;
-  bool _isSending = false;
   bool _isUpdatingStatus = false;
   bool _isClaiming = false;
 
@@ -47,8 +50,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   @override
   void dispose() {
     _chatSubscription?.cancel();
-    _messageController.dispose();
-    _chatScrollController.dispose();
     super.dispose();
   }
 
@@ -62,18 +63,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         _task = updated;
         _isClaiming = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Task "${updated.title}" successfully claimed and assigned to you!'),
-          backgroundColor: const Color(0xFF16A34A),
-        ),
+      AppSnackbar.showSuccess(
+        context,
+        'Task "${updated.title}" successfully claimed and assigned to you!',
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isClaiming = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to claim task: ${TasksService.formatError(e)}'), backgroundColor: Colors.red),
-      );
+      AppSnackbar.showError(context, e);
     }
   }
 
@@ -88,33 +85,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   void _handleSocketEvent(Map<String, dynamic> event) {
     if (!mounted) return;
     final type = event['type'] as String?;
-    final currentUsername = widget.tasksService.authService.currentUser?['username'] ?? '';
 
-    if (type == 'task_message_event') {
-      final msg = TaskMessageModel.fromJson(event, currentUsername: currentUsername);
-      setState(() {
-        final existingIdx = _messages.indexWhere((m) => m.id == msg.id);
-        if (existingIdx != -1) {
-          _messages[existingIdx] = msg;
-        } else {
-          final pendingIdx = _messages.indexWhere(
-            (m) => m.isPending && m.body.trim() == msg.body.trim() && m.senderIsSelf,
-          );
-          if (pendingIdx != -1) {
-            _messages[pendingIdx] = msg;
-          } else {
-            _messages.add(msg);
-          }
-        }
-        if (_task != null) {
-          _task = _task!.copyWith(
-            messagesCount: _messages.length,
-            messages: _messages,
-          );
-        }
-      });
-      _scrollToBottom();
-    } else if (type == 'task_status_event') {
+    if (type == 'task_status_event') {
       final newStatus = (event['new_status'] ?? '').toString();
       final newDisplay = (event['status_display'] ?? '').toString();
       if (newStatus.isNotEmpty && _task != null) {
@@ -124,11 +96,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             statusDisplay: newDisplay.isNotEmpty ? newDisplay : _statusLabel(newStatus),
           );
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Task status updated to ${newDisplay.isNotEmpty ? newDisplay : _statusLabel(newStatus)}'),
-            duration: const Duration(seconds: 2),
-          ),
+        AppSnackbar.showInfo(
+          context,
+          'Task status updated to ${newDisplay.isNotEmpty ? newDisplay : _statusLabel(newStatus)}',
+          duration: const Duration(seconds: 2),
         );
       }
     } else if (type == 'task_priority_event') {
@@ -145,18 +116,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     }
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_chatScrollController.hasClients) {
-        _chatScrollController.animateTo(
-          _chatScrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
   Future<void> _loadTask() async {
     setState(() {
       _isLoading = true;
@@ -168,10 +127,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       if (!mounted) return;
       setState(() {
         _task = task;
-        _messages = List.from(task.messages);
         _isLoading = false;
       });
-      _scrollToBottom();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -196,20 +153,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           );
         }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Status updated to ${_statusLabel(status)}'),
-          duration: const Duration(seconds: 2),
-        ),
+      if (!mounted) return;
+      AppSnackbar.showInfo(
+        context,
+        'Status updated to ${_statusLabel(status)}',
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.warningFg,
-          content: Text(TasksService.formatError(e)),
-        ),
-      );
+      AppSnackbar.showError(context, e);
     } finally {
       if (mounted) {
         setState(() {
@@ -218,86 +169,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       }
     }
   }
-
-  Future<void> _sendMessage([String? quickText]) async {
-    final text = (quickText ?? _messageController.text).trim();
-    if (text.isEmpty || _isSending) return;
-
-    final currentUsername = widget.tasksService.authService.currentUser?['username'] ?? 'Me';
-    final tempId = -DateTime.now().millisecondsSinceEpoch;
-    final optimisticMsg = TaskMessageModel(
-      id: tempId,
-      sender: currentUsername,
-      senderIsSelf: true,
-      body: text,
-      sentAt: 'Sending...',
-      isPending: true,
-    );
-
-    setState(() {
-      _messages.add(optimisticMsg);
-      if (_task != null) {
-        _task = _task!.copyWith(
-          messagesCount: _messages.length,
-          messages: _messages,
-        );
-      }
-      _isSending = true;
-    });
-
-    if (quickText == null) {
-      _messageController.clear();
-    }
-    _scrollToBottom();
-
-    try {
-      final serverMsg = await widget.tasksService.sendTaskMessage(widget.taskId, text);
-      if (!mounted) return;
-      setState(() {
-        final pendingIdx = _messages.indexWhere((m) => m.id == tempId);
-        if (pendingIdx != -1) {
-          if (_messages.any((m) => m.id == serverMsg.id)) {
-            _messages.removeAt(pendingIdx);
-          } else {
-            _messages[pendingIdx] = serverMsg;
-          }
-        } else if (!_messages.any((m) => m.id == serverMsg.id)) {
-          _messages.add(serverMsg);
-        }
-        if (_task != null) {
-          _task = _task!.copyWith(
-            messagesCount: _messages.length,
-            messages: _messages,
-          );
-        }
-      });
-      _scrollToBottom();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _messages.removeWhere((m) => m.id == tempId);
-        if (_task != null) {
-          _task = _task!.copyWith(
-            messagesCount: _messages.length,
-            messages: _messages,
-          );
-        }
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.warningFg,
-          content: Text(TasksService.formatError(e)),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-        });
-      }
-    }
-  }
-
 
   String _statusLabel(String status) {
     switch (status) {
@@ -345,62 +216,35 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         child: _isLoading && _task == null
             ? const Center(child: CircularProgressIndicator())
             : _errorMessage != null && _task == null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.error_outline, size: 48, color: AppColors.warningFg),
-                          const SizedBox(height: 12),
-                          Text(
-                            _errorMessage!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: AppColors.warningFg),
-                          ),
-                          const SizedBox(height: 12),
-                          FilledButton.tonal(
-                            onPressed: () {
-                              _loadTask();
-                              _subscribeToChat();
-                            },
-                            child: const Text('Retry'),
-                          ),
-                        ],
-                      ),
-                    ),
+                ? AppErrorView(
+                    error: _errorMessage,
+                    onRetry: () {
+                      _loadTask();
+                      _subscribeToChat();
+                    },
                   )
                 : _task == null
                     ? const Center(child: Text('Task not found.'))
-                    : Column(
+                    : ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                         children: [
-                          Expanded(
-                            child: ListView(
-                              controller: _chatScrollController,
-                              padding: const EdgeInsets.all(16),
-                              children: [
-                                if (_task!.canAccept) ...[
-                                  _buildClaimBanner(_task!),
-                                  const SizedBox(height: 12),
-                                ],
-                                _buildHeaderCard(_task!),
-                                const SizedBox(height: 12),
-                                if (_task!.jobReference != null) ...[
-                                  _buildLinkedJobBanner(_task!),
-                                  const SizedBox(height: 12),
-                                ],
-                                _buildDirectivesCard(_task!),
-                                const SizedBox(height: 12),
-                                if (_task!.attachments.isNotEmpty) ...[
-                                  _buildAttachmentsCard(_task!),
-                                  const SizedBox(height: 12),
-                                ],
-                                _buildDiscussionSection(_task!),
-                              ],
-                            ),
-                          ),
-                          _buildQuickResponseChips(),
-                          _buildMessageComposer(),
+                          if (_task!.canAccept) ...[
+                            _buildClaimBanner(_task!),
+                            const SizedBox(height: 12),
+                          ],
+                          _buildHeaderCard(_task!),
+                          const SizedBox(height: 12),
+                          _buildAlarmCard(_task!),
+                          const SizedBox(height: 12),
+                          if (_task!.jobReference != null) ...[
+                            _buildLinkedJobBanner(_task!),
+                            const SizedBox(height: 12),
+                          ],
+                          _buildDirectivesCard(_task!),
+                          if (_task!.attachments.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            _buildAttachmentsCard(_task!),
+                          ],
                         ],
                       ),
       ),
@@ -840,6 +684,205 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     );
   }
 
+  Future<void> _turnOffAlarm(TaskModel task) async {
+    try {
+      final updated = await widget.tasksService.updateTask(
+        taskId: task.id,
+        hasAlarm: false,
+        alarmTime: '',
+      );
+      await NotificationService.instance.turnOffAlarm(task.id);
+      if (mounted) {
+        setState(() => _task = updated);
+        AppSnackbar.showSuccess(context, 'Alarm turned off.');
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.showError(context, e);
+    }
+  }
+
+  Future<void> _changeAlarmTime(TaskModel task) async {
+    final initial = task.effectiveAlarmDateTime ?? DateTime.now().add(const Duration(hours: 1));
+    final pickedDate = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime.now().subtract(const Duration(days: 1)),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (pickedDate == null || !mounted) return;
+
+    final pickedTime = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+    );
+    if (pickedTime == null || !mounted) return;
+
+    final dt = DateTime(
+      pickedDate.year,
+      pickedDate.month,
+      pickedDate.day,
+      pickedTime.hour,
+      pickedTime.minute,
+    );
+    final formatted =
+        '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+
+    try {
+      final updated = await widget.tasksService.updateTask(
+        taskId: task.id,
+        hasAlarm: true,
+        alarmTime: formatted,
+      );
+      await NotificationService.instance.turnOffAlarm(task.id);
+      if (dt.isAfter(DateTime.now())) {
+        await NotificationService.instance.scheduleAlarmNotification(
+          taskId: updated.id,
+          title: updated.title,
+          scheduledTime: dt,
+          description: updated.description,
+        );
+      }
+      if (mounted) {
+        setState(() => _task = updated);
+        AppSnackbar.showSuccess(context, 'Alarm updated to $formatted');
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.showError(context, e);
+    }
+  }
+
+  Widget _buildAlarmCard(TaskModel task) {
+    final hasAlarm = task.hasAlarm;
+    return Card(
+      elevation: 0,
+      color: hasAlarm ? const Color(0xFFFEF2F2) : Colors.grey.shade50,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: hasAlarm ? const Color(0xFFFECACA) : Colors.grey.shade300),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: hasAlarm ? const Color(0xFFFEE2E2) : Colors.grey.shade200,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                hasAlarm ? Icons.alarm_on_rounded : Icons.alarm_off_rounded,
+                size: 20,
+                color: hasAlarm ? const Color(0xFFDC2626) : Colors.grey.shade600,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    hasAlarm ? 'Task Alarm Active' : 'No Alarm Set',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      color: hasAlarm ? const Color(0xFF991B1B) : Colors.grey.shade800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hasAlarm
+                        ? (task.alarmTime.isNotEmpty ? 'Scheduled: ${task.alarmTime}' : 'Alarm enabled')
+                        : 'Tap Set to schedule an alarm reminder',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: hasAlarm ? const Color(0xFFB91C1C) : Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () => _changeAlarmTime(task),
+              child: Text(
+                hasAlarm ? 'Change' : 'Set',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+              ),
+            ),
+            if (hasAlarm)
+              TextButton(
+                onPressed: () => _turnOffAlarm(task),
+                child: const Text(
+                  'Turn Off',
+                  style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold, fontSize: 12.5),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAttachment(TaskAttachmentModel att) async {
+    if (att.fileUrl.isEmpty) {
+      AppSnackbar.showError(context, 'Attachment URL is unavailable.');
+      return;
+    }
+    final resolvedUrl = att.fileUrl.startsWith('http')
+        ? att.fileUrl
+        : '${AppConfig.baseUrl}${att.fileUrl.startsWith('/') ? '' : '/'}${att.fileUrl}';
+    final lower = att.fileName.toLowerCase();
+    final authHeaders = widget.tasksService.authService.authHeaders();
+
+    if (RegExp(r'\.(jpg|jpeg|png|gif|webp)$').hasMatch(lower)) {
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(12),
+          child: Stack(
+            alignment: Alignment.topRight,
+            children: [
+              InteractiveViewer(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(resolvedUrl, headers: authHeaders, fit: BoxFit.contain),
+                ),
+              ),
+              IconButton.filled(
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+
+    try {
+      AppSnackbar.showInfo(context, 'Opening ${att.fileName}...');
+      final response = await widget.tasksService.authService.apiClient.get(
+        Uri.parse(resolvedUrl),
+        headers: authHeaders,
+      );
+      final tempDir = await getTemporaryDirectory();
+      final safeName = att.fileName.isNotEmpty ? att.fileName : 'attachment_${att.id}';
+      final filePath = '${tempDir.path}/$safeName';
+      await File(filePath).writeAsBytes(response.bodyBytes);
+      final fileUri = Uri.file(filePath);
+      if (await canLaunchUrl(fileUri)) {
+        await launchUrl(fileUri, mode: LaunchMode.externalApplication);
+      } else if (mounted) {
+        AppSnackbar.showError(context, 'No app found to open $safeName.');
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.showError(context, 'Could not open attachment: $e');
+    }
+  }
+
   Widget _buildAttachmentsCard(TaskModel task) {
     return Card(
       elevation: 0,
@@ -863,213 +906,46 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            ...task.attachments.map((att) => Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade50,
+            ...task.attachments.map((att) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: InkWell(
+                    onTap: () => _openAttachment(att),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.grey.shade200),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.insert_drive_file_outlined, size: 20, color: Colors.indigo),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              att.fileName,
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              'Uploaded by ${att.uploadedBy} • ${att.uploadedAt}',
-                              style: const TextStyle(fontSize: 11, color: Colors.grey),
-                            ),
-                          ],
-                        ),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.grey.shade200),
                       ),
-                    ],
+                      child: Row(
+                        children: [
+                          const Icon(Icons.insert_drive_file_outlined, size: 20, color: Colors.indigo),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  att.fileName,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  'Uploaded by ${att.uploadedBy} • ${att.uploadedAt}',
+                                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.open_in_new_rounded, size: 18, color: Color(0xFF2563EB)),
+                        ],
+                      ),
+                    ),
                   ),
                 )),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildDiscussionSection(TaskModel task) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          child: Row(
-            children: [
-              const Icon(Icons.forum_outlined, size: 18, color: Colors.blueGrey),
-              const SizedBox(width: 6),
-              Text(
-                'Task Discussion & Thread (${_messages.length})',
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-        ),
-        if (_messages.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(24),
-            alignment: Alignment.center,
-            child: Text(
-              'No messages on this task yet.\nSend directives or technical updates below.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-            ),
-          )
-        else
-          ..._messages.map(_buildMessageBubble),
-      ],
-    );
-  }
-
-  Widget _buildMessageBubble(TaskMessageModel msg) {
-    final isSelf = msg.senderIsSelf;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Align(
-        alignment: isSelf ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelf ? const Color(0xFF2563EB) : Colors.grey.shade100,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(14),
-              topRight: const Radius.circular(14),
-              bottomLeft: isSelf ? const Radius.circular(14) : const Radius.circular(2),
-              bottomRight: isSelf ? const Radius.circular(2) : const Radius.circular(14),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.03),
-                blurRadius: 3,
-                offset: const Offset(0, 1),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: isSelf ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            children: [
-              if (!isSelf)
-                Text(
-                  msg.sender,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.blue.shade900,
-                  ),
-                ),
-              Text(
-                msg.body,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: isSelf ? Colors.white : Colors.black87,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    msg.sentAt,
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: isSelf ? Colors.white70 : Colors.grey.shade500,
-                    ),
-                  ),
-                  if (msg.isPending) ...[
-                    const SizedBox(width: 4),
-                    const Icon(Icons.access_time_rounded, size: 10, color: Colors.white70),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildQuickResponseChips() {
-    final quickResponses = [
-      'Started work on task',
-      'Waiting for parts approval',
-      'Inspection complete, testing now',
-      'Completed and ready for review',
-    ];
-
-    return Container(
-      height: 34,
-      margin: const EdgeInsets.only(bottom: 6),
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: quickResponses.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 6),
-        itemBuilder: (context, index) {
-          final reply = quickResponses[index];
-          return ActionChip(
-            label: Text(reply, style: const TextStyle(fontSize: 11)),
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            onPressed: () => _sendMessage(reply),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildMessageComposer() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Colors.grey.shade200)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _messageController,
-              minLines: 1,
-              maxLines: 4,
-              decoration: InputDecoration(
-                hintText: 'Type a message or directive update...',
-                filled: true,
-                fillColor: Colors.grey.shade100,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-              onSubmitted: (_) => _sendMessage(),
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton.filled(
-            onPressed: _isSending ? null : () => _sendMessage(),
-            icon: _isSending
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : const Icon(Icons.send_rounded, size: 18),
-          ),
-        ],
       ),
     );
   }

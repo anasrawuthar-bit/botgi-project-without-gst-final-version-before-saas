@@ -26,12 +26,11 @@
                                 <th>Device</th>
                                 <th>Status</th>
                                 <th class="text-end">Amount</th>
-                                <th class="text-center">Action</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for job in jobs %}
-                            <tr data-job-code="{{ job.job_code }}">
+                            <tr class="clickable-row" data-job-code="{{ job.job_code }}" data-href="{% url 'staff_job_detail' job.job_code %}">
                                 <td>
                                     <a href="{% url 'staff_job_detail' job.job_code %}" class="fw-bold">
                                         {{ job.job_code }}
@@ -41,11 +40,6 @@
                                 <td><span class="badge bg-light text-dark border">{{ job.device_type }}</span></td>
                                 <td><span class="badge bg-info text-dark">{{ job.status }}</span></td>
                                 <td class="text-end fw-semibold">&#8377;{{ job.net_total|default_if_none:0|floatformat:2 }}</td>
-                                <td class="text-center">
-                                    <a href="{% url 'staff_job_detail' job.job_code %}" class="btn btn-outline-primary btn-sm">
-                                        View
-                                    </a>
-                                </td>
                             </tr>
                             {% endfor %}
                         </tbody>

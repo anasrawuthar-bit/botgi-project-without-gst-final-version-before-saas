@@ -8,7 +8,7 @@ from django.dispatch import receiver
 from django.utils import timezone
 
 from .admin_roles import sync_admin_roles
-from .models import JobTicket, UserSessionActivity, Client, InventoryParty
+from .models import JobTicket, UserSessionActivity, Client, InventoryParty, ChatMessage
 from .phone_utils import phone_lookup_variants
 from .whatsapp_service import send_job_whatsapp_notification
 
@@ -105,8 +105,13 @@ def capture_user_login(sender, request, user, **kwargs):
     request.session[SESSION_ACTIVITY_KEY] = int(now.timestamp())
     request.session.set_expiry(idle_timeout)
 
+    current_channel = _get_session_channel(request)
+
+    # Invalidate existing sessions for the SAME web/admin channel (single browser session).
+    # NEVER invalidate mobile app sessions (CHANNEL_API) when a user logs in from web/desktop.
     UserSessionActivity.objects.filter(
         user=user,
+        channel=current_channel,
         status=UserSessionActivity.STATUS_ACTIVE,
     ).exclude(session_key=session_key).update(
         status=UserSessionActivity.STATUS_LOGGED_OUT,
@@ -119,7 +124,7 @@ def capture_user_login(sender, request, user, **kwargs):
         session_key=session_key,
         defaults={
             'user': user,
-            'channel': _get_session_channel(request),
+            'channel': current_channel,
             'status': UserSessionActivity.STATUS_ACTIVE,
             'ip_address': _get_request_ip(request) or None,
             'user_agent': (request.META.get('HTTP_USER_AGENT') or '')[:1000],
@@ -239,4 +244,22 @@ def cascade_client_updates_to_jobs_and_parties(sender, instance, created, **kwar
         else:
             party_qs = party_qs.filter(workspace__isnull=True)
         party_qs.update(**party_updates)
+
+
+@receiver(post_save, sender=ChatMessage)
+def send_fcm_on_chat_message(sender, instance, created, **kwargs):
+    """Dispatch FCM push notification whenever a non-system team/DM chat message is saved."""
+    if not created:
+        return
+    if instance.message_type == ChatMessage.MSG_SYSTEM:
+        return
+
+    def _trigger():
+        try:
+            from .services.fcm_service import dispatch_chat_message_push
+            dispatch_chat_message_push(instance)
+        except Exception:
+            pass
+
+    transaction.on_commit(_trigger)
 

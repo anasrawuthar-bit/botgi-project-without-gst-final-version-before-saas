@@ -905,7 +905,16 @@ def _template_name_for_event(settings_obj: WhatsAppIntegrationSettings, event_ty
 
 
 def _message_context(job: JobTicket, settings_obj: WhatsAppIntegrationSettings) -> dict[str, Any]:
+    company = None
+    try:
+        from .models import CompanyProfile
+        company = CompanyProfile.get_profile(workspace=getattr(job, 'workspace', None))
+    except Exception:
+        pass
+    company_name = (company.company_name if company and getattr(company, 'company_name', None) else '').strip() or 'our service center'
+
     return {
+        'company_name': company_name,
         'job_code': job.job_code,
         'customer_name': job.customer_name,
         'customer_phone': job.customer_phone,
@@ -937,7 +946,8 @@ def _render_message(template: str, job: JobTicket, settings_obj: WhatsAppIntegra
 
 def _render_created_pdf_caption(job: JobTicket, settings_obj: WhatsAppIntegrationSettings) -> str:
     caption_template = (
-        settings_obj.created_pdf_caption_template
+        (settings_obj.created_template or '').strip()
+        or (settings_obj.created_pdf_caption_template or '').strip()
         or "Job Ticket {job_code}"
     )
     caption = _render_message(caption_template, job, settings_obj)

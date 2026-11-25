@@ -1,0 +1,2151 @@
+import json
+import mimetypes
+from decimal import Decimal
+from django.shortcuts import render, get_object_or_404, redirect
+from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse, HttpResponseForbidden, HttpResponse
+from django.utils import timezone
+from django.utils.text import slugify
+from django.db.models import Q, Sum
+from django.contrib import messages
+from django.contrib.auth.models import User
+from django.views.decorators.http import require_POST
+
+from job_tickets.models import (
+    SalesLead,
+    LeadPayment,
+    LeadActivityLog,
+    LeadStickyNote,
+    LeadCameraAnglePhoto,
+    CRMLeadCategory,
+    CRMPipelineStage,
+    get_or_create_default_crm_categories,
+    get_or_create_default_crm_stages,
+    Client,
+    CompanyProfile,
+    CompanyWorkspace,
+    FinancialAccount,
+)
+from job_tickets.views.helpers import phone_lookup_variants
+from job_tickets.access_control import user_has_staff_access
+
+
+def _staff_check(request):
+    if not request.user.is_authenticated:
+        return False
+    if request.user.is_superuser:
+        return True
+    return request.user.is_staff and user_has_staff_access(request.user, "crm")
+
+
+@login_required
+def crm_client_lookup_api(request):
+    """
+    AJAX endpoint to search existing Client records by phone number.
+    Auto-populates customer name, address/location, and email.
+    """
+    if not _staff_check(request):
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    raw_phone = request.GET.get('phone', '').strip()
+    if not raw_phone or len(raw_phone) < 4:
+        return JsonResponse({'found': False})
+
+    variants = phone_lookup_variants(raw_phone)
+    client = Client.objects.filter(phone__in=variants, is_active=True).first()
+    if not client:
+        client = Client.objects.filter(phone__icontains=raw_phone, is_active=True).first()
+
+    if client:
+        return JsonResponse({
+            'found': True,
+            'client': {
+                'id': client.id,
+                'name': client.name,
+                'phone': client.phone,
+                'email': client.email or '',
+                'address': client.address or '',
+                'company_name': client.company_name or '',
+            }
+        })
+    return JsonResponse({'found': False})
+
+
+@login_required
+def crm_reports_view(request):
+    """
+    Dedicated CRM Reports & Analytics View with:
+    - Current month / selected period KPI cards
+    - Strict isolation of deleted leads from active lead sums
+    - Comprehensive Staff Performance & Lead Comparison Table:
+      * Staff member details
+      * Currently active leads count & value
+      * Won leads count & value
+      * Lost leads count & value
+      * Total inquiries handled
+      * Win Conversion Rate %
+      * Cash Collected (LeadPayment)
+    - Category breakdown
+    - Stage funnel distribution
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied. Staff privilege required.")
+
+    company = CompanyProfile.get_profile()
+    today = timezone.localdate()
+
+    # Timeframe handling
+    period = request.GET.get('period', 'this_month').strip()
+    date_from_str = request.GET.get('date_from', '').strip()
+    date_to_str = request.GET.get('date_to', '').strip()
+
+    if period == 'this_month':
+        start_date = today.replace(day=1)
+        end_date = today
+        period_label = f"This Month ({start_date.strftime('%b %Y')})"
+    elif period == 'last_month':
+        first_this_month = today.replace(day=1)
+        last_day_prev_month = first_this_month - timezone.timedelta(days=1)
+        start_date = last_day_prev_month.replace(day=1)
+        end_date = last_day_prev_month
+        period_label = f"Last Month ({start_date.strftime('%b %Y')})"
+    elif period == 'this_quarter':
+        current_quarter = (today.month - 1) // 3 + 1
+        start_month = 3 * (current_quarter - 1) + 1
+        start_date = today.replace(month=start_month, day=1)
+        end_date = today
+        period_label = f"Q{current_quarter} {today.year}"
+    elif period == 'this_year':
+        start_date = today.replace(month=1, day=1)
+        end_date = today
+        period_label = f"Year {today.year}"
+    elif period == 'custom' or (date_from_str and date_to_str):
+        try:
+            start_date = timezone.datetime.strptime(date_from_str, '%Y-%m-%d').date() if date_from_str else today.replace(day=1)
+        except Exception:
+            start_date = today.replace(day=1)
+        try:
+            end_date = timezone.datetime.strptime(date_to_str, '%Y-%m-%d').date() if date_to_str else today
+        except Exception:
+            end_date = today
+        period = 'custom'
+        period_label = f"{start_date.strftime('%d %b %Y')} to {end_date.strftime('%d %b %Y')}"
+    else:
+        start_date = today.replace(day=1)
+        end_date = today
+        period_label = f"This Month ({start_date.strftime('%b %Y')})"
+
+    # Stages & categories
+    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    won_stage_codes = [s.code for s in stages_qs if s.is_won_stage] or ['won']
+    lost_stage_codes = [s.code for s in stages_qs if s.is_lost_stage] or ['lost']
+    closed_stage_codes = won_stage_codes + lost_stage_codes
+
+    # Base active leads query (EXCLUDES soft-deleted leads)
+    active_leads_qs = SalesLead.objects.filter(company=company, is_deleted=False)
+    deleted_leads_count = SalesLead.objects.filter(company=company, is_deleted=True).count()
+
+    # Inquiries created during this period
+    period_leads = active_leads_qs.filter(created_at__date__gte=start_date, created_at__date__lte=end_date)
+    new_inquiries_count = period_leads.count()
+
+    # Currently active / open in pipeline (any lead currently not closed)
+    active_pipeline_leads = active_leads_qs.exclude(stage__in=closed_stage_codes)
+    active_pipeline_count = active_pipeline_leads.count()
+    active_pipeline_value = active_pipeline_leads.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
+
+    # Won leads during period
+    won_leads_period = active_leads_qs.filter(stage__in=won_stage_codes, updated_at__date__gte=start_date, updated_at__date__lte=end_date)
+    won_leads_count = won_leads_period.count()
+    won_leads_value = won_leads_period.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
+
+    # Lost leads during period
+    lost_leads_period = active_leads_qs.filter(stage__in=lost_stage_codes, updated_at__date__gte=start_date, updated_at__date__lte=end_date)
+    lost_leads_count = lost_leads_period.count()
+    lost_leads_value = lost_leads_period.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
+
+    total_closed = won_leads_count + lost_leads_count
+    conversion_rate = round((won_leads_count / total_closed) * 100, 1) if total_closed > 0 else 0.0
+
+    # Total cash collected in this period
+    period_payments = LeadPayment.objects.filter(
+        lead__company=company,
+        lead__is_deleted=False,
+        payment_date__gte=start_date,
+        payment_date__lte=end_date
+    )
+    total_cash_collected = period_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+
+    # Outstanding balance on active pipeline deals
+    all_time_active_collected = LeadPayment.objects.filter(
+        lead__company=company,
+        lead__is_deleted=False,
+        lead__in=active_pipeline_leads
+    ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+    outstanding_receivables = max(Decimal('0.00'), active_pipeline_value - all_time_active_collected)
+
+    # ── STAFF PERFORMANCE & COMPARISON MATRIX ──
+    staff_users = list(User.objects.filter(
+        Q(assigned_sales_leads__company=company) |
+        Q(created_sales_leads__company=company) |
+        Q(is_staff=True, is_active=True)
+    ).distinct().order_by('first_name', 'username'))
+
+    staff_comparison = []
+    totals = {
+        'active_count': 0,
+        'active_value': Decimal('0.00'),
+        'won_count': 0,
+        'won_value': Decimal('0.00'),
+        'lost_count': 0,
+        'lost_value': Decimal('0.00'),
+        'total_handled': 0,
+        'cash_collected': Decimal('0.00'),
+    }
+
+    for staff in staff_users:
+        s_active = active_pipeline_leads.filter(assigned_to=staff)
+        s_active_count = s_active.count()
+        s_active_val = s_active.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+
+        s_won = won_leads_period.filter(assigned_to=staff)
+        s_won_count = s_won.count()
+        s_won_val = s_won.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+
+        s_lost = lost_leads_period.filter(assigned_to=staff)
+        s_lost_count = s_lost.count()
+        s_lost_val = s_lost.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+
+        s_handled = s_active_count + s_won_count + s_lost_count
+        s_closed = s_won_count + s_lost_count
+        s_win_rate = round((s_won_count / s_closed) * 100, 1) if s_closed > 0 else 0.0
+
+        s_payments = period_payments.filter(lead__assigned_to=staff)
+        s_cash = s_payments.aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+
+        if s_handled > 0 or s_cash > Decimal('0.00'):
+            staff_comparison.append({
+                'user': staff,
+                'name': staff.get_full_name() or staff.username,
+                'username': staff.username,
+                'active_count': s_active_count,
+                'active_value': s_active_val,
+                'won_count': s_won_count,
+                'won_value': s_won_val,
+                'lost_count': s_lost_count,
+                'lost_value': s_lost_val,
+                'total_handled': s_handled,
+                'win_rate': s_win_rate,
+                'cash_collected': s_cash,
+            })
+            totals['active_count'] += s_active_count
+            totals['active_value'] += s_active_val
+            totals['won_count'] += s_won_count
+            totals['won_value'] += s_won_val
+            totals['lost_count'] += s_lost_count
+            totals['lost_value'] += s_lost_val
+            totals['total_handled'] += s_handled
+            totals['cash_collected'] += s_cash
+
+    staff_comparison.sort(key=lambda x: (x['won_value'], x['active_count']), reverse=True)
+    total_staff_closed = totals['won_count'] + totals['lost_count']
+    totals['win_rate'] = round((totals['won_count'] / total_staff_closed) * 100, 1) if total_staff_closed > 0 else 0.0
+
+    # ── CATEGORY BREAKDOWN ──
+    category_metrics = []
+    for cat in categories_qs:
+        cat_leads = period_leads.filter(category=cat.code)
+        c_count = cat_leads.count()
+        c_val = cat_leads.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+        c_won = won_leads_period.filter(category=cat.code).count()
+        category_metrics.append({
+            'code': cat.code,
+            'name': cat.name,
+            'color': cat.color,
+            'count': c_count,
+            'value': c_val,
+            'won_count': c_won,
+        })
+
+    # ── STAGE DISTRIBUTION ──
+    stage_metrics = []
+    for stg in stages_qs:
+        stg_count = active_leads_qs.filter(stage=stg.code).count()
+        stg_val = active_leads_qs.filter(stage=stg.code).aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+        stage_metrics.append({
+            'code': stg.code,
+            'name': stg.name,
+            'color': stg.color,
+            'is_won': stg.is_won_stage,
+            'is_lost': stg.is_lost_stage,
+            'count': stg_count,
+            'value': stg_val,
+        })
+
+    context = {
+        'company': company,
+        'today': today,
+        'period': period,
+        'period_label': period_label,
+        'start_date': start_date,
+        'end_date': end_date,
+        'new_inquiries_count': new_inquiries_count,
+        'active_pipeline_count': active_pipeline_count,
+        'active_pipeline_value': active_pipeline_value,
+        'won_leads_count': won_leads_count,
+        'won_leads_value': won_leads_value,
+        'lost_leads_count': lost_leads_count,
+        'lost_leads_value': lost_leads_value,
+        'conversion_rate': conversion_rate,
+        'total_cash_collected': total_cash_collected,
+        'outstanding_receivables': outstanding_receivables,
+        'deleted_leads_count': deleted_leads_count,
+        'staff_comparison': staff_comparison,
+        'totals': totals,
+        'category_metrics': category_metrics,
+        'stage_metrics': stage_metrics,
+    }
+    return render(request, 'job_tickets/crm/reports.html', context)
+
+
+@login_required
+def crm_pipeline_view(request):
+    """
+    Main Sales CRM Pipeline view supporting:
+    - Kanban Board View & Dense List Table View toggle
+    - Dynamic Category filtering
+    - Follow-up intelligence (Due Today, Overdue, All)
+    - Dynamic Stage & Date range filtering
+    - Live Search
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied. Staff privilege required.")
+
+    company = CompanyProfile.get_profile()
+    today = timezone.now().date()
+
+    # Load dynamic categories and stages (auto-seed if empty)
+    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    if not categories_qs.exists():
+        get_or_create_default_crm_categories(company)
+        categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+
+    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    if not stages_qs.exists():
+        get_or_create_default_crm_stages(company)
+        stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+
+    closed_stages = [s.code for s in stages_qs if (s.is_won_stage or s.is_lost_stage)]
+    if not closed_stages:
+        closed_stages = ['won', 'lost']
+
+    # Query params
+    selected_staff = request.GET.get('staff', 'my').strip()
+    selected_category = request.GET.get('category', 'all').strip()
+    selected_stage = request.GET.get('stage', 'all').strip()
+    selected_follow_up = request.GET.get('follow_up', 'all').strip()
+    selected_date = request.GET.get('date', 'all').strip()
+    date_from = request.GET.get('date_from', '').strip()
+    date_to = request.GET.get('date_to', '').strip()
+    search_q = request.GET.get('q', '').strip()
+    view_mode = request.GET.get('view_mode', 'board').strip()
+
+    leads_qs = SalesLead.objects.filter(company=company, is_deleted=False).select_related('client', 'assigned_to', 'created_by', 'transfer_to', 'transfer_requested_by').prefetch_related('payments')
+    deleted_leads_count = SalesLead.objects.filter(company=company, is_deleted=True).count()
+
+    # All active staff users for filter dropdown
+    all_staff_members = list(User.objects.filter(
+        Q(assigned_sales_leads__company=company) |
+        Q(is_staff=True, is_active=True)
+    ).distinct().order_by('first_name', 'username'))
+
+    # Pending transfer count for current logged-in user
+    pending_transfers_count = SalesLead.objects.filter(
+        company=company,
+        is_deleted=False,
+        transfer_to=request.user,
+        transfer_status='pending'
+    ).count()
+
+    # Apply Staff filter (Default: 'my' - logged-in staff member only)
+    if selected_staff == 'my':
+        leads_qs = leads_qs.filter(assigned_to=request.user)
+    elif selected_staff == 'all':
+        pass  # Show all staff leads
+    elif selected_staff == 'transfers':
+        leads_qs = leads_qs.filter(transfer_to=request.user, transfer_status='pending')
+    elif selected_staff.isdigit():
+        leads_qs = leads_qs.filter(assigned_to_id=int(selected_staff))
+
+    # Global KPI counts across all active leads
+    total_leads_count = leads_qs.count()
+    due_today_count = leads_qs.filter(
+        next_follow_up=today
+    ).exclude(stage__in=closed_stages).count()
+    overdue_count = leads_qs.filter(
+        next_follow_up__lt=today
+    ).exclude(stage__in=closed_stages).count()
+    active_deal_sum = leads_qs.exclude(stage__in=closed_stages).aggregate(
+        total=Sum('deal_value')
+    )['total'] or Decimal('0.00')
+
+    # Total cash collected and outstanding balance
+    total_collected_sum = LeadPayment.objects.filter(
+        lead__company=company,
+        lead__is_deleted=False
+    ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+    total_outstanding_balance = max(Decimal('0.00'), active_deal_sum - total_collected_sum)
+
+    # Apply Category filter
+    if selected_category and selected_category != 'all':
+        leads_qs = leads_qs.filter(category=selected_category)
+
+    # Apply Stage filter
+    if selected_stage and selected_stage != 'all':
+        leads_qs = leads_qs.filter(stage=selected_stage)
+
+    # Apply Follow-up filter
+    if selected_follow_up == 'due_today':
+        leads_qs = leads_qs.filter(next_follow_up=today).exclude(stage__in=closed_stages)
+    elif selected_follow_up == 'overdue':
+        leads_qs = leads_qs.filter(next_follow_up__lt=today).exclude(stage__in=closed_stages)
+
+    # Apply Date range filter
+    if selected_date == 'today':
+        leads_qs = leads_qs.filter(created_at__date=today)
+    elif selected_date == 'week':
+        week_ago = today - timezone.timedelta(days=7)
+        leads_qs = leads_qs.filter(created_at__date__gte=week_ago)
+    elif selected_date == 'month':
+        month_ago = today - timezone.timedelta(days=30)
+        leads_qs = leads_qs.filter(created_at__date__gte=month_ago)
+    elif selected_date == 'custom' or date_from or date_to:
+        if date_from:
+            leads_qs = leads_qs.filter(created_at__date__gte=date_from)
+        if date_to:
+            leads_qs = leads_qs.filter(created_at__date__lte=date_to)
+
+    # Apply Search Query
+    if search_q:
+        leads_qs = leads_qs.filter(
+            Q(lead_code__icontains=search_q) |
+            Q(customer_name__icontains=search_q) |
+            Q(customer_phone__icontains=search_q) |
+            Q(site_location__icontains=search_q) |
+            Q(title__icontains=search_q)
+        )
+
+    # Group leads by stage for Kanban Board view
+    board_columns = []
+    for stg in stages_qs:
+        stage_leads = [lead for lead in leads_qs if lead.stage == stg.code]
+        stage_total_val = sum((lead.deal_value for lead in stage_leads), Decimal('0.00'))
+        board_columns.append({
+            'key': stg.code,
+            'name': stg.name,
+            'color': stg.color,
+            'is_won': stg.is_won_stage,
+            'is_lost': stg.is_lost_stage,
+            'leads': stage_leads,
+            'count': len(stage_leads),
+            'total_value': stage_total_val,
+        })
+
+    context = {
+        'company': company,
+        'leads': leads_qs,
+        'board_columns': board_columns,
+        'stages': stages_qs,
+        'categories': categories_qs,
+        'categories_json': json.dumps({
+            cat.code: {
+                'name': cat.name,
+                'color': cat.color,
+                'fields': cat.fields_schema or []
+            }
+            for cat in categories_qs
+        }),
+        'view_mode': view_mode,
+        'selected_staff': selected_staff,
+        'all_staff_members': all_staff_members,
+        'pending_transfers_count': pending_transfers_count,
+        'selected_category': selected_category,
+        'selected_stage': selected_stage,
+        'selected_follow_up': selected_follow_up,
+        'selected_date': selected_date,
+        'date_from': date_from,
+        'date_to': date_to,
+        'search_q': search_q,
+        'total_leads_count': total_leads_count,
+        'due_today_count': due_today_count,
+        'overdue_count': overdue_count,
+        'active_deal_sum': active_deal_sum,
+        'total_collected_sum': total_collected_sum,
+        'total_outstanding_balance': total_outstanding_balance,
+        'deleted_leads_count': deleted_leads_count,
+        'today': today,
+    }
+    return render(request, 'job_tickets/crm/pipeline.html', context)
+
+
+@login_required
+def crm_lead_create_view(request):
+    """
+    Create a new Sales Lead with dynamic category requirements and Client directory integration.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    company = CompanyProfile.get_profile()
+    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+
+    if request.method == 'POST':
+        category = request.POST.get('category', '').strip()
+        title = request.POST.get('title', '').strip()
+        customer_name = request.POST.get('customer_name', '').strip()
+        customer_phone = request.POST.get('customer_phone', '').strip()
+        customer_email = request.POST.get('customer_email', '').strip()
+        site_location = request.POST.get('site_location', '').strip()
+        priority = request.POST.get('priority', 'warm').strip()
+        deal_value_str = request.POST.get('deal_value', '0').strip()
+        next_follow_up = request.POST.get('next_follow_up', '').strip() or None
+        stage = request.POST.get('stage', 'new').strip()
+        quotation_notes = request.POST.get('quotation_notes', '').strip()
+        quotation_number = request.POST.get('quotation_number', '').strip()
+        notes = request.POST.get('notes', '').strip()
+
+        if not customer_name or not customer_phone:
+            messages.error(request, "Customer name and phone number are required.")
+            return redirect('crm_pipeline')
+
+        try:
+            deal_value = Decimal(deal_value_str) if deal_value_str else Decimal('0.00')
+        except Exception:
+            deal_value = Decimal('0.00')
+
+        # Connect or create Client in directory
+        client = None
+        client_id = request.POST.get('client_id', '').strip()
+        if client_id and client_id.isdigit():
+            client = Client.objects.filter(id=int(client_id)).first()
+
+        if not client:
+            variants = phone_lookup_variants(customer_phone)
+            client = Client.objects.filter(phone__in=variants).first()
+
+        if not client:
+            try:
+                active_ws = CompanyWorkspace.objects.filter(is_active=True).first()
+                client = Client.objects.create(
+                    workspace=active_ws,
+                    name=customer_name,
+                    phone=customer_phone,
+                    email=customer_email,
+                    address=site_location,
+                )
+            except Exception:
+                pass
+        else:
+            # Auto-sync email, address, and name to customer directory
+            updated_client_fields = []
+            if customer_email and client.email != customer_email:
+                client.email = customer_email
+                updated_client_fields.append('email')
+            if site_location and client.address != site_location:
+                client.address = site_location
+                updated_client_fields.append('address')
+            if customer_name and client.name != customer_name:
+                client.name = customer_name
+                updated_client_fields.append('name')
+            if updated_client_fields:
+                updated_client_fields.append('updated_at')
+                try:
+                    client.save(update_fields=updated_client_fields)
+                except Exception:
+                    pass
+
+        # Build dynamic category requirements JSON
+        req_data = {}
+        cat_obj = categories_qs.filter(code=category).first() if category else None
+        schema_fields = cat_obj.fields_schema if (cat_obj and cat_obj.fields_schema) else []
+        bool_keys = {f['key'] for f in schema_fields if f.get('type') == 'boolean'}
+
+        # First collect any dynamic fields prefixed with spec_
+        for post_k, post_v in request.POST.items():
+            if post_k.startswith('spec_'):
+                clean_k = post_k[5:]
+                if clean_k in bool_keys:
+                    req_data[clean_k] = True
+                else:
+                    req_data[clean_k] = post_v
+
+        # Unchecked checkboxes default to False
+        for b_key in bool_keys:
+            if b_key not in req_data:
+                req_data[b_key] = False
+
+        # Fallback to legacy field names if dynamic spec_ fields were not supplied
+        if not req_data and category:
+            if category == 'cctv':
+                req_data = {
+                    'premises_type': request.POST.get('cctv_premises_type', 'Residential'),
+                    'camera_tech': request.POST.get('cctv_camera_tech', 'HD_Analog'),
+                    'camera_count': int(request.POST.get('cctv_camera_count', 4) or 4),
+                    'dome_count': int(request.POST.get('cctv_dome_count', 2) or 0),
+                    'bullet_count': int(request.POST.get('cctv_bullet_count', 2) or 0),
+                    'storage_hdd': request.POST.get('cctv_storage_hdd', '1TB'),
+                    'cable_meters': int(request.POST.get('cctv_cable_meters', 90) or 0),
+                    'power_type': request.POST.get('cctv_power_type', 'Centralized SMPS'),
+                    'rack_needed': request.POST.get('cctv_rack_needed') == '1',
+                    'monitor_needed': request.POST.get('cctv_monitor_needed') == '1',
+                    'internet_available': request.POST.get('cctv_internet_available') == '1',
+                }
+            elif category == 'custom_pc':
+                req_data = {
+                    'purpose': request.POST.get('pc_purpose', 'Gaming & Editing'),
+                    'target_budget': request.POST.get('pc_target_budget', ''),
+                    'processor': request.POST.get('pc_processor', ''),
+                    'motherboard': request.POST.get('pc_motherboard', ''),
+                    'ram': request.POST.get('pc_ram', '16GB'),
+                    'storage_primary': request.POST.get('pc_storage_primary', '512GB NVMe SSD'),
+                    'storage_secondary': request.POST.get('pc_storage_secondary', 'None'),
+                    'gpu': request.POST.get('pc_gpu', ''),
+                    'cabinet_smps': request.POST.get('pc_cabinet_smps', ''),
+                    'monitor_included': request.POST.get('pc_monitor_included', 'None'),
+                }
+            elif category == 'laptop':
+                req_data = {
+                    'condition': request.POST.get('laptop_condition', 'Refurbished'),
+                    'purpose': request.POST.get('laptop_purpose', 'Office & Browsing'),
+                    'preferred_brands': request.POST.get('laptop_preferred_brands', ''),
+                    'screen_size': request.POST.get('laptop_screen_size', '14"'),
+                    'specs_notes': request.POST.get('laptop_specs_notes', ''),
+                }
+            elif category == 'networking':
+                req_data = {
+                    'network_type': request.POST.get('net_type', 'Office WiFi & LAN'),
+                    'nodes_count': request.POST.get('net_nodes_count', ''),
+                    'router_switch': request.POST.get('net_router_switch', ''),
+                    'cable_requirement': request.POST.get('net_cable', 'Cat6'),
+                }
+
+        if not title:
+            if category:
+                cat_label = cat_obj.name if cat_obj else category.title()
+                title = f"{customer_name} - {cat_label}"
+            else:
+                title = f"{customer_name} - General Inquiry"
+
+        lead = SalesLead.objects.create(
+            company=company,
+            title=title,
+            category=category,
+            client=client,
+            customer_name=customer_name,
+            customer_phone=customer_phone,
+            customer_email=customer_email,
+            site_location=site_location,
+            stage=stage,
+            priority=priority,
+            deal_value=deal_value,
+            next_follow_up=next_follow_up,
+            requirements_data=req_data,
+            quotation_number=quotation_number,
+            quotation_notes=quotation_notes,
+            created_by=request.user,
+            assigned_to=request.user,
+        )
+
+        if 'quotation_file' in request.FILES:
+            lead.quotation_file = request.FILES['quotation_file']
+            lead.save()
+
+        # Process any CCTV camera angle photos uploaded during initial lead creation
+        if lead.category == 'cctv':
+            angle_files = request.FILES.getlist('camera_angle_photos')
+            angle_labels = request.POST.getlist('camera_angle_labels')
+            angle_notes = request.POST.getlist('camera_angle_notes')
+            for idx, f in enumerate(angle_files):
+                try:
+                    lbl = angle_labels[idx].strip() if idx < len(angle_labels) and angle_labels[idx].strip() else f"Camera Angle {idx + 1}"
+                    nt = angle_notes[idx].strip() if idx < len(angle_notes) else ""
+                    f.seek(0)
+                    data = f.read()
+                    LeadCameraAnglePhoto.objects.create(
+                        lead=lead,
+                        camera_label=lbl,
+                        coverage_notes=nt,
+                        image=f,
+                        image_name=f.name,
+                        image_content_type=getattr(f, 'content_type', 'image/jpeg') or 'image/jpeg',
+                        image_data=data,
+                        uploaded_by=request.user,
+                    )
+                except Exception:
+                    pass
+
+        LeadActivityLog.objects.create(
+            lead=lead,
+            user=request.user,
+            action_type='created',
+            note=f"Lead created in stage '{lead.stage_name}'. {notes}".strip()
+        )
+
+        messages.success(request, f"Sales Lead #{lead.lead_code} created successfully.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    pre_client = None
+    client_id_param = request.GET.get('client_id', '').strip()
+    if client_id_param and client_id_param.isdigit():
+        pre_client = Client.objects.filter(id=int(client_id_param)).first()
+
+    context = {
+        'company': company,
+        'categories': categories_qs,
+        'categories_json': json.dumps({
+            cat.code: {
+                'name': cat.name,
+                'color': cat.color,
+                'fields': cat.fields_schema or []
+            }
+            for cat in categories_qs
+        }),
+        'stages': stages_qs,
+        'priorities': SalesLead.Priority.choices,
+        'pre_client': pre_client,
+    }
+    return render(request, 'job_tickets/crm/lead_form.html', context)
+
+
+@login_required
+def crm_lead_detail_view(request, lead_id):
+    """
+    Executive workspace for a single Sales Lead:
+    - Customer & Site info
+    - Dynamic Specifications cards
+    - Dynamic Visual Stage Stepper
+    - External Quotation (Vyapar/Tally) preview, download & WhatsApp dispatch
+    - Client Leads History
+    - Activity & Follow-up notes log
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(
+        SalesLead.objects.select_related('client', 'assigned_to', 'created_by'),
+        id=lead_id
+    )
+
+    activities = lead.activity_logs.select_related('user').all()
+    # Prioritize user discussion notes over automated date rescheduling lines
+    discussion_note = activities.filter(action_type='note').exclude(
+        note__startswith='Follow-up date scheduled'
+    ).exclude(
+        note__startswith='Follow-up date rescheduled'
+    ).first()
+    latest_note = discussion_note or activities.filter(action_type='note').first() or activities.first()
+
+    other_leads = []
+    if lead.client:
+        other_leads = SalesLead.objects.filter(
+            client=lead.client
+        ).exclude(id=lead.id).order_by('-created_at')[:6]
+    elif lead.customer_phone:
+        other_leads = SalesLead.objects.filter(
+            customer_phone=lead.customer_phone
+        ).exclude(id=lead.id).order_by('-created_at')[:6]
+
+    stages_qs = CRMPipelineStage.objects.filter(company=lead.company, is_active=True).order_by('display_order', 'id')
+    if not stages_qs.exists():
+        get_or_create_default_crm_stages(lead.company)
+        stages_qs = CRMPipelineStage.objects.filter(company=lead.company, is_active=True).order_by('display_order', 'id')
+
+    sticky_notes = list(lead.sticky_notes.select_related('created_by').order_by('-is_pinned', '-updated_at', '-id'))
+    payments = list(lead.payments.select_related('created_by', 'financial_account').order_by('-payment_date', '-id'))
+    financial_accounts = list(FinancialAccount.objects.filter(is_active=True).order_by('-is_default_cash', '-is_default_bank', 'name'))
+    camera_photos = list(lead.camera_photos.select_related('uploaded_by').all()) if lead.category == 'cctv' else []
+
+    # Format requirements_data with schema labels if available
+    specs_display = []
+    cat_obj = CRMLeadCategory.objects.filter(company=lead.company, code=lead.category).first() if lead.category else None
+    schema_map = {f['key']: f for f in (cat_obj.fields_schema if cat_obj and cat_obj.fields_schema else [])}
+
+    if lead.requirements_data and isinstance(lead.requirements_data, dict):
+        for k, v in lead.requirements_data.items():
+            field_meta = schema_map.get(k, {})
+            label = field_meta.get('label') or k.replace('_', ' ').title()
+            val_type = field_meta.get('type')
+            if isinstance(v, bool) or val_type == 'boolean' or v in [True, False, 'true', 'false', '1', '0']:
+                bool_val = v in [True, 'true', '1', 1]
+                specs_display.append({
+                    'label': label,
+                    'value': 'Yes' if bool_val else 'No',
+                    'is_bool': True,
+                    'bool_val': bool_val
+                })
+            elif v is not None and str(v).strip():
+                specs_display.append({
+                    'label': label,
+                    'value': str(v).strip(),
+                    'is_bool': False
+                })
+
+    can_edit = lead.can_user_edit(request.user)
+    available_transfer_staff = list(User.objects.filter(
+        is_staff=True, is_active=True
+    ).exclude(id=request.user.id).order_by('first_name', 'username'))
+
+    context = {
+        'lead': lead,
+        'can_edit': can_edit,
+        'available_transfer_staff': available_transfer_staff,
+        'activities': activities,
+        'latest_note': latest_note,
+        'sticky_notes': sticky_notes,
+        'payments': payments,
+        'financial_accounts': financial_accounts,
+        'other_leads': other_leads,
+        'stages_list': stages_qs,
+        'specs_display': specs_display,
+        'camera_photos': camera_photos,
+        'today': timezone.now().date(),
+    }
+    return render(request, 'job_tickets/crm/lead_detail.html', context)
+
+
+@login_required
+def crm_lead_update_view(request, lead_id):
+    """
+    Edit existing Sales Lead specifications, contact details, deal valuation, and notes.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only edit leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+    company = lead.company
+    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+
+    if request.method == 'POST':
+        lead.title = request.POST.get('title', lead.title).strip()
+        lead.category = request.POST.get('category', lead.category).strip()
+        lead.customer_name = request.POST.get('customer_name', lead.customer_name).strip()
+        lead.customer_phone = request.POST.get('customer_phone', lead.customer_phone).strip()
+        lead.customer_email = request.POST.get('customer_email', lead.customer_email).strip()
+        lead.site_location = request.POST.get('site_location', lead.site_location).strip()
+        lead.priority = request.POST.get('priority', lead.priority).strip()
+
+        deal_val_str = request.POST.get('deal_value', '').strip()
+        if deal_val_str:
+            try:
+                lead.deal_value = Decimal(deal_val_str)
+            except Exception:
+                pass
+
+        follow_up_str = request.POST.get('next_follow_up', '').strip()
+        lead.next_follow_up = follow_up_str if follow_up_str else None
+
+        lead.quotation_number = request.POST.get('quotation_number', lead.quotation_number).strip()
+        lead.quotation_notes = request.POST.get('quotation_notes', lead.quotation_notes).strip()
+        lead.external_invoice_number = request.POST.get('external_invoice_number', lead.external_invoice_number).strip()
+        lead.lost_reason = request.POST.get('lost_reason', lead.lost_reason).strip()
+
+        # Auto-sync customer details to client directory
+        client = lead.client
+        if not client and lead.customer_phone:
+            variants = phone_lookup_variants(lead.customer_phone)
+            client = Client.objects.filter(phone__in=variants).first()
+            if client:
+                lead.client = client
+        if client:
+            updated_client_fields = []
+            if lead.customer_email and client.email != lead.customer_email:
+                client.email = lead.customer_email
+                updated_client_fields.append('email')
+            if lead.site_location and client.address != lead.site_location:
+                client.address = lead.site_location
+                updated_client_fields.append('address')
+            if lead.customer_name and client.name != lead.customer_name:
+                client.name = lead.customer_name
+                updated_client_fields.append('name')
+            if updated_client_fields:
+                updated_client_fields.append('updated_at')
+                try:
+                    client.save(update_fields=updated_client_fields)
+                except Exception:
+                    pass
+
+        req_data = dict(lead.requirements_data or {})
+        cat_obj = categories_qs.filter(code=lead.category).first() if lead.category else None
+        schema_fields = cat_obj.fields_schema if (cat_obj and cat_obj.fields_schema) else []
+        bool_keys = {f['key'] for f in schema_fields if f.get('type') == 'boolean'}
+
+        has_dynamic_specs = False
+        for post_k, post_v in request.POST.items():
+            if post_k.startswith('spec_'):
+                has_dynamic_specs = True
+                clean_k = post_k[5:]
+                if clean_k in bool_keys:
+                    req_data[clean_k] = True
+                else:
+                    req_data[clean_k] = post_v
+
+        if has_dynamic_specs:
+            for b_key in bool_keys:
+                if f'spec_{b_key}' not in request.POST:
+                    req_data[b_key] = False
+        elif lead.category == 'cctv':
+            req_data.update({
+                'premises_type': request.POST.get('cctv_premises_type', req_data.get('premises_type', 'Residential')),
+                'camera_tech': request.POST.get('cctv_camera_tech', req_data.get('camera_tech', 'HD_Analog')),
+                'camera_count': int(request.POST.get('cctv_camera_count', req_data.get('camera_count', 4)) or 4),
+                'dome_count': int(request.POST.get('cctv_dome_count', req_data.get('dome_count', 2)) or 0),
+                'bullet_count': int(request.POST.get('cctv_bullet_count', req_data.get('bullet_count', 2)) or 0),
+                'storage_hdd': request.POST.get('cctv_storage_hdd', req_data.get('storage_hdd', '1TB')),
+                'cable_meters': int(request.POST.get('cctv_cable_meters', req_data.get('cable_meters', 90)) or 0),
+                'power_type': request.POST.get('cctv_power_type', req_data.get('power_type', 'Centralized SMPS')),
+                'rack_needed': request.POST.get('cctv_rack_needed') == '1',
+                'monitor_needed': request.POST.get('cctv_monitor_needed') == '1',
+                'internet_available': request.POST.get('cctv_internet_available') == '1',
+            })
+        elif lead.category == 'custom_pc':
+            req_data.update({
+                'purpose': request.POST.get('pc_purpose', req_data.get('purpose', '')),
+                'target_budget': request.POST.get('pc_target_budget', req_data.get('target_budget', '')),
+                'processor': request.POST.get('pc_processor', req_data.get('processor', '')),
+                'motherboard': request.POST.get('pc_motherboard', req_data.get('motherboard', '')),
+                'ram': request.POST.get('pc_ram', req_data.get('ram', '16GB')),
+                'storage_primary': request.POST.get('pc_storage_primary', req_data.get('storage_primary', '')),
+                'storage_secondary': request.POST.get('pc_storage_secondary', req_data.get('storage_secondary', '')),
+                'gpu': request.POST.get('pc_gpu', req_data.get('gpu', '')),
+                'cabinet_smps': request.POST.get('pc_cabinet_smps', req_data.get('cabinet_smps', '')),
+                'monitor_included': request.POST.get('pc_monitor_included', req_data.get('monitor_included', '')),
+            })
+        elif lead.category == 'laptop':
+            req_data.update({
+                'condition': request.POST.get('laptop_condition', req_data.get('condition', 'Refurbished')),
+                'purpose': request.POST.get('laptop_purpose', req_data.get('purpose', '')),
+                'preferred_brands': request.POST.get('laptop_preferred_brands', req_data.get('preferred_brands', '')),
+                'screen_size': request.POST.get('laptop_screen_size', req_data.get('screen_size', '14"')),
+                'specs_notes': request.POST.get('laptop_specs_notes', req_data.get('specs_notes', '')),
+            })
+        lead.requirements_data = req_data
+
+        if 'quotation_file' in request.FILES:
+            lead.quotation_file = request.FILES['quotation_file']
+
+        if lead.category == 'cctv':
+            angle_files = request.FILES.getlist('camera_angle_photos')
+            angle_labels = request.POST.getlist('camera_angle_labels')
+            angle_notes = request.POST.getlist('camera_angle_notes')
+            for idx, f in enumerate(angle_files):
+                try:
+                    lbl = angle_labels[idx].strip() if idx < len(angle_labels) and angle_labels[idx].strip() else f"Camera Angle {idx + 1}"
+                    nt = angle_notes[idx].strip() if idx < len(angle_notes) else ""
+                    f.seek(0)
+                    data = f.read()
+                    LeadCameraAnglePhoto.objects.create(
+                        lead=lead,
+                        camera_label=lbl,
+                        coverage_notes=nt,
+                        image=f,
+                        image_name=f.name,
+                        image_content_type=getattr(f, 'content_type', 'image/jpeg') or 'image/jpeg',
+                        image_data=data,
+                        uploaded_by=request.user,
+                    )
+                except Exception:
+                    pass
+
+        lead.save()
+
+        LeadActivityLog.objects.create(
+            lead=lead,
+            user=request.user,
+            action_type='note',
+            note="Lead specifications & details updated."
+        )
+
+        messages.success(request, f"Lead #{lead.lead_code} updated.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    context = {
+        'lead': lead,
+        'categories': categories_qs,
+        'categories_json': json.dumps({
+            cat.code: {
+                'name': cat.name,
+                'color': cat.color,
+                'fields': cat.fields_schema or []
+            }
+            for cat in categories_qs
+        }),
+        'stages': stages_qs,
+        'priorities': SalesLead.Priority.choices,
+    }
+    return render(request, 'job_tickets/crm/lead_form.html', context)
+
+
+@login_required
+@require_POST
+def crm_lead_stage_update_api(request, lead_id):
+    """
+    AJAX endpoint to update lead stage via drag-and-drop or visual stepper.
+    """
+    if not _staff_check(request):
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        return JsonResponse({
+            'ok': False,
+            'message': f"Permission denied. This lead is assigned to {lead.assigned_to.get_full_name() or lead.assigned_to.username} (read-only)."
+        }, status=403)
+
+    new_stage = request.POST.get('stage', '').strip()
+
+    valid_stages = {s.code: s.name for s in CRMPipelineStage.objects.filter(company=lead.company, is_active=True)}
+    if not valid_stages:
+        valid_stages = dict(SalesLead.Stage.choices)
+
+    if new_stage not in valid_stages:
+        return JsonResponse({'ok': False, 'message': 'Invalid stage'}, status=400)
+
+    old_stage_display = lead.stage_name
+    lead.stage = new_stage
+
+    inv_num = request.POST.get('external_invoice_number', '').strip()
+    if inv_num:
+        lead.external_invoice_number = inv_num
+
+    lost_reason = request.POST.get('lost_reason', '').strip()
+    if lost_reason:
+        lead.lost_reason = lost_reason
+
+    lead.save()
+
+    new_stage_display = lead.stage_name
+    log_note = f"Stage changed from '{old_stage_display}' to '{new_stage_display}'."
+    if inv_num:
+        log_note += f" Invoice #{inv_num} recorded."
+    if lost_reason:
+        log_note += f" Reason: {lost_reason}."
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='stage_change',
+        note=log_note
+    )
+
+    return JsonResponse({
+        'ok': True,
+        'lead_id': lead.id,
+        'new_stage': lead.stage,
+        'new_stage_display': new_stage_display,
+        'message': f"Moved to {new_stage_display}"
+    })
+
+
+@login_required
+@require_POST
+def crm_lead_transfer_initiate(request, lead_id):
+    """
+    Staff initiates transfer of their lead to another staff member.
+    Status becomes 'pending'. Initiator can cancel at any time before recipient accepts.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only transfer leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    target_user_id = (request.POST.get('target_user_id') or request.POST.get('transfer_to_user_id') or '').strip()
+    notes = request.POST.get('transfer_notes', '').strip()
+
+    if not target_user_id or not target_user_id.isdigit():
+        messages.error(request, "Please select a staff member to transfer this lead to.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    target_user = get_object_or_404(User, id=int(target_user_id))
+    if target_user.id == request.user.id:
+        messages.error(request, "You cannot transfer a lead to yourself.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    lead.transfer_to = target_user
+    lead.transfer_status = 'pending'
+    lead.transfer_notes = notes
+    lead.transfer_requested_by = request.user
+    lead.transfer_requested_at = timezone.now()
+    lead.save(update_fields=[
+        'transfer_to', 'transfer_status', 'transfer_notes',
+        'transfer_requested_by', 'transfer_requested_at', 'updated_at'
+    ])
+
+    recipient_name = target_user.get_full_name() or target_user.username
+    sender_name = request.user.get_full_name() or request.user.username
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='transfer',
+        note=f"Transfer request sent to {recipient_name} by {sender_name}. Handover note: {notes or 'No notes provided.'}"
+    )
+
+    messages.success(request, f"Lead transfer request sent to {recipient_name}. You can revoke this transfer at any time until accepted.")
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_transfer_cancel(request, lead_id):
+    """
+    Initiator (or admin) revokes / cancels a pending lead transfer before recipient accepts it.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if lead.transfer_requested_by_id != request.user.id and not request.user.is_superuser:
+        messages.error(request, "Only the initiating staff member or administrator can revoke this transfer.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    if lead.transfer_status != 'pending':
+        messages.warning(request, "This lead does not have an active pending transfer.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    target_name = (lead.transfer_to.get_full_name() or lead.transfer_to.username) if lead.transfer_to else 'Staff'
+    user_name = request.user.get_full_name() or request.user.username
+
+    lead.transfer_status = ''
+    lead.transfer_to = None
+    lead.transfer_notes = ''
+    lead.transfer_requested_by = None
+    lead.transfer_requested_at = None
+    lead.save(update_fields=[
+        'transfer_status', 'transfer_to', 'transfer_notes',
+        'transfer_requested_by', 'transfer_requested_at', 'updated_at'
+    ])
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='transfer',
+        note=f"Transfer request to {target_name} was revoked / cancelled by {user_name}."
+    )
+
+    messages.info(request, "Lead transfer request revoked successfully. The lead remains assigned to you.")
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_transfer_accept(request, lead_id):
+    """
+    Recipient (or admin) accepts the pending lead transfer.
+    Ownership (assigned_to) changes to recipient, who now has full management permissions.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if lead.transfer_to_id != request.user.id and not request.user.is_superuser:
+        messages.error(request, "You are not the designated recipient for this lead transfer.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    if lead.transfer_status != 'pending':
+        messages.warning(request, "This lead does not have a pending transfer awaiting acceptance.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    prev_owner = lead.assigned_to
+    prev_name = (prev_owner.get_full_name() or prev_owner.username) if prev_owner else 'Previous Staff'
+    new_name = request.user.get_full_name() or request.user.username
+
+    lead.assigned_to = request.user
+    lead.transfer_status = ''
+    lead.transfer_to = None
+    lead.transfer_notes = ''
+    lead.transfer_requested_by = None
+    lead.transfer_requested_at = None
+    lead.save(update_fields=[
+        'assigned_to', 'transfer_status', 'transfer_to',
+        'transfer_notes', 'transfer_requested_by', 'transfer_requested_at', 'updated_at'
+    ])
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='transfer',
+        note=f"Lead transfer accepted by {new_name}. Ownership successfully transferred from {prev_name}."
+    )
+
+    messages.success(request, f"Lead #{lead.lead_code} accepted! You are now the assigned owner.")
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_transfer_decline(request, lead_id):
+    """
+    Recipient declines a pending lead transfer.
+    Lead remains with the original owner.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if lead.transfer_to_id != request.user.id and not request.user.is_superuser:
+        messages.error(request, "You are not the designated recipient for this transfer.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    if lead.transfer_status != 'pending':
+        messages.warning(request, "This lead does not have a pending transfer.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    decliner_name = request.user.get_full_name() or request.user.username
+    reason = request.POST.get('decline_reason', '').strip()
+
+    lead.transfer_status = ''
+    lead.transfer_to = None
+    lead.transfer_notes = ''
+    lead.transfer_requested_by = None
+    lead.transfer_requested_at = None
+    lead.save(update_fields=[
+        'transfer_status', 'transfer_to', 'transfer_notes',
+        'transfer_requested_by', 'transfer_requested_at', 'updated_at'
+    ])
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='transfer',
+        note=f"Transfer request declined by {decliner_name}. {f'Reason: {reason}' if reason else ''}"
+    )
+
+    messages.info(request, "Lead transfer request declined.")
+    return redirect('crm_pipeline')
+
+
+@login_required
+@require_POST
+def crm_lead_quotation_upload_view(request, lead_id):
+    """
+    Upload external quotation PDF or image (e.g. from Vyapar / Tally) and set quoted amount.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only delete leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only modify quotations for leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    deal_val_str = request.POST.get('deal_value', '').strip()
+    if deal_val_str:
+        try:
+            lead.deal_value = Decimal(deal_val_str)
+        except Exception:
+            pass
+
+    quote_num = request.POST.get('quotation_number', '').strip()
+    if quote_num:
+        lead.quotation_number = quote_num
+
+    quote_notes = request.POST.get('quotation_notes', '').strip()
+    if quote_notes:
+        lead.quotation_notes = quote_notes
+
+    if 'quotation_file' in request.FILES:
+        lead.quotation_file = request.FILES['quotation_file']
+        if lead.stage in ['new', 'requirements']:
+            lead.stage = 'quote_sent'
+
+    lead.save()
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='quote_uploaded',
+        note=f"Quotation updated. Amount: ₹{lead.deal_value:,.2f}. File attached: {'Yes' if lead.quotation_file else 'No'}."
+    )
+
+    messages.success(request, "Quotation updated successfully.")
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_payment_add_view(request, lead_id):
+    """
+    Record an installment / payment received against a Sales Lead.
+    Optionally deposits into a Financial Account (Cash Drawer / Bank) and logs an activity entry.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only delete leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    amount_str = request.POST.get('amount', '').strip()
+    try:
+        amount = Decimal(amount_str)
+    except Exception:
+        amount = Decimal('0.00')
+
+    if amount <= Decimal('0.00'):
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
+            return JsonResponse({'status': 'error', 'message': 'Payment amount must be greater than zero.'}, status=400)
+        messages.error(request, "Payment amount must be greater than zero.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+
+    payment_date_str = request.POST.get('payment_date', '').strip()
+    payment_date = timezone.localdate()
+    if payment_date_str:
+        try:
+            payment_date = timezone.datetime.strptime(payment_date_str, '%Y-%m-%d').date()
+        except Exception:
+            payment_date = timezone.localdate()
+
+    payment_method = request.POST.get('payment_method', LeadPayment.PAYMENT_METHOD_UPI).strip()
+    reference_no = request.POST.get('reference_no', '').strip()
+    notes = request.POST.get('notes', '').strip()
+    receipt_file = request.FILES.get('receipt_file')
+    account_id = request.POST.get('financial_account', '').strip()
+    auto_advance_stage = request.POST.get('auto_advance_stage', '').strip()
+
+    fin_account = None
+    account_txn = None
+
+    if account_id:
+        fin_account = FinancialAccount.objects.filter(id=account_id, is_active=True).first()
+        if fin_account:
+            try:
+                account_txn = fin_account.deposit(
+                    amount=amount,
+                    description=f"CRM Payment - {lead.lead_code} ({lead.customer_name})",
+                    reference_no=reference_no,
+                    transaction_date=payment_date,
+                    user=request.user
+                )
+            except Exception:
+                pass
+
+    payment = LeadPayment.objects.create(
+        lead=lead,
+        amount=amount,
+        payment_date=payment_date,
+        payment_method=payment_method,
+        financial_account=fin_account,
+        account_transaction=account_txn,
+        reference_no=reference_no,
+        notes=notes,
+        receipt_file=receipt_file,
+        created_by=request.user if request.user.is_authenticated else None,
+    )
+
+    # Auto-stage progression: if requested and lead is in early stages
+    if auto_advance_stage in ['1', 'true', 'yes'] and lead.stage in ['new', 'requirements', 'quote_sent']:
+        lead.stage = 'in_progress'
+        lead.save(update_fields=['stage', 'updated_at'])
+        LeadActivityLog.objects.create(
+            lead=lead,
+            user=request.user,
+            action_type='stage_change',
+            note=f"Stage automatically advanced to In Progress after recording payment of ₹{amount:,.2f}."
+        )
+
+    # Log payment event in activity audit trail
+    method_display = payment.get_payment_method_display()
+    ref_part = f" (Ref: {reference_no})" if reference_no else ""
+    acct_part = f" deposited into {fin_account.name}" if fin_account else ""
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='payment_received',
+        note=f"Payment #{payment.payment_code} of ₹{amount:,.2f} received via {method_display}{ref_part}{acct_part}. Remaining balance: ₹{lead.balance_amount:,.2f}."
+    )
+
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
+        return JsonResponse({
+            'status': 'success',
+            'message': f"Payment of ₹{amount:,.2f} recorded successfully.",
+            'payment_id': payment.id,
+            'payment_code': payment.payment_code,
+            'total_paid': float(lead.total_paid),
+            'balance_amount': float(lead.balance_amount),
+            'payment_status': lead.payment_status,
+            'payment_progress_pct': lead.payment_progress_pct,
+        })
+
+    messages.success(request, f"Payment of ₹{amount:,.2f} recorded successfully.")
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_payment_delete_view(request, payment_id):
+    """
+    Delete a recorded payment and reverse any associated financial account deposit.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    payment = get_object_or_404(
+        LeadPayment.objects.select_related('lead', 'financial_account', 'account_transaction'),
+        id=payment_id
+    )
+    lead = payment.lead
+    amount = payment.amount
+    payment_code = payment.payment_code
+
+    # Reverse financial transaction if linked
+    if payment.financial_account and payment.account_transaction:
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                acc = FinancialAccount.objects.select_for_update().get(pk=payment.financial_account.pk)
+                acc.current_balance -= amount
+                acc.save(update_fields=['current_balance', 'updated_at'])
+                payment.account_transaction.delete()
+        except Exception:
+            pass
+
+    # Log activity
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='payment_deleted',
+        note=f"Payment #{payment_code} of ₹{amount:,.2f} was removed by @{request.user.username}."
+    )
+
+    payment.delete()
+
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
+        return JsonResponse({
+            'status': 'success',
+            'message': f"Payment #{payment_code} deleted successfully.",
+            'total_paid': float(lead.total_paid),
+            'balance_amount': float(lead.balance_amount),
+            'payment_status': lead.payment_status,
+            'payment_progress_pct': lead.payment_progress_pct,
+        })
+
+    messages.success(request, f"Payment #{payment_code} removed successfully.")
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_add_note_view(request, lead_id):
+    """
+    Add a follow-up call note or meeting note to the lead's timeline.
+    Also allows rescheduling the next follow-up date.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only record notes for leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+    note_text = request.POST.get('note', '').strip()
+    next_follow_up_str = request.POST.get('next_follow_up', '').strip()
+
+    if next_follow_up_str:
+        lead.next_follow_up = next_follow_up_str
+        lead.save(update_fields=['next_follow_up'])
+
+    if note_text:
+        LeadActivityLog.objects.create(
+            lead=lead,
+            user=request.user,
+            action_type='note',
+            note=note_text
+        )
+        messages.success(request, "Follow-up note saved successfully.")
+    elif next_follow_up_str:
+        try:
+            formatted_date = lead.next_follow_up.strftime('%d %b %Y')
+        except Exception:
+            formatted_date = next_follow_up_str
+        LeadActivityLog.objects.create(
+            lead=lead,
+            user=request.user,
+            action_type='note',
+            note=f"Follow-up date scheduled for {formatted_date}."
+        )
+        messages.success(request, "Follow-up date updated.")
+
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_delete_view(request, lead_id):
+    """
+    Soft-delete a Sales Lead with mandatory deletion reason and activity log tracking.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only delete leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+    preset = request.POST.get('reason_preset', '').strip()
+    notes = request.POST.get('deletion_reason', '').strip()
+
+    if preset and preset != 'Other Reason':
+        reason = f"{preset} - {notes}" if notes else preset
+    else:
+        reason = notes or "Archived by staff"
+
+    code = lead.lead_code
+    lead.is_deleted = True
+    lead.deleted_at = timezone.now()
+    lead.deleted_by = request.user
+    lead.deletion_reason = reason
+    lead.save(update_fields=['is_deleted', 'deleted_at', 'deleted_by', 'deletion_reason'])
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='deleted',
+        note=f"Lead moved to Deleted Archive by {request.user.get_full_name() or request.user.username}. Reason: {reason}"
+    )
+
+    messages.success(request, f"Sales Lead #{code} has been moved to Deleted Archive.")
+    return redirect('crm_pipeline')
+
+
+@login_required
+@require_POST
+def crm_lead_restore_view(request, lead_id):
+    """
+    Restore a soft-deleted lead back to active pipeline.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        messages.error(request, "Permission denied. You can only delete leads assigned to you.")
+        return redirect('crm_lead_detail', lead_id=lead.id)
+    code = lead.lead_code
+    lead.is_deleted = False
+    lead.deleted_at = None
+    lead.deleted_by = None
+    lead.deletion_reason = ''
+    lead.save(update_fields=['is_deleted', 'deleted_at', 'deleted_by', 'deletion_reason'])
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='restored',
+        note=f"Lead restored to active pipeline by {request.user.get_full_name() or request.user.username}."
+    )
+
+    messages.success(request, f"Sales Lead #{code} has been successfully restored to the active pipeline.")
+    return redirect('crm_lead_detail', lead_id=lead.id)
+
+
+@login_required
+@require_POST
+def crm_lead_permanent_delete_view(request, lead_id):
+    """
+    Permanently delete a lead from database (Admin only).
+    """
+    if not request.user.is_superuser:
+        return HttpResponseForbidden("Only administrators can permanently purge deleted leads.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id, is_deleted=True)
+    code = lead.lead_code
+    lead.delete()
+    messages.success(request, f"Sales Lead #{code} permanently removed from database.")
+    return redirect('crm_settings')
+
+
+# ══════════════════════════════════════════════════════════════
+# ── Category Management & Pipeline Status Management Views ──
+# ══════════════════════════════════════════════════════════════
+
+@login_required
+def crm_settings_view(request):
+    """
+    Executive CRM Configuration Center:
+    - Tab 1: Product Categories Management
+    - Tab 2: Sales Pipeline Stages Management
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied. Staff privilege required.")
+
+    company = CompanyProfile.get_profile()
+    get_or_create_default_crm_categories(company)
+    get_or_create_default_crm_stages(company)
+
+    active_tab = request.GET.get('tab', 'categories').strip()
+
+    categories = list(CRMLeadCategory.objects.filter(company=company).order_by('display_order', 'id'))
+    stages = list(CRMPipelineStage.objects.filter(company=company).order_by('display_order', 'id'))
+
+    for cat in categories:
+        cat.lead_count = SalesLead.objects.filter(company=company, category=cat.code, is_deleted=False).count()
+
+    for stg in stages:
+        stg.lead_count = SalesLead.objects.filter(company=company, stage=stg.code, is_deleted=False).count()
+
+    deleted_leads = list(
+        SalesLead.objects.filter(company=company, is_deleted=True)
+        .select_related('deleted_by', 'client')
+        .order_by('-deleted_at', '-id')
+    )
+
+    context = {
+        'company': company,
+        'active_tab': active_tab,
+        'categories': categories,
+        'categories_fields_json': json.dumps({cat.id: cat.fields_schema or [] for cat in categories}),
+        'stages': stages,
+        'deleted_leads': deleted_leads,
+    }
+    return render(request, 'job_tickets/crm/settings.html', context)
+
+
+@login_required
+@require_POST
+def crm_category_fields_save_api(request, category_id):
+    """Save custom specification fields schema for a CRM category."""
+    if not _staff_check(request):
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    cat = get_object_or_404(CRMLeadCategory, id=category_id)
+
+    try:
+        data = json.loads(request.body.decode('utf-8'))
+        fields_schema = data.get('fields_schema', [])
+        cleaned_schema = []
+        for f in fields_schema:
+            if isinstance(f, dict) and f.get('label') and f.get('key'):
+                clean_type = f.get('type', 'text')
+                if clean_type not in ['select', 'boolean', 'number', 'text']:
+                    clean_type = 'text'
+                opts = []
+                if clean_type == 'select':
+                    raw_opts = f.get('options', [])
+                    if isinstance(raw_opts, str):
+                        opts = [o.strip() for o in raw_opts.split(',') if o.strip()]
+                    elif isinstance(raw_opts, list):
+                        opts = [str(o).strip() for o in raw_opts if str(o).strip()]
+
+                cleaned_schema.append({
+                    'label': str(f.get('label')).strip(),
+                    'key': slugify(str(f.get('key')).strip()).replace('-', '_'),
+                    'type': clean_type,
+                    'options': opts,
+                    'default': f.get('default', '')
+                })
+        cat.fields_schema = cleaned_schema
+        cat.save(update_fields=['fields_schema'])
+        return JsonResponse({'ok': True, 'fields_count': len(cleaned_schema), 'fields_schema': cleaned_schema})
+    except Exception as e:
+        return JsonResponse({'ok': False, 'error': str(e)}, status=400)
+
+
+@login_required
+@require_POST
+def crm_category_save_view(request):
+    """Create or update a CRM Product / Service Category."""
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    company = CompanyProfile.get_profile()
+    category_id = request.POST.get('category_id', '').strip()
+    name = request.POST.get('name', '').strip()
+    code = request.POST.get('code', '').strip().lower().replace(' ', '_')
+    color = request.POST.get('color', '#2563eb').strip()
+    order_val = request.POST.get('display_order', '0').strip()
+    is_active = request.POST.get('is_active') == '1'
+
+    if not name:
+        messages.error(request, "Category name is required.")
+        return redirect('/staff/crm/settings/?tab=categories')
+
+    try:
+        order = int(order_val)
+    except Exception:
+        order = 0
+
+    if not code:
+        code = slugify(name).replace('-', '_')
+
+    if category_id and category_id.isdigit():
+        cat = get_object_or_404(CRMLeadCategory, id=int(category_id), company=company)
+        cat.name = name
+        cat.color = color
+        cat.display_order = order
+        cat.is_active = is_active
+        cat.save()
+        messages.success(request, f"Category '{name}' updated successfully.")
+    else:
+        base_code = code
+        counter = 1
+        while CRMLeadCategory.objects.filter(company=company, code=code).exists():
+            code = f"{base_code}_{counter}"
+            counter += 1
+
+        CRMLeadCategory.objects.create(
+            company=company,
+            name=name,
+            code=code,
+            color=color,
+            display_order=order,
+            is_active=is_active,
+        )
+        messages.success(request, f"Category '{name}' created successfully.")
+
+    return redirect('/staff/crm/settings/?tab=categories')
+
+
+@login_required
+@require_POST
+def crm_category_delete_view(request, category_id):
+    """Delete a category if unused, or deactivate it if leads exist."""
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    company = CompanyProfile.get_profile()
+    cat = get_object_or_404(CRMLeadCategory, id=category_id, company=company)
+
+    lead_count = SalesLead.objects.filter(company=company, category=cat.code).count()
+    if lead_count > 0:
+        cat.is_active = False
+        cat.save()
+        messages.warning(request, f"Category '{cat.name}' has {lead_count} existing leads. It has been deactivated to preserve records.")
+    else:
+        cat.delete()
+        messages.success(request, f"Category '{cat.name}' deleted successfully.")
+
+    return redirect('/staff/crm/settings/?tab=categories')
+
+
+@login_required
+@require_POST
+def crm_stage_save_view(request):
+    """Create or update a CRM Pipeline Stage."""
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    company = CompanyProfile.get_profile()
+    stage_id = request.POST.get('stage_id', '').strip()
+    name = request.POST.get('name', '').strip()
+    code = request.POST.get('code', '').strip().lower().replace(' ', '_')
+    color = request.POST.get('color', '#0284c7').strip()
+    order_val = request.POST.get('display_order', '0').strip()
+    stage_type = request.POST.get('stage_type', 'standard').strip()
+    is_active = request.POST.get('is_active') == '1'
+
+    if not name:
+        messages.error(request, "Stage name is required.")
+        return redirect('/staff/crm/settings/?tab=stages')
+
+    try:
+        order = int(order_val)
+    except Exception:
+        order = 0
+
+    if not code:
+        code = slugify(name).replace('-', '_')
+
+    is_won = (stage_type == 'won')
+    is_lost = (stage_type == 'lost')
+
+    if stage_id and stage_id.isdigit():
+        stg = get_object_or_404(CRMPipelineStage, id=int(stage_id), company=company)
+        lead_count = SalesLead.objects.filter(company=company, stage=stg.code).count()
+        if lead_count > 0:
+            messages.error(request, f"Stage '{stg.name}' cannot be edited because it is currently assigned to {lead_count} lead(s). Modifying stages in use is locked.")
+            return redirect('/staff/crm/settings/?tab=stages')
+
+        stg.name = name
+        stg.color = color
+        stg.display_order = order
+        stg.is_won_stage = is_won
+        stg.is_lost_stage = is_lost
+        stg.is_active = is_active
+        stg.save()
+        messages.success(request, f"Pipeline Stage '{name}' updated successfully.")
+    else:
+        base_code = code
+        counter = 1
+        while CRMPipelineStage.objects.filter(company=company, code=code).exists():
+            code = f"{base_code}_{counter}"
+            counter += 1
+
+        CRMPipelineStage.objects.create(
+            company=company,
+            name=name,
+            code=code,
+            color=color,
+            display_order=order,
+            is_won_stage=is_won,
+            is_lost_stage=is_lost,
+            is_active=is_active,
+        )
+        messages.success(request, f"Pipeline Stage '{name}' created successfully.")
+
+    return redirect('/staff/crm/settings/?tab=stages')
+
+
+@login_required
+@require_POST
+def crm_stage_delete_view(request, stage_id):
+    """Delete a pipeline stage if unused, or deactivate it if leads exist."""
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    company = CompanyProfile.get_profile()
+    stg = get_object_or_404(CRMPipelineStage, id=stage_id, company=company)
+
+    lead_count = SalesLead.objects.filter(company=company, stage=stg.code).count()
+    if lead_count > 0:
+        messages.error(request, f"Stage '{stg.name}' cannot be deleted because it is currently assigned to {lead_count} lead(s). Please move or reassign those leads before deleting this stage.")
+    else:
+        stg.delete()
+        messages.success(request, f"Stage '{stg.name}' deleted successfully.")
+
+    return redirect('/staff/crm/settings/?tab=stages')
+
+
+@login_required
+def crm_stage_reorder_view(request, stage_id, direction):
+    """Re-order a stage up or down in the sales pipeline sequence."""
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    company = CompanyProfile.get_profile()
+    stg = get_object_or_404(CRMPipelineStage, id=stage_id, company=company)
+    stages = list(CRMPipelineStage.objects.filter(company=company).order_by('display_order', 'id'))
+
+    idx = None
+    for i, s in enumerate(stages):
+        if s.id == stg.id:
+            idx = i
+            break
+
+    if idx is not None:
+        if direction == 'up' and idx > 0:
+            swap_stg = stages[idx - 1]
+            stg.display_order, swap_stg.display_order = swap_stg.display_order, stg.display_order
+            if stg.display_order == swap_stg.display_order:
+                stg.display_order = idx - 1
+                swap_stg.display_order = idx
+            stg.save()
+            swap_stg.save()
+        elif direction == 'down' and idx < len(stages) - 1:
+            swap_stg = stages[idx + 1]
+            stg.display_order, swap_stg.display_order = swap_stg.display_order, stg.display_order
+            if stg.display_order == swap_stg.display_order:
+                stg.display_order = idx + 1
+                swap_stg.display_order = idx
+            stg.save()
+            swap_stg.save()
+
+    return redirect('/staff/crm/settings/?tab=stages')
+
+
+# ══════════════════════════════════════════════════════════════
+# ── Windows Sticky Notes API Endpoints ──
+# ══════════════════════════════════════════════════════════════
+
+@login_required
+@require_POST
+def crm_lead_sticky_note_save_api(request, lead_id):
+    """Create or update a Windows-style Sticky Note for a Sales Lead."""
+    if not _staff_check(request):
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        return JsonResponse({'status': 'error', 'message': 'Permission denied. You can only modify notes on leads assigned to you.'}, status=403)
+
+    try:
+        if request.content_type == 'application/json':
+            payload = json.loads(request.body.decode('utf-8') or '{}')
+        else:
+            payload = request.POST.dict()
+            if 'checklist_data' in payload and isinstance(payload['checklist_data'], str):
+                try:
+                    payload['checklist_data'] = json.loads(payload['checklist_data'])
+                except Exception:
+                    payload['checklist_data'] = []
+    except Exception as e:
+        return JsonResponse({'error': f'Invalid request data: {e}'}, status=400)
+
+    note_id = payload.get('note_id')
+    color = str(payload.get('color', 'yellow')).strip().lower()
+    if color not in dict(LeadStickyNote.COLOR_CHOICES):
+        color = 'yellow'
+
+    content = payload.get('content', '').strip()
+    checklist = payload.get('checklist_data', [])
+    if not isinstance(checklist, list):
+        checklist = []
+
+    cleaned_checklist = []
+    for item in checklist:
+        if isinstance(item, dict):
+            text = str(item.get('text', '')).strip()
+            if text:
+                cleaned_checklist.append({
+                    'text': text,
+                    'done': bool(item.get('done', False)),
+                })
+
+    is_pinned = bool(payload.get('is_pinned', False))
+
+    if note_id and str(note_id).isdigit():
+        note = get_object_or_404(LeadStickyNote, id=int(note_id), lead=lead)
+        note.color = color
+        note.content = content
+        note.checklist_data = cleaned_checklist
+        note.is_pinned = is_pinned
+        note.save()
+    else:
+        note = LeadStickyNote.objects.create(
+            lead=lead,
+            created_by=request.user,
+            color=color,
+            content=content,
+            checklist_data=cleaned_checklist,
+            is_pinned=is_pinned,
+        )
+
+    return JsonResponse({
+        'success': True,
+        'note': {
+            'id': note.id,
+            'color': note.color,
+            'content': note.content,
+            'checklist_data': note.checklist_data,
+            'is_pinned': note.is_pinned,
+            'updated_at': note.updated_at.strftime('%d %b %Y, %I:%M %p'),
+            'author': note.created_by.get_full_name() or note.created_by.username if note.created_by else 'Staff',
+        }
+    })
+
+
+@login_required
+@require_POST
+def crm_lead_sticky_note_delete_api(request, note_id):
+    """Delete a sticky note."""
+    if not _staff_check(request):
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    note = get_object_or_404(LeadStickyNote, id=note_id)
+    note.delete()
+    return JsonResponse({'success': True})
+
+
+@login_required
+@require_POST
+def crm_lead_sticky_note_toggle_pin_api(request, note_id):
+    """Toggle sticky note pin status."""
+    if not _staff_check(request):
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    note = get_object_or_404(LeadStickyNote, id=note_id)
+    note.is_pinned = not note.is_pinned
+    note.save(update_fields=['is_pinned', 'updated_at'])
+    return JsonResponse({'success': True, 'is_pinned': note.is_pinned})
+
+
+@login_required
+@require_POST
+def crm_lead_camera_photo_upload_api(request, lead_id):
+    """
+    AJAX endpoint to upload one or multiple camera angle photos for a CCTV lead.
+    Restricted strictly to CCTV category leads (lead.category == 'cctv').
+    Supports:
+    - Batch upload: multiple files via `image_files` list, along with `camera_labels` and `coverage_notes` lists.
+    - Single file: `image_file` or `image_files[0]` with `camera_label` and `coverage_notes`.
+    """
+    if not _staff_check(request):
+        return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=403)
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        return JsonResponse({'success': False, 'error': 'Permission denied. You can only upload photos for leads assigned to you.'}, status=403)
+
+    if lead.category != 'cctv':
+        return JsonResponse({
+            'success': False,
+            'error': 'Camera angle photos are strictly for CCTV & Security leads.'
+        }, status=400)
+
+    # Collect files from multipart form
+    uploaded_files = request.FILES.getlist('image_files')
+    if not uploaded_files and 'image_file' in request.FILES:
+        uploaded_files = [request.FILES['image_file']]
+
+    if not uploaded_files:
+        return JsonResponse({'success': False, 'error': 'Please select at least one image file to upload.'}, status=400)
+
+    # Collect labels and coverage notes
+    labels = request.POST.getlist('camera_labels')
+    notes = request.POST.getlist('coverage_notes')
+
+    single_label = request.POST.get('camera_label', '').strip()
+    single_note = request.POST.get('coverage_notes', '').strip()
+
+    created_photos = []
+    labels_summary = []
+
+    try:
+        current_count = lead.camera_photos.count()
+        for idx, f in enumerate(uploaded_files):
+            # Determine label
+            label = ''
+            if idx < len(labels) and labels[idx].strip():
+                label = labels[idx].strip()
+            elif single_label and len(uploaded_files) == 1:
+                label = single_label
+            else:
+                label = f"Camera {current_count + idx + 1}"
+
+            # Determine notes
+            note = ''
+            if idx < len(notes):
+                note = notes[idx].strip()
+            elif single_note and len(uploaded_files) == 1:
+                note = single_note
+
+            f.seek(0)
+            image_bytes = f.read()
+
+            photo = LeadCameraAnglePhoto.objects.create(
+                lead=lead,
+                camera_label=label,
+                coverage_notes=note,
+                image=f,
+                image_name=f.name,
+                image_content_type=getattr(f, 'content_type', 'image/jpeg') or 'image/jpeg',
+                image_data=image_bytes,
+                uploaded_by=request.user,
+            )
+
+            uploader_name = (
+                photo.uploaded_by.get_full_name() or photo.uploaded_by.username
+                if photo.uploaded_by else 'Staff'
+            )
+
+            created_photos.append({
+                'id': photo.id,
+                'camera_label': photo.camera_label,
+                'coverage_notes': photo.coverage_notes,
+                'photo_url': photo.photo_url,
+                'image_name': photo.image_name,
+                'uploaded_by': uploader_name,
+                'created_at': photo.created_at.strftime('%d %b %Y, %I:%M %p'),
+            })
+            labels_summary.append(label)
+
+        # Activity log summary
+        if len(created_photos) == 1:
+            log_note = f"Added CCTV camera angle photo: {labels_summary[0]}."
+        else:
+            names_str = ", ".join(labels_summary[:5])
+            if len(labels_summary) > 5:
+                names_str += f" and {len(labels_summary) - 5} more"
+            log_note = f"Added {len(created_photos)} CCTV camera angle photos: {names_str}."
+
+        LeadActivityLog.objects.create(
+            lead=lead,
+            user=request.user,
+            action_type='camera_photo_added',
+            note=log_note
+        )
+
+        return JsonResponse({
+            'success': True,
+            'message': f"Successfully uploaded {len(created_photos)} camera angle photo(s).",
+            'photo': created_photos[0] if created_photos else None,
+            'photos': created_photos,
+            'count': len(created_photos),
+            'total_count': lead.camera_photos.count(),
+        })
+    except Exception as e:
+        return JsonResponse({'success': False, 'error': str(e)}, status=500)
+
+
+@login_required
+@require_POST
+def crm_lead_camera_photo_delete_api(request, lead_id, photo_id):
+    """
+    AJAX endpoint to delete a camera angle photo from a CCTV lead.
+    """
+    if not _staff_check(request):
+        return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=403)
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    if not lead.can_user_edit(request.user):
+        return JsonResponse({'success': False, 'error': 'Permission denied. You can only delete photos for leads assigned to you.'}, status=403)
+    photo = get_object_or_404(LeadCameraAnglePhoto, id=photo_id, lead=lead)
+
+    photo_label = photo.camera_label
+    photo.delete()
+
+    LeadActivityLog.objects.create(
+        lead=lead,
+        user=request.user,
+        action_type='camera_photo_deleted',
+        note=f"Deleted CCTV camera angle photo: {photo_label}."
+    )
+
+    return JsonResponse({
+        'success': True,
+        'message': f"Camera angle photo '{photo_label}' deleted successfully."
+    })
+
+
+@login_required
+def crm_lead_camera_photo_file(request, lead_id, photo_id):
+    """
+    Stream camera angle photo image file or binary data.
+    """
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied.")
+
+    lead = get_object_or_404(SalesLead, id=lead_id)
+    photo = get_object_or_404(LeadCameraAnglePhoto, id=photo_id, lead=lead)
+
+    if photo.image_data:
+        response = HttpResponse(photo.image_data, content_type=photo.image_content_type or 'image/jpeg')
+        response['Content-Disposition'] = f'inline; filename="{photo.image_name or f"camera-photo-{photo.id}.jpg"}"'
+        return response
+
+    if photo.image:
+        try:
+            with photo.image.open('rb') as f:
+                content = f.read()
+            response = HttpResponse(
+                content,
+                content_type=photo.image_content_type or mimetypes.guess_type(photo.image.name)[0] or 'image/jpeg'
+            )
+            response['Content-Disposition'] = f'inline; filename="{photo.image_name or f"camera-photo-{photo.id}.jpg"}"'
+            return response
+        except Exception:
+            pass
+
+    return HttpResponse(status=404)
+

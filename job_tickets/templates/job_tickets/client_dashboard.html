@@ -51,14 +51,19 @@
 {% endblock %}
 
 {% block content %}
-<div class="section-container">
-    <!-- Header & Action Bar -->
-    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4 pb-3 border-bottom">
+<div class="workspace-page-shell">
+    <!-- Unified Header & Action Bar -->
+    <div class="unified-page-header">
         <div>
-            <h1 class="h5 fw-bold mb-1 text-dark">Client Management</h1>
-            <p class="text-muted small mb-0">Customer directory, billing balances, and WhatsApp broadcast campaigns</p>
+            <div class="page-title-wrap mb-1">
+                <h1 class="page-main-title">
+                    <i class="fa-solid fa-address-book text-primary me-2"></i>Client Management
+                </h1>
+                <span class="badge bg-light text-secondary border">Customer Directory</span>
+            </div>
+            <p class="page-subtitle">Customer directory, billing balances, ticket history, and WhatsApp broadcast campaigns.</p>
         </div>
-        <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="page-actions-wrap">
             <!-- Bulk WhatsApp Broadcast Button -->
             <button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#bulkCampaignModal">
                 Bulk WhatsApp
@@ -97,9 +102,6 @@
             <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addClientModal">
                 Add New Client
             </button>
-            <a href="{% url 'staff_dashboard' %}" class="btn btn-sm btn-outline-secondary">
-                Back
-            </a>
         </div>
     </div>
 
@@ -239,12 +241,12 @@
                         <th>Financial Balance</th>
                         <th>Devices</th>
                         <th>Recent Jobs</th>
-                        <th class="text-end">Actions</th>
+                        <th style="width: 40px;"></th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for client in clients %}
-                        <tr>
+                        <tr class="clickable-client-row" style="cursor: pointer;" data-href="{% url 'client_detail' client.id %}">
                             <td>
                                 <input type="checkbox" class="form-check-input client-select-box" value="{{ client.id }}" data-name="{{ client.name|escape }}" data-phone="{{ client.phone|escape }}" {% if client.id in selected_client_ids %}checked{% endif %}>
                             </td>
@@ -268,6 +270,11 @@
                                 <a href="tel:{{ client.phone }}" class="fw-semibold text-decoration-none text-dark d-block">
                                     {{ client.phone }}
                                 </a>
+                                {% if client.email %}
+                                <div class="mt-0.5 text-muted small text-truncate" style="max-width: 220px; font-size: 0.75rem;" title="{{ client.email }}">
+                                    <i class="fa-regular fa-envelope me-1 text-secondary"></i>{{ client.email }}
+                                </div>
+                                {% endif %}
                                 <div class="mt-0.5" style="font-size: 0.75rem;">
                                     {% if client.whatsapp_url %}
                                     <a href="{{ client.whatsapp_url }}?text=Hello%20{{ client.name|urlencode }},%20greeting%20from%20our%20service%20center."
@@ -337,24 +344,9 @@
                                 {% endif %}
                             </td>
 
-                            <!-- Action Buttons -->
-                            <td class="text-end">
-                                <div class="d-inline-flex gap-1.5 justify-content-end align-items-center">
-                                    <button type="button" class="btn btn-sm btn-outline-secondary edit-client-btn"
-                                            title="Edit Client"
-                                            data-id="{{ client.id }}"
-                                            data-name="{{ client.name }}"
-                                            data-phone="{{ client.phone }}"
-                                            data-email="{{ client.email|default:'' }}"
-                                            data-company="{{ client.company_name|default:'' }}"
-                                            data-address="{{ client.address|default:'' }}"
-                                            data-notes="{{ client.notes|default:'' }}">
-                                        Edit
-                                    </button>
-                                    <a href="{% url 'client_detail' client.id %}" class="btn btn-sm btn-outline-primary" title="View 360° Profile & Ledger">
-                                        View
-                                    </a>
-                                </div>
+                            <!-- Navigation Indicator -->
+                            <td class="text-end pe-3 text-muted">
+                                <i class="fa-solid fa-chevron-right text-muted opacity-50"></i>
                             </td>
                         </tr>
                     {% empty %}
@@ -481,7 +473,7 @@
                             <!-- Campaign Title -->
                             <div class="col-12 col-md-6">
                                 <label class="form-label fw-semibold small">Campaign Title</label>
-                                <input type="text" class="form-control" name="title" id="campaignTitle" placeholder="e.g. Festival Wishes, Service Reminders" required>
+                                <input type="text" class="form-control" name="title" id="campaignTitle" placeholder="Campaign Title" required>
                             </div>
 
                             <!-- Target Audience -->
@@ -591,6 +583,20 @@ Your pending balance is Rs {{balance}}. Please let us know if you need any assis
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    // -------------------------------------------------------------
+    // Clickable Client Row Navigation (Click anywhere to open profile)
+    // -------------------------------------------------------------
+    document.querySelectorAll('.clickable-client-row').forEach(row => {
+        row.addEventListener('click', function (e) {
+            if (e.target.closest('a, button, input, textarea, select, label')) {
+                return;
+            }
+            const href = this.getAttribute('data-href');
+            if (href) {
+                window.location.href = href;
+            }
+        });
+    });
     // -------------------------------------------------------------
     // Edit Client Modal Handling
     // -------------------------------------------------------------

@@ -68,7 +68,7 @@ REDIS_URL = env('REDIS_URL', default='redis://127.0.0.1:6379/0')
 CACHE_URL = env('CACHE_URL', default='')
 APP_NAME = env('APP_NAME', default='ZynDesk')
 PLATFORM_COMPANY_NAME = env('PLATFORM_COMPANY_NAME', default='CoreZyn')
-APP_LOGO_URL = env('APP_LOGO_URL', default='https://image.gihostings.com/i/356b7bc7285f8ce2.jpeg')
+APP_LOGO_URL = env('APP_LOGO_URL', default='/static/img/logo.png')
 
 
 # Application definition
@@ -289,3 +289,9 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Firebase Cloud Messaging (FCM) Credentials
+FIREBASE_CREDENTIALS_PATH = env(
+    'FIREBASE_CREDENTIALS_PATH',
+    default=str(BASE_DIR / 'botgi_crm' / 'firebase-service-account.json'),
+)

@@ -33,8 +33,20 @@ class StatusPill extends StatelessWidget {
 
   _StatusStyles _stylesForStatus(String value) {
     switch (value) {
+      case 'Returned':
+        return const _StatusStyles(Color(0xFFFEE2E2), Color(0xFFB91C1C));
+      case 'Specialized Service':
+        return const _StatusStyles(Color(0xFFFEF3C7), Color(0xFFB45309));
+      case 'Completed':
+        return const _StatusStyles(Color(0xFFDCFCE7), Color(0xFF15803D));
+      case 'Ready for Pickup':
+        return const _StatusStyles(Color(0xFFF3E8FF), Color(0xFF7E22CE));
+      case 'Repairing':
+        return const _StatusStyles(Color(0xFFDBEAFE), Color(0xFF1D4ED8));
+      case 'Under Inspection':
+        return const _StatusStyles(Color(0xFFE0F2FE), Color(0xFF0369A1));
       case 'Closed':
-        return const _StatusStyles(AppColors.successBg, AppColors.successFg);
+        return const _StatusStyles(Color(0xFFF1F5F9), Color(0xFF475569));
       case 'Pending':
         return const _StatusStyles(AppColors.warningBg, AppColors.warningFg);
       default:

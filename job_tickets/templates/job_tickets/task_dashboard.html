@@ -2,33 +2,31 @@
 {% load static %}
 
 {% block title %}Task Management - Staff Dashboard{% endblock %}
+{% block auto_page_title %}{% endblock %}
 
 {% block content %}
-<div class="section-container">
-    <!-- Header -->
-    <div class="card-box mb-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+<div class="workspace-page-shell">
+    <!-- Unified Header -->
+    <div class="unified-page-header">
         <div>
-            <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
-                <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1 small fw-semibold">
-                    <i class="fa-solid fa-layer-group me-1"></i>OPERATIONS DIRECTIVES
-                </span>
-                <span class="badge bg-light text-muted border px-2 py-1 small fw-semibold">
-                    <span id="metricAllHeaderCount">{{ all_count }}</span> Total Directives
+            <div class="page-title-wrap mb-1">
+                <h1 class="page-main-title">
+                    <i class="fa-solid fa-list-check text-primary me-2"></i>Tasks Dashboard
+                </h1>
+                <span class="badge bg-light text-secondary border">
+                    <span id="metricAllHeaderCount">{{ all_count }}</span> Tasks
                 </span>
                 {% if urgent_count > 0 %}
-                <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1 small fw-semibold">
+                <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
                     <i class="fas fa-bolt me-1"></i><span id="metricUrgentCount">{{ urgent_count }}</span> Urgent
                 </span>
                 {% endif %}
             </div>
-            <h1 class="h3 fw-bold text-dark mb-1">
-                <i class="fa-solid fa-list-check text-primary me-2"></i>Tasks Dashboard
-            </h1>
-            <p class="text-muted mb-0 small">Prioritized technician directives independent of job workflow.</p>
+            <p class="page-subtitle">Prioritized technician directives and shop operations independent of repair tickets.</p>
         </div>
-        <div>
-            <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createTaskModal">
-                <i class="fa-solid fa-plus me-1"></i>New Task
+        <div class="page-actions-wrap">
+            <button type="button" class="btn btn-primary btn-sm fw-semibold shadow-xs" data-bs-toggle="modal" data-bs-target="#createTaskModal">
+                <i class="fa-solid fa-plus me-1"></i> New Task
             </button>
         </div>
     </div>
@@ -153,12 +151,11 @@
                         <th>Linked Job</th>
                         <th>Due Date</th>
                         <th>Status</th>
-                        <th class="text-end pe-4" style="width: 120px;">Actions</th>
                     </tr>
                 </thead>
                 <tbody id="taskTableBody">
                     {% for task in tasks %}
-                    <tr class="task-priority-row" id="task-row-{{ task.id }}">
+                    <tr class="task-priority-row clickable-row" id="task-row-{{ task.id }}" data-href="{% url 'task_detail' task.id %}">
                         <td class="ps-4">
                             {% if task.priority == 'urgent' %}
                                 <span class="badge bg-danger"><i class="fas fa-bolt me-1"></i>Urgent</span>
@@ -242,15 +239,10 @@
                                 <span class="badge bg-secondary-subtle text-secondary-emphasis border">Cancelled</span>
                             {% endif %}
                         </td>
-                        <td class="text-end pe-4">
-                            <a href="{% url 'task_detail' task.id %}" class="btn btn-outline-primary btn-sm" title="View Detail">
-                                <i class="fas fa-eye me-1"></i>View
-                            </a>
-                        </td>
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="7" class="text-center py-5 text-muted">
+                        <td colspan="6" class="text-center py-5 text-muted">
                             <i class="fa-solid fa-list-check fa-3x mb-3 text-secondary opacity-50 d-block"></i>
                             <h6 class="fw-semibold text-dark">No tasks found matching your filters.</h6>
                             <p class="small text-muted mb-3">Try adjusting your date range, search query, or status filters.</p>
@@ -398,32 +390,18 @@
     let reconnectDelay = 2000;
 
     function playAlarmTone() {
-        try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            const ctx = new AudioCtx();
-            function tone(time, freq, dur) {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sawtooth';
-                osc.frequency.setValueAtTime(freq, time);
-                gain.gain.setValueAtTime(0.3, time);
-                gain.gain.exponentialRampToValueAtTime(0.01, time + dur);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(time);
-                osc.stop(time + dur);
-            }
-            const t = ctx.currentTime;
-            tone(t, 880, 0.2);
-            tone(t + 0.25, 880, 0.2);
-            tone(t + 0.5, 1174.66, 0.35);
-        } catch(e) {
-            console.warn('Alarm tone error', e);
+        if (window.ZynDeskAlarm) {
+            window.ZynDeskAlarm.playTune(false);
         }
     }
 
     function showAlarmBanner(data) {
+        const triggerMs = data.alarm_time_iso ? Date.parse(data.alarm_time_iso) : NaN;
+        if (!isNaN(triggerMs) && triggerMs > Date.now() + 5000) {
+            if (window.ZynDeskAlarm) window.ZynDeskAlarm.pollNow();
+            showLiveToast(`Scheduled Alarm Task: "${data.title}" (${data.alarm_time})`, 'info');
+            return;
+        }
         playAlarmTone();
         const banner = document.createElement('div');
         banner.className = 'alert alert-danger shadow-lg border-danger position-fixed top-0 start-50 translate-middle-x mt-3 d-flex align-items-center gap-3';
@@ -507,8 +485,9 @@
             const tbody = document.getElementById('taskTableBody');
             if (tbody) {
                 const row = document.createElement('tr');
-                row.className = 'table-warning';
+                row.className = 'table-warning clickable-row';
                 row.id = `task-row-${data.task_id}`;
+                row.setAttribute('data-href', `/tasks/${data.task_id}/`);
                 row.innerHTML = `
                     <td class="ps-4">${priorityBadgeHtml(data.priority, data.priority_display)}</td>
                     <td>
@@ -520,7 +499,6 @@
                     <td><span class="text-muted small">&mdash;</span></td>
                     <td><span class="text-muted small">${escapeHtml(data.due_date || 'No due date')}</span></td>
                     <td><span class="badge bg-info-subtle text-info border border-info-subtle">Open</span></td>
-                    <td class="text-end pe-4"><a href="/tasks/${data.task_id}/" class="btn btn-outline-primary btn-sm">View</a></td>
                 `;
                 tbody.prepend(row);
                 setTimeout(() => row.classList.remove('table-warning'), 3000);

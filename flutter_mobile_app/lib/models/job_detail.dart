@@ -47,6 +47,10 @@ class JobDetail {
     this.rackId,
     this.rackColumn,
     this.availableRacks = const [],
+    this.specializedService,
+    this.canRequestSpecializedService = false,
+    this.statusChoices = const [],
+    this.photos = const [],
   });
 
   final String jobCode;
@@ -64,6 +68,10 @@ class JobDetail {
   final int? rackId;
   final int? rackColumn;
   final List<DeviceRackOption> availableRacks;
+  final SpecializedServiceDetail? specializedService;
+  final bool canRequestSpecializedService;
+  final List<JobStatusOption> statusChoices;
+  final List<JobPhotoItem> photos;
   final String reportedIssue;
   final String additionalItems;
   final String technicianNotes;
@@ -201,6 +209,96 @@ class JobDetail {
               .map(DeviceRackOption.fromJson)
               .toList(growable: false)
           : const [],
+      specializedService: json['specialized_service'] is Map<String, dynamic>
+          ? SpecializedServiceDetail.fromJson(json['specialized_service'] as Map<String, dynamic>)
+          : null,
+      canRequestSpecializedService: permissions['can_request_specialized_service'] == true,
+      statusChoices: (json['status_choices'] is List)
+          ? (json['status_choices'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(JobStatusOption.fromJson)
+              .toList(growable: false)
+          : const [],
+      photos: (json['photos'] is List)
+          ? (json['photos'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(JobPhotoItem.fromJson)
+              .toList(growable: false)
+          : const [],
+    );
+  }
+}
+
+class SpecializedServiceDetail {
+  SpecializedServiceDetail({
+    required this.exists,
+    required this.status,
+    required this.statusDisplay,
+    required this.vendorName,
+    required this.vendorBillNumber,
+    required this.returnedDate,
+    required this.cost,
+    required this.notes,
+    required this.isReturned,
+  });
+
+  final bool exists;
+  final String status;
+  final String statusDisplay;
+  final String vendorName;
+  final String vendorBillNumber;
+  final String returnedDate;
+  final String cost;
+  final String notes;
+  final bool isReturned;
+
+  factory SpecializedServiceDetail.fromJson(Map<String, dynamic> json) {
+    return SpecializedServiceDetail(
+      exists: json['exists'] == true,
+      status: (json['status'] ?? '').toString(),
+      statusDisplay: (json['status_display'] ?? '').toString(),
+      vendorName: (json['vendor_name'] ?? '').toString(),
+      vendorBillNumber: (json['vendor_bill_number'] ?? '').toString(),
+      returnedDate: (json['returned_date'] ?? '').toString(),
+      cost: (json['cost'] ?? '').toString(),
+      notes: (json['notes'] ?? '').toString(),
+      isReturned: json['is_returned'] == true || (json['status'] ?? '') == 'Returned from Vendor',
+    );
+  }
+}
+
+class JobStatusOption {
+  JobStatusOption({required this.value, required this.label});
+  final String value;
+  final String label;
+
+  factory JobStatusOption.fromJson(Map<String, dynamic> json) {
+    return JobStatusOption(
+      value: (json['value'] ?? '').toString(),
+      label: (json['label'] ?? '').toString(),
+    );
+  }
+}
+
+class JobPhotoItem {
+  JobPhotoItem({
+    required this.id,
+    required this.name,
+    required this.url,
+    required this.uploadedAt,
+  });
+
+  final int id;
+  final String name;
+  final String url;
+  final String uploadedAt;
+
+  factory JobPhotoItem.fromJson(Map<String, dynamic> json) {
+    return JobPhotoItem(
+      id: json['id'] is int ? json['id'] as int : int.tryParse('${json['id']}') ?? 0,
+      name: (json['name'] ?? '').toString(),
+      url: (json['url'] ?? '').toString(),
+      uploadedAt: (json['uploaded_at'] ?? '').toString(),
     );
   }
 }

@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/job_item.dart';
 import '../services/auth_service.dart';
 import '../services/jobs_service.dart';
+import '../services/live_sync_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_exceptions.dart';
+import '../widgets/app_error_view.dart';
+import '../widgets/app_snackbar.dart';
 import '../widgets/app_surface_card.dart';
 import '../widgets/priority_badge.dart';
 import '../widgets/status_pill.dart';
@@ -39,6 +45,8 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
   JobsResponse? _cachedResponse;
   bool _isSyncing = false;
   String? _errorMessage;
+  Object? _lastError;
+  StreamSubscription<void>? _syncSub;
 
   @override
   bool get wantKeepAlive => true;
@@ -65,6 +73,9 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
 
     _searchController.addListener(() {
       setState(() {});
+    });
+    _syncSub = LiveSyncService.instance.onTick.listen((_) {
+      if (mounted) _loadJobs(silent: true);
     });
   }
 
@@ -105,22 +116,21 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
 
   @override
   void dispose() {
+    _syncSub?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadJobs({bool silent = false}) async {
-    if (!silent && _cachedResponse == null) {
+    final startedAt = DateTime.now();
+    if (!silent) {
       setState(() {
         _isSyncing = true;
-        _errorMessage = null;
+        if (_cachedResponse == null) {
+          _errorMessage = null;
+          _lastError = null;
+        }
       });
-    } else {
-      if (mounted) {
-        setState(() {
-          _isSyncing = true;
-        });
-      }
     }
 
     try {
@@ -135,15 +145,27 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
         _cachedResponse = res;
         _isSyncing = false;
         _errorMessage = null;
+        _lastError = null;
       });
     } catch (e) {
+      if (!silent && _cachedResponse == null) {
+        final elapsedMs = DateTime.now().difference(startedAt).inMilliseconds;
+        if (elapsedMs < 750) {
+          await Future.delayed(Duration(milliseconds: 750 - elapsedMs));
+        }
+      }
       if (!mounted) return;
+      final msg = AppException.getDisplayMessage(e);
       setState(() {
         _isSyncing = false;
         if (_cachedResponse == null) {
-          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _errorMessage = msg;
+          _lastError = e;
         }
       });
+      if (!silent && _cachedResponse != null) {
+        AppSnackbar.showWarning(context, 'Could not sync jobs: $msg');
+      }
     }
   }
 
@@ -275,6 +297,66 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
     }
   }
 
+  Future<void> _handleAcknowledge(JobItem job) async {
+    try {
+      final msg = await widget.jobsService.performJobAction(
+        jobCode: job.jobCode,
+        action: 'acknowledge',
+      );
+      if (mounted) {
+        AppSnackbar.showSuccess(
+          context,
+          msg.isNotEmpty ? msg : 'Job ${job.jobCode} acknowledged.',
+        );
+        await _loadJobs(silent: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.showError(context, e);
+      }
+    }
+  }
+
+  Future<void> _handleReturnToStaff(JobItem job) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Return to Staff?'),
+        content: Text('Are you sure you want to return job ${job.jobCode} to staff for reassignment?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            child: const Text('Return to Staff'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      final msg = await widget.jobsService.performJobAction(
+        jobCode: job.jobCode,
+        action: 'return_to_staff',
+      );
+      if (mounted) {
+        AppSnackbar.showInfo(
+          context,
+          msg.isNotEmpty ? msg : 'Job ${job.jobCode} returned to staff.',
+        );
+        await _loadJobs(silent: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.showError(context, e);
+      }
+    }
+  }
+
   String get _currentPeriodLabel {
     final now = DateTime.now();
     if (_preset == 'this_month') {
@@ -372,30 +454,52 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
     final role = (currentUser['role'] ?? '').toString().toUpperCase();
 
     if (_cachedResponse == null && _isSyncing) {
-      return SafeArea(child: _buildColdSkeleton(context, username, role));
+      return SafeArea(
+        child: Column(
+          children: [
+            const LinearProgressIndicator(
+              minHeight: 2.5,
+              backgroundColor: Colors.transparent,
+              valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+            ),
+            Expanded(child: _buildColdSkeleton(context, username, role)),
+          ],
+        ),
+      );
     }
 
     if (_cachedResponse == null && _errorMessage != null) {
       return SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.warningFg),
-                ),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: () => _loadJobs(),
-                  child: const Text('Retry'),
-                ),
-              ],
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Jobs & History', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                        if (username.isNotEmpty)
+                          Text('Signed in as $username ($role)', style: TextStyle(color: Colors.grey.shade600, fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded),
+                    onPressed: () => _loadJobs(),
+                  ),
+                ],
+              ),
             ),
-          ),
+            Expanded(
+              child: AppErrorView(
+                error: _lastError ?? _errorMessage,
+                onRetry: () => _loadJobs(),
+              ),
+            ),
+          ],
         ),
       );
     }
@@ -676,6 +780,24 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
                                             fontSize: 16,
                                           ),
                                         ),
+                                        if (job.isNewAssignment) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFEF4444),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: const Text(
+                                              'NEW',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                         if (job.priority.isNotEmpty &&
                                             job.priority.toLowerCase() != 'medium') ...[
                                           const SizedBox(width: 8),
@@ -753,6 +875,46 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
                                   ),
                                 ],
                               ),
+                              if (job.isNewAssignment && job.status != 'Closed' && job.status != 'Completed') ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  decoration: const BoxDecoration(
+                                    border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          onPressed: () => _handleAcknowledge(job),
+                                          icon: const Icon(Icons.check_circle_outline, size: 15, color: Color(0xFF16A34A)),
+                                          label: const Text('Acknowledge', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w600, fontSize: 12)),
+                                          style: OutlinedButton.styleFrom(
+                                            side: const BorderSide(color: Color(0xFF86EFAC)),
+                                            backgroundColor: const Color(0xFFF0FDF4),
+                                            padding: const EdgeInsets.symmetric(vertical: 6),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          onPressed: () => _handleReturnToStaff(job),
+                                          icon: const Icon(Icons.undo, size: 15, color: Color(0xFFDC2626)),
+                                          label: const Text('Return to Staff', style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 12)),
+                                          style: OutlinedButton.styleFrom(
+                                            side: const BorderSide(color: Color(0xFFFECACA)),
+                                            backgroundColor: const Color(0xFFFEF2F2),
+                                            padding: const EdgeInsets.symmetric(vertical: 6),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),

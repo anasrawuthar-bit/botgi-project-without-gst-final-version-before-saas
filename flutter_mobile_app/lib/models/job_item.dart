@@ -14,6 +14,7 @@ class JobItem {
     required this.assignedTo,
     this.priority = 'medium',
     this.dueDate = '',
+    this.isNewAssignment = false,
   });
 
   final String jobCode;
@@ -30,6 +31,7 @@ class JobItem {
   final String assignedTo;
   final String priority;
   final String dueDate;
+  final bool isNewAssignment;
 
   factory JobItem.fromJson(Map<String, dynamic> json) {
     return JobItem(
@@ -47,6 +49,7 @@ class JobItem {
       assignedTo: (json['assigned_to'] ?? '').toString(),
       priority: (json['priority'] ?? 'medium').toString(),
       dueDate: (json['due_date'] ?? '').toString(),
+      isNewAssignment: json['is_new_assignment'] == true,
     );
   }
 }

@@ -1,0 +1,1156 @@
+{% extends 'job_tickets/base.html' %}
+{% load static %}
+
+{% block title %}WhatsApp Desk | BOTGI{% endblock %}
+{% block auto_page_title %}{% endblock %}
+
+{% block extra_css %}
+<style>
+    /* Full-screen app layout fitting inside base container */
+    .whatsapp-desk-container {
+        display: flex;
+        height: calc(100vh - 78px);
+        background: #f0f2f5;
+        border-radius: 12px;
+        overflow: hidden;
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+        margin: -10px -10px 0 -10px;
+    }
+
+    [data-bs-theme="dark"] .whatsapp-desk-container {
+        background: #111b21;
+        border-color: #222e35;
+    }
+
+    /* ─── Column 1: Chat List ─── */
+    .wa-chats-col {
+        width: 380px;
+        min-width: 320px;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid #e9edef;
+        background: #ffffff;
+        z-index: 2;
+    }
+
+    [data-bs-theme="dark"] .wa-chats-col {
+        background: #111b21;
+        border-right-color: #222e35;
+    }
+
+    .wa-chats-header {
+        padding: 12px 16px;
+        background: #f0f2f5;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid #e9edef;
+    }
+
+    [data-bs-theme="dark"] .wa-chats-header {
+        background: #202c33;
+        border-bottom-color: #222e35;
+    }
+
+    .wa-search-bar {
+        padding: 8px 12px;
+        background: #ffffff;
+        border-bottom: 1px solid #f0f2f5;
+    }
+
+    [data-bs-theme="dark"] .wa-search-bar {
+        background: #111b21;
+        border-bottom-color: #222e35;
+    }
+
+    .wa-filter-tabs {
+        display: flex;
+        gap: 6px;
+        padding: 6px 12px 10px;
+        border-bottom: 1px solid #e9edef;
+    }
+
+    [data-bs-theme="dark"] .wa-filter-tabs {
+        border-bottom-color: #222e35;
+    }
+
+    .wa-filter-chip {
+        border: none;
+        background: #f0f2f5;
+        color: #54656f;
+        font-size: 0.8rem;
+        padding: 4px 12px;
+        border-radius: 16px;
+        cursor: pointer;
+        font-weight: 500;
+        transition: all 0.2s;
+    }
+
+    .wa-filter-chip.active {
+        background: #00a884;
+        color: #ffffff;
+    }
+
+    [data-bs-theme="dark"] .wa-filter-chip {
+        background: #202c33;
+        color: #aebac1;
+    }
+
+    [data-bs-theme="dark"] .wa-filter-chip.active {
+        background: #00a884;
+        color: #ffffff;
+    }
+
+    .wa-chats-scroll {
+        flex: 1;
+        overflow-y: auto;
+    }
+
+    .wa-chat-item {
+        display: flex;
+        align-items: center;
+        padding: 12px 16px;
+        gap: 12px;
+        cursor: pointer;
+        border-bottom: 1px solid #f5f6f6;
+        transition: background 0.15s ease;
+        position: relative;
+    }
+
+    .wa-chat-item:hover {
+        background: #f5f6f6;
+    }
+
+    .wa-chat-item.active {
+        background: #eaecef;
+    }
+
+    [data-bs-theme="dark"] .wa-chat-item {
+        border-bottom-color: #1c272e;
+    }
+
+    [data-bs-theme="dark"] .wa-chat-item:hover {
+        background: #202c33;
+    }
+
+    [data-bs-theme="dark"] .wa-chat-item.active {
+        background: #2a3942;
+    }
+
+    .wa-avatar {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: #dfe5e7;
+        color: #54656f;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 600;
+        font-size: 1.15rem;
+        flex-shrink: 0;
+    }
+
+    [data-bs-theme="dark"] .wa-avatar {
+        background: #374248;
+        color: #cfd9df;
+    }
+
+    .wa-chat-info {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .wa-chat-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 3px;
+    }
+
+    .wa-chat-name {
+        font-weight: 600;
+        font-size: 0.95rem;
+        color: #111b21;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    [data-bs-theme="dark"] .wa-chat-name {
+        color: #e9edef;
+    }
+
+    .wa-chat-time {
+        font-size: 0.75rem;
+        color: #667781;
+        flex-shrink: 0;
+    }
+
+    [data-bs-theme="dark"] .wa-chat-time {
+        color: #8696a0;
+    }
+
+    .wa-chat-sub {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.85rem;
+        color: #667781;
+    }
+
+    [data-bs-theme="dark"] .wa-chat-sub {
+        color: #8696a0;
+    }
+
+    .wa-chat-snippet {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex: 1;
+        margin-right: 6px;
+    }
+
+    .wa-unread-badge {
+        background: #25d366;
+        color: #ffffff;
+        font-size: 0.72rem;
+        font-weight: bold;
+        min-width: 19px;
+        height: 19px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 5px;
+    }
+
+    .wa-crm-pill {
+        font-size: 0.68rem;
+        padding: 1px 6px;
+        border-radius: 8px;
+        background: #e7f3ff;
+        color: #0b5ed7;
+        font-weight: 600;
+        margin-left: 4px;
+    }
+
+    [data-bs-theme="dark"] .wa-crm-pill {
+        background: #003666;
+        color: #79c0ff;
+    }
+
+    /* ─── Column 2: Chat Main View ─── */
+    .wa-main-col {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        background: #efeae2;
+        position: relative;
+        overflow: hidden;
+    }
+
+    [data-bs-theme="dark"] .wa-main-col {
+        background: #0b141a;
+    }
+
+    /* Subtle WhatsApp doodle background overlay */
+    .wa-main-col::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        opacity: 0.06;
+        background-image: radial-gradient(#00a884 1px, transparent 1px);
+        background-size: 16px 16px;
+        pointer-events: none;
+    }
+
+    .wa-main-header {
+        padding: 10px 18px;
+        background: #f0f2f5;
+        border-bottom: 1px solid #e9edef;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        z-index: 3;
+    }
+
+    [data-bs-theme="dark"] .wa-main-header {
+        background: #202c33;
+        border-bottom-color: #222e35;
+    }
+
+    .wa-messages-area {
+        flex: 1;
+        overflow-y: auto;
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        z-index: 1;
+    }
+
+    /* Message Bubbles */
+    .wa-bubble-row {
+        display: flex;
+        margin-bottom: 4px;
+    }
+
+    .wa-bubble-row.from-me {
+        justify-content: flex-end;
+    }
+
+    .wa-bubble-row.from-them {
+        justify-content: flex-start;
+    }
+
+    .wa-bubble {
+        max-width: 65%;
+        padding: 8px 12px 6px;
+        border-radius: 8px;
+        font-size: 0.92rem;
+        position: relative;
+        word-break: break-word;
+        box-shadow: 0 1px 1px rgba(0, 0, 0, 0.1);
+        line-height: 1.45;
+    }
+
+    .wa-bubble-row.from-me .wa-bubble {
+        background: #d9fdd3;
+        color: #111b21;
+        border-top-right-radius: 2px;
+    }
+
+    [data-bs-theme="dark"] .wa-bubble-row.from-me .wa-bubble {
+        background: #005c4b;
+        color: #e9edef;
+    }
+
+    .wa-bubble-row.from-them .wa-bubble {
+        background: #ffffff;
+        color: #111b21;
+        border-top-left-radius: 2px;
+    }
+
+    [data-bs-theme="dark"] .wa-bubble-row.from-them .wa-bubble {
+        background: #202c33;
+        color: #e9edef;
+    }
+
+    .wa-bubble-meta {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 4px;
+        font-size: 0.68rem;
+        color: #667781;
+        margin-top: 3px;
+        float: right;
+        margin-left: 8px;
+    }
+
+    [data-bs-theme="dark"] .wa-bubble-meta {
+        color: #8696a0;
+    }
+
+    .wa-bubble-meta .fa-check-double.read {
+        color: #53bdeb;
+    }
+
+    /* Chat Footer / Input */
+    .wa-main-footer {
+        padding: 10px 16px;
+        background: #f0f2f5;
+        border-top: 1px solid #e9edef;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        z-index: 3;
+    }
+
+    [data-bs-theme="dark"] .wa-main-footer {
+        background: #202c33;
+        border-top-color: #222e35;
+    }
+
+    .wa-chat-input {
+        flex: 1;
+        background: #ffffff;
+        border: 1px solid transparent;
+        border-radius: 20px;
+        padding: 10px 16px;
+        font-size: 0.95rem;
+        outline: none;
+        resize: none;
+        max-height: 100px;
+        line-height: 1.4;
+    }
+
+    .wa-chat-input:focus {
+        border-color: #00a884;
+    }
+
+    [data-bs-theme="dark"] .wa-chat-input {
+        background: #2a3942;
+        color: #e9edef;
+    }
+
+    .wa-send-btn {
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        background: #00a884;
+        color: #ffffff;
+        border: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.1rem;
+        cursor: pointer;
+        transition: transform 0.1s, background 0.2s;
+        flex-shrink: 0;
+    }
+
+    .wa-send-btn:hover {
+        background: #008f6f;
+    }
+
+    .wa-send-btn:active {
+        transform: scale(0.95);
+    }
+
+    /* Empty state */
+    .wa-empty-state {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 40px;
+        color: #667781;
+    }
+
+    /* QR Pairing overlay inside Desk */
+    .wa-pair-modal {
+        position: absolute;
+        inset: 0;
+        background: rgba(255, 255, 255, 0.96);
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+    }
+
+    [data-bs-theme="dark"] .wa-pair-modal {
+        background: rgba(17, 27, 33, 0.96);
+        color: #e9edef;
+    }
+
+    .wa-qr-box {
+        background: #ffffff;
+        padding: 16px;
+        border-radius: 12px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+        margin: 20px 0;
+        display: inline-block;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="whatsapp-desk-container position-relative">
+    <input type="hidden" id="waCsrfToken" value="{{ csrf_token }}">
+
+    <!-- QR PAIRING OVERLAY (Shown if Bridge is not connected, or when user clicks QR icon) -->
+    <div id="waPairOverlay" class="wa-pair-modal d-none">
+        <button type="button" class="btn btn-sm btn-light position-absolute top-0 end-0 m-3 rounded-circle text-muted" style="width: 36px; height: 36px;" onclick="closeQrModal()" title="Close">
+            <i class="fa-solid fa-xmark fs-5"></i>
+        </button>
+        <div style="max-width: 520px;">
+            <div class="mb-3">
+                <i class="fa-brands fa-whatsapp text-success" style="font-size: 3.5rem;"></i>
+            </div>
+            <h4 class="fw-bold mb-2">Connect WhatsApp Web Desk</h4>
+            <p class="text-muted small mb-4">
+                To start sending and viewing live client messages, link your business WhatsApp account using your phone.
+            </p>
+
+            <div id="alreadyConnectedMsg" class="d-none text-center my-3 p-3 bg-success-subtle rounded-3">
+                <i class="fa-solid fa-circle-check text-success fs-3 mb-2"></i>
+                <h6 class="fw-bold text-success mb-1">WhatsApp is Connected & Active</h6>
+                <p class="small text-muted mb-3">Your business WhatsApp is paired and live. You can close this window to view your chats.</p>
+                <div class="d-flex justify-content-center gap-2">
+                    <button class="btn btn-sm btn-success" onclick="closeQrModal()">
+                        <i class="fa-solid fa-comments me-1"></i> Open Chats Desk
+                    </button>
+                    <button class="btn btn-sm btn-outline-danger" onclick="logoutBridgeSession()">
+                        <i class="fa-solid fa-arrow-right-from-bracket me-1"></i> Log Out Account
+                    </button>
+                </div>
+            </div>
+
+            <div class="wa-qr-box" id="qrContainer">
+                <div class="spinner-border text-success" role="status" id="qrSpinner"></div>
+                <img id="qrImage" src="" alt="WhatsApp QR Code" class="img-fluid d-none" style="width: 250px; height: 250px;">
+            </div>
+
+            <ol id="qrInstructionsList" class="text-start small text-muted mx-auto mb-4" style="max-width: 360px; line-height: 1.8;">
+                <li>Open <strong>WhatsApp</strong> on your phone</li>
+                <li>Tap <strong>Settings</strong> or <strong>Menu (⋮)</strong> &gt; <strong>Linked Devices</strong></li>
+                <li>Tap <strong>Link a Device</strong> and point your phone at this QR code</li>
+            </ol>
+
+            <div class="d-flex justify-content-center gap-2">
+                <button class="btn btn-outline-secondary btn-sm" onclick="checkBridgeStatus(true)">
+                    <i class="fa-solid fa-rotate me-1"></i> Refresh QR
+                </button>
+                <button class="btn btn-outline-danger btn-sm" onclick="restartBridgeSession()">
+                    <i class="fa-solid fa-arrows-rotate me-1"></i> Restart Bridge
+                </button>
+                <a href="{% url 'company_profile_settings' %}#whatsapp-integration" class="btn btn-link btn-sm text-decoration-none">
+                    WhatsApp Settings &rarr;
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── COLUMN 1: CHATS LIST ── -->
+    <div class="wa-chats-col">
+        <!-- Chats Header -->
+        <div class="wa-chats-header">
+            <div class="d-flex align-items-center gap-2">
+                <i class="fa-brands fa-whatsapp text-success fs-4"></i>
+                <h6 class="fw-bold mb-0">Chats</h6>
+                <span id="bridgeLiveDot" class="badge rounded-pill bg-success-subtle text-success small" style="font-size: 0.7rem;">Live</span>
+            </div>
+            <div class="d-flex align-items-center gap-1">
+                <button class="btn btn-sm btn-ghost p-1 text-muted" title="View QR / Link Account" onclick="openQrModal()">
+                    <i class="fa-solid fa-qrcode fs-6"></i>
+                </button>
+                <button class="btn btn-sm btn-ghost p-1 text-muted" title="Refresh Chats" onclick="loadChatsList(true)">
+                    <i class="fa-solid fa-rotate" id="refreshChatsIcon"></i>
+                </button>
+                <a href="{% url 'company_profile_settings' %}#whatsapp-integration" class="btn btn-sm btn-ghost p-1 text-muted" title="Bridge Settings">
+                    <i class="fa-solid fa-gear"></i>
+                </a>
+            </div>
+        </div>
+
+        <!-- Search Bar -->
+        <div class="wa-search-bar">
+            <div class="input-group input-group-sm">
+                <span class="input-group-text bg-light border-end-0 text-muted">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                </span>
+                <input type="text" id="chatSearchInput" class="form-control bg-light border-start-0" placeholder="Search client name, phone or job...">
+            </div>
+        </div>
+
+        <!-- Filter Tabs -->
+        <div class="wa-filter-tabs">
+            <button class="wa-filter-chip active" data-filter="all" onclick="setChatFilter('all', this)">All</button>
+            <button class="wa-filter-chip" data-filter="crm" onclick="setChatFilter('crm', this)">BOTGI Clients</button>
+            <button class="wa-filter-chip" data-filter="unread" onclick="setChatFilter('unread', this)">Unread</button>
+        </div>
+
+        <!-- Scrollable List of Chats -->
+        <div class="wa-chats-scroll" id="chatsListContainer">
+            <div class="text-center py-5 text-muted">
+                <div class="spinner-border spinner-border-sm text-success mb-2" role="status"></div>
+                <div class="small">Loading conversation history...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── COLUMN 2: ACTIVE CHAT CONVERSATION ── -->
+    <div class="wa-main-col" id="waMainCol">
+        <!-- Empty State (When no chat selected) -->
+        <div class="wa-empty-state" id="noChatSelectedState">
+            <div class="mb-3 text-muted" style="opacity: 0.6;">
+                <i class="fa-brands fa-whatsapp text-success" style="font-size: 4rem;"></i>
+            </div>
+            <h5 class="fw-bold mb-1">WhatsApp Web Desk for BOTGI</h5>
+            <p class="small text-muted mb-4" style="max-width: 400px;">
+                Send and receive live WhatsApp messages directly from the desk. View active client job tickets and details in one place.
+            </p>
+            <div class="d-flex align-items-center gap-2 text-muted small">
+                <i class="fa-solid fa-lock text-secondary"></i>
+                <span>Directly synced with your business WhatsApp phone</span>
+            </div>
+        </div>
+
+        <!-- Active Conversation View (Hidden initially) -->
+        <div class="d-none flex-column h-100" id="activeChatView">
+            <!-- Chat Header -->
+            <div class="wa-main-header">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="wa-avatar" id="activeChatAvatar">?</div>
+                    <div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="fw-bold text-dark" id="activeChatTitle">-</span>
+                            <span id="activeChatCrmPill" class="wa-crm-pill d-none">BOTGI Client</span>
+                        </div>
+                        <div class="small text-muted" id="activeChatSubtitle">-</div>
+                    </div>
+                </div>
+
+                <div class="d-flex align-items-center gap-2">
+                    <button class="btn btn-sm btn-ghost p-1 text-muted" title="Refresh Messages" onclick="loadActiveChatMessages(true)">
+                        <i class="fa-solid fa-rotate" id="refreshMsgIcon"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Messages Stream Area -->
+            <div class="wa-messages-area" id="messagesStream">
+                <!-- Messages inserted dynamically here -->
+            </div>
+
+            <!-- Chat Footer / Input -->
+            <div class="wa-main-footer">
+                <!-- Quick Templates Dropdown -->
+                <div class="dropup">
+                    <button class="btn btn-light rounded-circle text-muted" style="width: 38px; height: 38px;" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Quick Message Templates">
+                        <i class="fa-solid fa-bolt"></i>
+                    </button>
+                    <ul class="dropdown-menu shadow-sm">
+                        <li><h6 class="dropdown-header">Quick Replies</h6></li>
+                        <li><a class="dropdown-item small" href="javascript:void(0)" onclick="insertQuickReply('Hello! Your device is currently being inspected by our technician. We will update you shortly.')">Inspection Update</a></li>
+                        <li><a class="dropdown-item small" href="javascript:void(0)" onclick="insertQuickReply('Dear customer, the repair is completed and your device is ready for collection.')">Ready for Delivery</a></li>
+                        <li><a class="dropdown-item small" href="javascript:void(0)" onclick="insertQuickReply('Thank you for contacting us. How can we help you today?')">Friendly Greeting</a></li>
+                    </ul>
+                </div>
+
+                <textarea id="messageTextInput" class="wa-chat-input" rows="1" placeholder="Type a message... (Press Enter to send)"></textarea>
+
+                <button class="wa-send-btn" id="sendBtn" onclick="sendMessage()" title="Send">
+                    <i class="fa-solid fa-paper-plane" id="sendIcon"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    let currentChatId = null;
+    let currentChatPhone = null;
+    let currentFilter = 'all';
+    let allChats = [];
+    let pollingTimer = null;
+    let isCrmSidebarOpen = true;
+
+    // Initialize on page load
+    document.addEventListener('DOMContentLoaded', () => {
+        checkBridgeStatus();
+        setupInputHandlers();
+
+        // Auto polling every 4.5 seconds for live messages and chats
+        pollingTimer = setInterval(() => {
+            if (currentChatId) {
+                loadActiveChatMessages(false);
+            }
+            loadChatsList(false);
+        }, 4500);
+    });
+
+    // ── 1. Check Bridge Connection & Pairing ──
+    async function checkBridgeStatus(forceRefresh = false) {
+        try {
+            const res = await fetch('/api/whatsapp/bridge/status/');
+            const data = await res.json();
+            const bridge = (data && data.bridge) ? data.bridge : (data || {});
+            const isConnected = Boolean(bridge.connected);
+            const qrUrl = bridge.qrDataUrl || bridge.qr_data_url || data.qr_data_url;
+
+            const pairOverlay = document.getElementById('waPairOverlay');
+            const qrImage = document.getElementById('qrImage');
+            const qrSpinner = document.getElementById('qrSpinner');
+            const liveDot = document.getElementById('bridgeLiveDot');
+
+            const alreadyConnected = document.getElementById('alreadyConnectedMsg');
+            const qrList = document.getElementById('qrInstructionsList');
+            const qrBox = document.getElementById('qrContainer');
+
+            if (!isConnected) {
+                pairOverlay.classList.remove('d-none');
+                liveDot.className = 'badge rounded-pill bg-warning-subtle text-warning small';
+                liveDot.textContent = 'Disconnected';
+                if (alreadyConnected) alreadyConnected.classList.add('d-none');
+                if (qrList) qrList.classList.remove('d-none');
+                if (qrBox) qrBox.classList.remove('d-none');
+
+                if (qrUrl) {
+                    qrImage.src = qrUrl;
+                    qrImage.classList.remove('d-none');
+                    qrSpinner.classList.add('d-none');
+                } else {
+                    qrSpinner.classList.remove('d-none');
+                    qrImage.classList.add('d-none');
+                }
+            } else {
+                if (!window.forceQrOpen) {
+                    pairOverlay.classList.add('d-none');
+                } else {
+                    if (alreadyConnected) alreadyConnected.classList.remove('d-none');
+                    if (qrList) qrList.classList.add('d-none');
+                    if (qrBox) qrBox.classList.add('d-none');
+                }
+                liveDot.className = 'badge rounded-pill bg-success-subtle text-success small';
+                liveDot.textContent = 'Live';
+                loadChatsList(forceRefresh);
+            }
+        } catch (err) {
+            console.error('Failed to check bridge status:', err);
+        }
+    }
+
+    function cleanUiError(err) {
+        if (!err) return 'Something went wrong. Please try again.';
+        const str = String(err.message || err);
+        const lower = str.toLowerCase();
+        if (lower.includes('timeout') || lower.includes('timed out')) {
+            return 'Request took longer than expected. Please check if WhatsApp is connected.';
+        }
+        if (lower.includes('not connected') || lower.includes('scan qr')) {
+            return 'WhatsApp is not connected. Please scan the QR code to link your account.';
+        }
+        if (lower.includes('\\') || lower.includes('/') || lower.includes('at ') || lower.includes('doctype') || lower.includes('json')) {
+            return 'WhatsApp service is reconnecting. Please wait a moment and try again.';
+        }
+        return str.replace(/[A-Za-z]:\\[^:\n\r\t]+/g, '').trim() || 'Operation could not be completed.';
+    }
+
+    async function logoutBridgeSession() {
+        if (!confirm('Are you sure you want to log out of this WhatsApp account?')) return;
+        try {
+            await fetch('/api/whatsapp/bridge/logout/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCookie('csrftoken')
+                }
+            });
+            window.forceQrOpen = false;
+            setTimeout(() => checkBridgeStatus(true), 2500);
+        } catch (err) {
+            alert('Logout could not be completed: ' + cleanUiError(err));
+        }
+    }
+
+    function openQrModal() {
+        window.forceQrOpen = true;
+        document.getElementById('waPairOverlay').classList.remove('d-none');
+        checkBridgeStatus(true);
+    }
+
+    function closeQrModal() {
+        window.forceQrOpen = false;
+        document.getElementById('waPairOverlay').classList.add('d-none');
+    }
+
+    async function restartBridgeSession() {
+        if (!confirm('Restart WhatsApp Bridge to generate a fresh QR code?')) return;
+        try {
+            document.getElementById('qrSpinner').classList.remove('d-none');
+            document.getElementById('qrImage').classList.add('d-none');
+            const res = await fetch('/api/whatsapp/bridge/restart/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCookie('csrftoken')
+                },
+                body: JSON.stringify({ clear_session: false })
+            });
+            setTimeout(() => checkBridgeStatus(true), 3000);
+        } catch (err) {
+            alert('Failed to restart bridge: ' + cleanUiError(err));
+        }
+    }
+
+    // ── 2. Load Chats List ──
+    async function loadChatsList(showSpinner = false) {
+        const refreshIcon = document.getElementById('refreshChatsIcon');
+        if (showSpinner && refreshIcon) refreshIcon.classList.add('fa-spin');
+
+        try {
+            const res = await fetch('/api/whatsapp/inbox/chats/');
+            const data = await res.json();
+
+            if (data.ok && Array.isArray(data.chats)) {
+                allChats = data.chats;
+                renderChatsList();
+            } else if (!data.ok && data.message && data.message.includes('not connected')) {
+                checkBridgeStatus();
+            }
+        } catch (err) {
+            console.warn('Error fetching chats:', err);
+        } finally {
+            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+        }
+    }
+
+    // Filter handling
+    function setChatFilter(filter, btn) {
+        currentFilter = filter;
+        document.querySelectorAll('.wa-filter-chip').forEach(c => c.classList.remove('active'));
+        btn.classList.add('active');
+        renderChatsList();
+    }
+
+    // Search filter handling
+    document.getElementById('chatSearchInput')?.addEventListener('input', () => {
+        renderChatsList();
+    });
+
+    function renderChatsList() {
+        const container = document.getElementById('chatsListContainer');
+        const query = (document.getElementById('chatSearchInput')?.value || '').trim().toLowerCase();
+
+        let filtered = allChats.filter(chat => {
+            // Tab filter
+            if (currentFilter === 'unread' && !(chat.unreadCount > 0)) return false;
+            if (currentFilter === 'crm' && !chat.crm_linked) return false;
+
+            // Search filter
+            if (query) {
+                const name = (chat.name || '').toLowerCase();
+                const phone = (chat.phone || '').toLowerCase();
+                const crmName = (chat.crm_customer_name || '').toLowerCase();
+                const jobCode = (chat.crm_latest_job_code || '').toLowerCase();
+                return name.includes(query) || phone.includes(query) || crmName.includes(query) || jobCode.includes(query);
+            }
+            return true;
+        });
+
+        if (filtered.length === 0) {
+            container.innerHTML = `
+                <div class="text-center py-5 text-muted small">
+                    <i class="fa-regular fa-comment-dots fs-3 mb-2 opacity-50"></i>
+                    <div>No chats found</div>
+                </div>
+            `;
+            return;
+        }
+
+        let html = '';
+        filtered.forEach(chat => {
+            const isActive = chat.id === currentChatId ? 'active' : '';
+            const displayName = chat.crm_customer_name || chat.name || chat.phone || 'Unknown';
+            const initial = displayName.charAt(0).toUpperCase() || '?';
+            const timeStr = formatChatTimestamp(chat.timestamp);
+            const snippet = chat.lastMessage?.body || 'No messages';
+
+            let crmPill = '';
+            if (chat.crm_linked && chat.crm_latest_job_code) {
+                crmPill = `<span class="wa-crm-pill">${chat.crm_latest_job_code}</span>`;
+            }
+
+            let unreadBadge = '';
+            if (chat.unreadCount > 0) {
+                unreadBadge = `<span class="wa-unread-badge">${chat.unreadCount}</span>`;
+            }
+
+            // Delivery ticks for last message if from me
+            let tickHtml = '';
+            if (chat.lastMessage?.fromMe) {
+                const ack = chat.lastMessage.ack;
+                if (ack >= 3) {
+                    tickHtml = '<i class="fa-solid fa-check-double text-primary me-1" style="font-size:0.75rem;"></i>';
+                } else if (ack >= 2) {
+                    tickHtml = '<i class="fa-solid fa-check-double text-muted me-1" style="font-size:0.75rem;"></i>';
+                } else {
+                    tickHtml = '<i class="fa-solid fa-check text-muted me-1" style="font-size:0.75rem;"></i>';
+                }
+            }
+
+            html += `
+                <div class="wa-chat-item ${isActive}" onclick="selectChat('${chat.id}', '${escapeHtml(displayName)}', '${chat.phone || ''}', ${chat.crm_linked}, '${chat.chatType || 'user'}', ${Boolean(chat.isGroup)})">
+                    <div class="wa-avatar">${chat.isGroup ? '<i class="fa-solid fa-users fs-6"></i>' : initial}</div>
+                    <div class="wa-chat-info">
+                        <div class="wa-chat-top">
+                            <div class="wa-chat-name">${escapeHtml(displayName)} ${crmPill}</div>
+                            <span class="wa-chat-time">${timeStr}</span>
+                        </div>
+                        <div class="wa-chat-sub">
+                            <span class="wa-chat-snippet">${tickHtml}${escapeHtml(snippet)}</span>
+                            ${unreadBadge}
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+
+        container.innerHTML = html;
+    }
+
+    // ── 3. Select Chat ──
+    async function selectChat(chatId, displayName, phone, crmLinked, chatType = 'user', isGroup = false) {
+        currentChatId = chatId;
+        currentChatPhone = phone;
+
+        // Update active chat UI state
+        document.getElementById('noChatSelectedState').classList.add('d-none');
+        const activeChatView = document.getElementById('activeChatView');
+        activeChatView.classList.remove('d-none');
+        activeChatView.classList.add('d-flex');
+
+        let subtitleText = '';
+        if (isGroup) {
+            subtitleText = 'Group Chat';
+        } else if (chatType === 'channel') {
+            subtitleText = 'WhatsApp Channel';
+        } else if (chatType === 'business_lid' || (!phone && String(chatId).endsWith('@lid'))) {
+            subtitleText = 'Official Business Account';
+        } else if (phone) {
+            subtitleText = phone.startsWith('+') ? phone : `+${phone}`;
+        } else {
+            subtitleText = 'WhatsApp Contact';
+        }
+
+        document.getElementById('activeChatTitle').textContent = displayName;
+        document.getElementById('activeChatSubtitle').textContent = subtitleText;
+        document.getElementById('activeChatAvatar').innerHTML = isGroup ? '<i class="fa-solid fa-users fs-5"></i>' : (displayName.charAt(0).toUpperCase() || '?');
+
+        const crmPill = document.getElementById('activeChatCrmPill');
+        if (crmLinked) {
+            crmPill.classList.remove('d-none');
+        } else {
+            crmPill.classList.add('d-none');
+        }
+
+        renderChatsList();
+        loadActiveChatMessages(true);
+
+        // Auto mark as read on WhatsApp
+        try {
+            fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(chatId)}/messages/?mark_read=1`);
+        } catch (_) {}
+    }
+
+    // ── 4. Load Active Chat Messages ──
+    let isFetchingMessages = false;
+    async function loadActiveChatMessages(showSpinner = false) {
+        if (!currentChatId || isFetchingMessages) return;
+
+        const refreshIcon = document.getElementById('refreshMsgIcon');
+        if (showSpinner && refreshIcon) refreshIcon.classList.add('fa-spin');
+
+        const stream = document.getElementById('messagesStream');
+        if (showSpinner && stream.children.length === 0) {
+            stream.innerHTML = '<div class="text-center py-5 text-muted small"><div class="spinner-border spinner-border-sm text-success me-2"></div>Loading messages...</div>';
+        }
+
+        isFetchingMessages = true;
+        try {
+            const res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(currentChatId)}/messages/?limit=60`);
+            const data = await res.json();
+
+            if (data.ok && Array.isArray(data.messages)) {
+                renderMessagesStream(data.messages);
+            }
+        } catch (err) {
+            console.warn('Failed to load messages:', err);
+        } finally {
+            isFetchingMessages = false;
+            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+        }
+    }
+
+    function renderMessagesStream(messages) {
+        const stream = document.getElementById('messagesStream');
+        const isNearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120;
+
+        if (messages.length === 0) {
+            stream.innerHTML = '<div class="text-center py-5 text-muted small">No conversation messages yet. Send a greeting to start!</div>';
+            return;
+        }
+
+        let html = '';
+        messages.forEach(msg => {
+            const fromMe = Boolean(msg.fromMe);
+            const rowClass = fromMe ? 'from-me' : 'from-them';
+            const timeStr = formatMessageTime(msg.timestamp);
+
+            let ackIcon = '';
+            if (fromMe) {
+                const ack = msg.ack ?? 0;
+                if (ack >= 3) {
+                    ackIcon = '<i class="fa-solid fa-check-double read ms-1" title="Read"></i>';
+                } else if (ack >= 2) {
+                    ackIcon = '<i class="fa-solid fa-check-double ms-1" title="Delivered"></i>';
+                } else if (ack === 1) {
+                    ackIcon = '<i class="fa-solid fa-check ms-1" title="Sent"></i>';
+                } else {
+                    ackIcon = '<i class="fa-regular fa-clock ms-1 text-muted" title="Pending"></i>';
+                }
+            }
+
+            // Convert raw message text with auto-links
+            const bodyWithLinks = linkify(escapeHtml(msg.body || ''));
+
+            html += `
+                <div class="wa-bubble-row ${rowClass}">
+                    <div class="wa-bubble">
+                        <div class="wa-bubble-text">${bodyWithLinks}</div>
+                        <div class="wa-bubble-meta">
+                            <span>${timeStr}</span>
+                            ${ackIcon}
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+
+        stream.innerHTML = html;
+
+        // Auto scroll to latest if user was near bottom or on initial load
+        if (isNearBottom || stream.dataset.initialScrolled !== 'true') {
+            stream.scrollTop = stream.scrollHeight;
+            stream.dataset.initialScrolled = 'true';
+        }
+    }
+
+    // ── 5. Send Message ──
+    async function sendMessage() {
+        const input = document.getElementById('messageTextInput');
+        const text = (input.value || '').trim();
+        if (!text || !currentChatId) return;
+
+        const sendBtn = document.getElementById('sendBtn');
+        const sendIcon = document.getElementById('sendIcon');
+
+        sendBtn.disabled = true;
+        sendIcon.className = 'fa-solid fa-spinner fa-spin';
+
+        try {
+            const csrfToken = document.getElementById('waCsrfToken')?.value || getCookie('csrftoken') || '';
+            const res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(currentChatId)}/send/`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken
+                },
+                body: JSON.stringify({ message: text, phone: currentChatPhone || '' })
+            });
+
+            let data = null;
+            try {
+                data = await res.json();
+            } catch (_) {
+                const textResp = await res.text();
+                throw new Error(textResp ? textResp.substring(0, 150) : `HTTP ${res.status}`);
+            }
+
+            if (data && data.ok) {
+                input.value = '';
+                input.style.height = 'auto';
+                loadActiveChatMessages(false);
+                loadChatsList(false);
+            } else {
+                alert('Message not sent: ' + cleanUiError(data?.error || data?.message));
+            }
+        } catch (err) {
+            alert('Send error: ' + cleanUiError(err));
+        } finally {
+            sendBtn.disabled = false;
+            sendIcon.className = 'fa-solid fa-paper-plane';
+        }
+    }
+
+    // Quick replies helper
+    function insertQuickReply(text) {
+        const input = document.getElementById('messageTextInput');
+        input.value = text;
+        input.focus();
+    }
+
+    // ── Input & Key Handlers ──
+    function setupInputHandlers() {
+        const input = document.getElementById('messageTextInput');
+        if (!input) return;
+
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+
+        // Auto-expand input height
+        input.addEventListener('input', () => {
+            input.style.height = 'auto';
+            input.style.height = Math.min(input.scrollHeight, 100) + 'px';
+        });
+    }
+
+    // Helpers
+    function formatChatTimestamp(ts) {
+        if (!ts) return '';
+        const date = new Date(ts);
+        const now = new Date();
+        if (date.toDateString() === now.toDateString()) {
+            return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+        return date.toLocaleDateString([], { day: '2-digit', month: '2-digit' });
+    }
+
+    function formatMessageTime(ts) {
+        if (!ts) return '';
+        const date = new Date(ts);
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function escapeHtml(text) {
+        return (text || '').replace(/[&<>"']/g, function(m) {
+            return {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            }[m];
+        });
+    }
+
+    function linkify(text) {
+        const urlPattern = /(\b(https?|ftp):\/\/[-A-Z0-9+&@#\/%?=~_|!:,.;]*[-A-Z0-9+&@#\/%=~_|])/gim;
+        return text.replace(urlPattern, '<a href="$1" target="_blank" rel="noopener" class="text-decoration-underline text-success">$1</a>');
+    }
+
+    function getStatusBadge(status, label) {
+        let cls = 'bg-secondary';
+        if (['UNDER_INSPECTION', 'IN_PROGRESS'].includes(status)) cls = 'bg-primary';
+        else if (status === 'COMPLETED') cls = 'bg-success';
+        else if (status === 'SPECIALIZED_SERVICE') cls = 'bg-info text-dark';
+        else if (status === 'WAITING_FOR_PARTS') cls = 'bg-warning text-dark';
+        return `<span class="badge ${cls}" style="font-size: 0.68rem;">${escapeHtml(label || status)}</span>`;
+    }
+
+    function getCookie(name) {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+            const cookies = document.cookie.split(';');
+            for (let i = 0; i < cookies.length; i++) {
+                const cookie = cookies[i].trim();
+                if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    }
+</script>
+{% endblock %}

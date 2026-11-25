@@ -1,0 +1,608 @@
+import datetime
+from decimal import Decimal
+from django.db import models
+from django.contrib.auth.models import User
+from django.urls import reverse
+from django.utils import timezone
+
+
+class CRMLeadCategory(models.Model):
+    """
+    Configurable product/service categories (e.g. CCTV, Custom PC, Laptops, Networking, Solar, etc.)
+    Admin can create, rename, set color, reorder, or deactivate categories.
+    """
+    company = models.ForeignKey(
+        'job_tickets.CompanyProfile',
+        on_delete=models.CASCADE,
+        related_name='crm_categories'
+    )
+    code = models.CharField(max_length=64, db_index=True)
+    name = models.CharField(max_length=120)
+    color = models.CharField(max_length=32, default='#2563eb')
+    display_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    is_system = models.BooleanField(default=False)
+    fields_schema = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['display_order', 'id']
+        unique_together = ('company', 'code')
+
+    def __str__(self):
+        return self.name
+
+
+class CRMPipelineStage(models.Model):
+    """
+    Configurable pipeline stages (e.g. New Lead, Survey, Quotation, In Progress, Won, Lost)
+    Admin can add new stages, re-order workflow, set closure flags (won/lost), change colors.
+    """
+    company = models.ForeignKey(
+        'job_tickets.CompanyProfile',
+        on_delete=models.CASCADE,
+        related_name='crm_stages'
+    )
+    code = models.CharField(max_length=64, db_index=True)
+    name = models.CharField(max_length=120)
+    color = models.CharField(max_length=32, default='#0284c7')
+    display_order = models.PositiveIntegerField(default=0)
+    is_won_stage = models.BooleanField(default=False)
+    is_lost_stage = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    is_system = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['display_order', 'id']
+        unique_together = ('company', 'code')
+
+    def __str__(self):
+        return self.name
+
+
+def get_or_create_default_crm_categories(company):
+    """Ensure standard base categories exist for the company."""
+    cctv_schema = [
+        {"key": "premises_type", "label": "Premises Type", "type": "select", "options": ["Residential (House/Villa)", "Retail Shop / Store", "Commercial Office", "Warehouse / Factory", "Apartment Complex"], "default": "Residential (House/Villa)"},
+        {"key": "camera_tech", "label": "Technology", "type": "select", "options": ["HD Analog (AHD/TVI)", "IP PoE (Network)", "WiFi / 4G Wireless"], "default": "HD Analog (AHD/TVI)"},
+        {"key": "camera_count", "label": "Total Cameras", "type": "number", "default": 4},
+        {"key": "dome_count", "label": "Indoor Dome", "type": "number", "default": 2},
+        {"key": "bullet_count", "label": "Outdoor Bullet", "type": "number", "default": 2},
+        {"key": "storage_hdd", "label": "Storage Capacity", "type": "select", "options": ["1TB (7-15 Days)", "2TB (15-30 Days)", "4TB (30-60 Days)", "6TB+ Extended"], "default": "1TB (7-15 Days)"},
+        {"key": "cable_meters", "label": "Est. Cable (Meters)", "type": "number", "default": 90},
+        {"key": "rack_needed", "label": "DVR Wall Rack Needed", "type": "boolean", "default": True},
+        {"key": "internet_available", "label": "Internet / Mobile View", "type": "boolean", "default": True},
+    ]
+    pc_schema = [
+        {"key": "purpose", "label": "Usage / Purpose", "type": "select", "options": ["Gaming & Streaming", "Video Editing & Animation", "Coding & AI Development", "Office & Accounting", "CAD & 3D Modeling"], "default": "Gaming & Streaming"},
+        {"key": "target_budget", "label": "Target Budget (₹)", "type": "text", "default": ""},
+        {"key": "processor", "label": "Processor (CPU)", "type": "text", "default": ""},
+        {"key": "ram", "label": "RAM Capacity", "type": "select", "options": ["16GB DDR4/DDR5", "32GB DDR5", "8GB DDR4", "64GB Pro"], "default": "16GB DDR4/DDR5"},
+        {"key": "storage_primary", "label": "Primary Storage", "type": "select", "options": ["512GB NVMe SSD", "1TB NVMe SSD", "256GB NVMe SSD", "2TB NVMe SSD"], "default": "512GB NVMe SSD"},
+        {"key": "gpu", "label": "Graphics Card (GPU)", "type": "text", "default": ""},
+    ]
+    laptop_schema = [
+        {"key": "condition", "label": "Condition", "type": "select", "options": ["Certified Refurbished / Used", "Brand New (Box Pack)"], "default": "Certified Refurbished / Used"},
+        {"key": "purpose", "label": "Usage / Purpose", "type": "text", "default": ""},
+        {"key": "preferred_brands", "label": "Preferred Brand(s)", "type": "text", "default": ""},
+        {"key": "screen_size", "label": "Screen Size", "type": "select", "options": ["14 Inch", "15.6 Inch", "13.3 Inch Ultrabook", "16+ Inch Creator"], "default": "14 Inch"},
+    ]
+    networking_schema = [
+        {"key": "network_type", "label": "Network Setup", "type": "select", "options": ["Office WiFi & LAN", "Multi-floor Access Points", "Warehouse Mesh WiFi", "Home Structured Cabling"], "default": "Office WiFi & LAN"},
+        {"key": "nodes_count", "label": "Number of Nodes / Drops", "type": "number", "default": 1},
+        {"key": "router_switch", "label": "Switch / Router Requirement", "type": "text", "default": ""},
+        {"key": "cable_requirement", "label": "Cable Type", "type": "select", "options": ["Cat6 UTP", "Cat6A Shielded", "Fiber Optic", "Outdoor Cat6"], "default": "Cat6 UTP"},
+    ]
+
+    defaults = [
+        ('cctv', 'CCTV & Security', '#2563eb', 1, True, cctv_schema),
+        ('custom_pc', 'Custom Assembled PC', '#7c3aed', 2, True, pc_schema),
+        ('laptop', 'Laptops & Desktops', '#0284c7', 3, True, laptop_schema),
+        ('networking', 'Networking & Wi-Fi', '#059669', 4, False, networking_schema),
+        ('general', 'General Sales', '#64748b', 5, False, []),
+    ]
+    categories = []
+    for code, name, color, order, is_sys, schema in defaults:
+        cat, created = CRMLeadCategory.objects.get_or_create(
+            company=company,
+            code=code,
+            defaults={
+                'name': name,
+                'color': color,
+                'display_order': order,
+                'is_system': is_sys,
+                'is_active': True,
+                'fields_schema': schema,
+            }
+        )
+        if not created and not cat.fields_schema and schema:
+            cat.fields_schema = schema
+            cat.save(update_fields=['fields_schema'])
+        categories.append(cat)
+    return categories
+
+
+def get_or_create_default_crm_stages(company):
+    """Ensure standard 6-stage sales pipeline exists for the company."""
+    defaults = [
+        ('new', 'New Lead', '#0284c7', 1, False, False, True),
+        ('requirements', 'Requirements / Survey', '#d97706', 2, False, False, True),
+        ('quote_sent', 'Quotation Sent', '#7c3aed', 3, False, False, True),
+        ('in_progress', 'In Progress / Installation', '#c026d3', 4, False, False, True),
+        ('won', 'Won / Completed', '#16a34a', 5, True, False, True),
+        ('lost', 'Lost / Dropped', '#dc2626', 6, False, True, True),
+    ]
+    stages = []
+    for code, name, color, order, is_won, is_lost, is_sys in defaults:
+        stg, _ = CRMPipelineStage.objects.get_or_create(
+            company=company,
+            code=code,
+            defaults={
+                'name': name,
+                'color': color,
+                'display_order': order,
+                'is_won_stage': is_won,
+                'is_lost_stage': is_lost,
+                'is_system': is_sys,
+                'is_active': True,
+            }
+        )
+        stages.append(stg)
+    return stages
+
+
+class SalesLead(models.Model):
+    class Category(models.TextChoices):
+        CCTV = 'cctv', 'CCTV & Security'
+        CUSTOM_PC = 'custom_pc', 'Custom Assembled PC'
+        LAPTOP = 'laptop', 'Laptops & Desktops'
+        NETWORKING = 'networking', 'Networking & Wi-Fi'
+        GENERAL = 'general', 'General Sales'
+
+    class Stage(models.TextChoices):
+        NEW = 'new', 'New Lead'
+        REQUIREMENTS = 'requirements', 'Requirements / Survey'
+        QUOTE_SENT = 'quote_sent', 'Quotation Sent'
+        IN_PROGRESS = 'in_progress', 'In Progress / Installation'
+        WON = 'won', 'Won / Completed'
+        LOST = 'lost', 'Lost / Dropped'
+
+    class Priority(models.TextChoices):
+        HOT = 'hot', 'High'
+        WARM = 'warm', 'Medium'
+        COLD = 'cold', 'Low'
+
+    company = models.ForeignKey(
+        'job_tickets.CompanyProfile',
+        on_delete=models.CASCADE,
+        related_name='sales_leads'
+    )
+    lead_code = models.CharField(max_length=32, unique=True, db_index=True)
+    title = models.CharField(max_length=200, help_text="Short summary of the inquiry")
+    category = models.CharField(
+        max_length=64,
+        blank=True,
+        default='',
+        db_index=True
+    )
+
+    # Linked directly to existing Client directory
+    client = models.ForeignKey(
+        'job_tickets.Client',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='sales_leads'
+    )
+    customer_name = models.CharField(max_length=150)
+    customer_phone = models.CharField(max_length=20, db_index=True)
+    customer_email = models.EmailField(blank=True)
+    site_location = models.CharField(max_length=255, blank=True, help_text="Site address / location")
+
+    # Stage, Priority & Valuation
+    stage = models.CharField(
+        max_length=64,
+        default='new',
+        db_index=True
+    )
+    priority = models.CharField(
+        max_length=16,
+        choices=Priority.choices,
+        default=Priority.WARM
+    )
+    deal_value = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    next_follow_up = models.DateField(null=True, blank=True, db_index=True)
+
+    # Dynamic structured specifications for CCTV, Custom PC, Laptops, etc.
+    requirements_data = models.JSONField(default=dict, blank=True)
+
+    # Quotation Information (External quotation file upload or internal notes)
+    quotation_number = models.CharField(max_length=64, blank=True)
+    quotation_file = models.FileField(upload_to='crm_quotations/%Y/%m/', null=True, blank=True)
+    quotation_notes = models.TextField(blank=True)
+
+    # Closure Details
+    external_invoice_number = models.CharField(max_length=64, blank=True, help_text="e.g. Invoice #")
+    lost_reason = models.CharField(max_length=255, blank=True)
+
+    assigned_to = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='assigned_sales_leads'
+    )
+    created_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='created_sales_leads'
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    # Soft deletion & archive tracking
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    deleted_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='deleted_sales_leads'
+    )
+    deletion_reason = models.TextField(blank=True, help_text="Reason why the lead was deleted / archived")
+
+    # Lead Transfer & Handover State
+    transfer_to = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='received_lead_transfers'
+    )
+    transfer_status = models.CharField(
+        max_length=20,
+        blank=True,
+        default='',
+        choices=[
+            ('', 'No Transfer'),
+            ('pending', 'Pending Acceptance'),
+            ('accepted', 'Accepted'),
+            ('declined', 'Declined'),
+            ('cancelled', 'Cancelled / Revoked'),
+        ],
+        db_index=True
+    )
+    transfer_notes = models.TextField(blank=True, help_text="Handover notes from initiating staff")
+    transfer_requested_at = models.DateTimeField(null=True, blank=True)
+    transfer_requested_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='initiated_lead_transfers'
+    )
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.lead_code}] {self.customer_name} - {self.category_name}"
+
+    def save(self, *args, **kwargs):
+        if not self.lead_code:
+            now = timezone.now()
+            date_prefix = now.strftime('LD-%y%m%d')
+            count = SalesLead.objects.filter(lead_code__startswith=date_prefix).count() + 1
+            self.lead_code = f"{date_prefix}-{count:03d}"
+            while SalesLead.objects.filter(lead_code=self.lead_code).exists():
+                count += 1
+                self.lead_code = f"{date_prefix}-{count:03d}"
+        super().save(*args, **kwargs)
+
+    @property
+    def is_transfer_pending(self):
+        return self.transfer_status == 'pending' and self.transfer_to_id is not None
+
+    def can_user_edit(self, user):
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+        return self.assigned_to_id == user.id and not self.is_deleted
+
+    @property
+    def category_obj(self):
+        return CRMLeadCategory.objects.filter(company=self.company, code=self.category).first()
+
+    @property
+    def category_name(self):
+        cat = self.category_obj
+        if cat:
+            return cat.name
+        mapping = {
+            'cctv': 'CCTV & Security',
+            'custom_pc': 'Custom Assembled PC',
+            'laptop': 'Laptops & Desktops',
+            'networking': 'Networking & Wi-Fi',
+            'general': 'General Sales',
+        }
+        return mapping.get(self.category, self.category.replace('_', ' ').title())
+
+    @property
+    def category_color(self):
+        cat = self.category_obj
+        if cat and cat.color:
+            return cat.color
+        mapping = {
+            'cctv': '#2563eb',
+            'custom_pc': '#7c3aed',
+            'laptop': '#0284c7',
+            'networking': '#059669',
+            'general': '#64748b',
+        }
+        return mapping.get(self.category, '#64748b')
+
+    @property
+    def stage_obj(self):
+        return CRMPipelineStage.objects.filter(company=self.company, code=self.stage).first()
+
+    @property
+    def stage_name(self):
+        stg = self.stage_obj
+        if stg:
+            return stg.name
+        mapping = {
+            'new': 'New Lead',
+            'requirements': 'Requirements / Survey',
+            'quote_sent': 'Quotation Sent',
+            'in_progress': 'In Progress / Installation',
+            'won': 'Won / Completed',
+            'lost': 'Lost / Dropped',
+        }
+        return mapping.get(self.stage, self.stage.replace('_', ' ').title())
+
+    @property
+    def stage_color(self):
+        stg = self.stage_obj
+        if stg and stg.color:
+            return stg.color
+        mapping = {
+            'new': '#0284c7',
+            'requirements': '#d97706',
+            'quote_sent': '#7c3aed',
+            'in_progress': '#c026d3',
+            'won': '#16a34a',
+            'lost': '#dc2626',
+        }
+        return mapping.get(self.stage, '#64748b')
+
+    @property
+    def is_closed_won(self):
+        stg = self.stage_obj
+        if stg:
+            return stg.is_won_stage
+        return self.stage == 'won'
+
+    @property
+    def is_closed_lost(self):
+        stg = self.stage_obj
+        if stg:
+            return stg.is_lost_stage
+        return self.stage == 'lost'
+
+    @property
+    def is_closed(self):
+        return self.is_closed_won or self.is_closed_lost
+
+    @property
+    def is_overdue(self):
+        if self.next_follow_up and not self.is_closed:
+            return self.next_follow_up < timezone.now().date()
+        return False
+
+    @property
+    def overdue_days(self):
+        if self.is_overdue and self.next_follow_up:
+            return (timezone.now().date() - self.next_follow_up).days
+        return 0
+
+    @property
+    def is_due_today(self):
+        if self.next_follow_up and not self.is_closed:
+            return self.next_follow_up == timezone.now().date()
+        return False
+
+    @property
+    def total_paid(self):
+        """Sum of all recorded installment payments."""
+        return sum((p.amount for p in self.payments.all()), Decimal('0.00'))
+
+    @property
+    def balance_amount(self):
+        """Remaining balance due from customer."""
+        deal = self.deal_value or Decimal('0.00')
+        return max(Decimal('0.00'), deal - self.total_paid)
+
+    @property
+    def payment_status(self):
+        """
+        Status identifier:
+        - 'unpaid': 0 paid
+        - 'partial': > 0 and < deal_value
+        - 'paid': >= deal_value and deal_value > 0
+        - 'overpaid': total_paid > deal_value
+        """
+        paid = self.total_paid
+        deal = self.deal_value or Decimal('0.00')
+        if deal <= Decimal('0.00') and paid <= Decimal('0.00'):
+            return 'unpaid'
+        if paid <= Decimal('0.00'):
+            return 'unpaid'
+        if paid < deal:
+            return 'partial'
+        if paid == deal:
+            return 'paid'
+        return 'overpaid'
+
+    @property
+    def payment_progress_pct(self):
+        """Percentage of deal value collected (0 to 100)."""
+        deal = self.deal_value or Decimal('0.00')
+        if deal <= Decimal('0.00'):
+            return 100 if self.total_paid > Decimal('0.00') else 0
+        return min(100, int(round((self.total_paid / deal) * 100)))
+
+
+class LeadActivityLog(models.Model):
+    lead = models.ForeignKey(SalesLead, on_delete=models.CASCADE, related_name='activity_logs')
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    action_type = models.CharField(max_length=32, default='note')  # note, stage_change, quote_uploaded, created
+    note = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.lead.lead_code} - {self.action_type} - {self.created_at.strftime('%d %b %H:%M')}"
+
+
+class LeadStickyNote(models.Model):
+    COLOR_CHOICES = (
+        ('yellow', 'Classic Yellow'),
+        ('green', 'Mint Green'),
+        ('pink', 'Pastel Pink'),
+        ('blue', 'Sky Blue'),
+        ('purple', 'Lilac Purple'),
+        ('dark', 'Charcoal Dark'),
+    )
+
+    lead = models.ForeignKey(SalesLead, on_delete=models.CASCADE, related_name='sticky_notes')
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    color = models.CharField(max_length=20, choices=COLOR_CHOICES, default='yellow')
+    content = models.TextField(blank=True, help_text="Rich HTML / text content of the note")
+    checklist_data = models.JSONField(default=list, blank=True, help_text="List of sub-items [{'text': str, 'done': bool}]")
+    is_pinned = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-is_pinned', '-updated_at', '-id']
+
+    def __str__(self):
+        return f"Sticky Note #{self.id} for {self.lead.lead_code} ({self.color})"
+
+
+class LeadPayment(models.Model):
+    PAYMENT_METHOD_CASH = 'cash'
+    PAYMENT_METHOD_UPI = 'upi'
+    PAYMENT_METHOD_BANK = 'bank_transfer'
+    PAYMENT_METHOD_CHEQUE = 'cheque'
+    PAYMENT_METHOD_CARD = 'card'
+
+    METHOD_CHOICES = [
+        (PAYMENT_METHOD_CASH, 'Cash'),
+        (PAYMENT_METHOD_UPI, 'UPI / GPay / PhonePe'),
+        (PAYMENT_METHOD_BANK, 'Bank Transfer / NEFT / IMPS'),
+        (PAYMENT_METHOD_CHEQUE, 'Cheque'),
+        (PAYMENT_METHOD_CARD, 'Debit / Credit Card'),
+    ]
+
+    lead = models.ForeignKey(
+        SalesLead,
+        on_delete=models.CASCADE,
+        related_name='payments'
+    )
+    payment_code = models.CharField(max_length=32, unique=True, db_index=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    payment_date = models.DateField(default=timezone.localdate, db_index=True)
+    payment_method = models.CharField(
+        max_length=20,
+        choices=METHOD_CHOICES,
+        default=PAYMENT_METHOD_UPI
+    )
+    financial_account = models.ForeignKey(
+        'job_tickets.FinancialAccount',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='crm_lead_payments',
+        help_text="Cash Drawer or Bank Account credited"
+    )
+    account_transaction = models.ForeignKey(
+        'job_tickets.AccountTransaction',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='crm_lead_payment_records',
+        help_text="Linked deposit transaction in financial account"
+    )
+    reference_no = models.CharField(max_length=100, blank=True, help_text="Transaction UTR / Cheque # / Ref")
+    notes = models.TextField(blank=True, help_text="e.g. 50% advance for CCTV installation")
+    receipt_file = models.FileField(upload_to='crm_payment_receipts/%Y/%m/', null=True, blank=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-payment_date', '-id']
+
+    def __str__(self):
+        return f"[{self.payment_code}] Rs.{self.amount} for {self.lead.lead_code} ({self.get_payment_method_display()})"
+
+    def save(self, *args, **kwargs):
+        if not self.payment_code:
+            now = timezone.now()
+            date_prefix = now.strftime('PAY-%y%m%d')
+            count = LeadPayment.objects.filter(payment_code__startswith=date_prefix).count() + 1
+            self.payment_code = f"{date_prefix}-{count:03d}"
+            while LeadPayment.objects.filter(payment_code=self.payment_code).exists():
+                count += 1
+                self.payment_code = f"{date_prefix}-{count:03d}"
+        super().save(*args, **kwargs)
+
+
+class LeadCameraAnglePhoto(models.Model):
+    """
+    Site survey and coverage photo for a specific CCTV camera angle.
+    Used strictly when SalesLead category is 'cctv'.
+    """
+    lead = models.ForeignKey(
+        SalesLead,
+        on_delete=models.CASCADE,
+        related_name='camera_photos'
+    )
+    camera_label = models.CharField(
+        max_length=120,
+        help_text="e.g. Camera 1: Main Entrance, Front Gate, Cash Counter"
+    )
+    coverage_notes = models.TextField(
+        blank=True,
+        help_text="Field of view, blind spots, lens specifications, mounting height, or night vision notes"
+    )
+    image = models.ImageField(upload_to='crm_camera_photos/%Y/%m/', blank=True, null=True)
+    image_name = models.CharField(max_length=255, blank=True)
+    image_content_type = models.CharField(max_length=100, blank=True)
+    image_data = models.BinaryField(blank=True, null=True)
+    uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f"{self.lead.lead_code} - {self.camera_label}"
+
+    @property
+    def photo_url(self):
+        if self.image_data:
+            return reverse('crm_lead_camera_photo_file', args=[self.lead_id, self.id])
+        if self.image:
+            return self.image.url
+        return ''
+
+

@@ -303,45 +303,85 @@
         <div class="col-xl-5 col-lg-5">
             <div class="card mb-3 shadow-sm border-0" style="border: 1px solid #dbe5f2 !important;">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <span><i class="fas fa-tasks text-primary me-1"></i> Update Status & Inspection</span>
+                    <span><i class="fas fa-tasks text-primary me-1"></i> Status & Inspection</span>
                 </div>
                 <div class="card-body">
                     {% if not can_change_status %}
-                        <div class="alert alert-warning">
-                            <i class="fas fa-exclamation-triangle"></i>
-                            <strong>Status Locked</strong><br>
-                            This job is with vendor for specialized service. Status cannot be changed until it is returned.
+                        <div class="alert alert-warning py-2 px-3 mb-3 small">
+                            <i class="fas fa-lock me-1"></i>
+                            <strong>Status Locked:</strong>
+                            {% if job.status == 'Specialized Service' %}
+                            This job is currently with vendor for specialized service. Status cannot be changed until it is returned.
+                            {% elif is_closed or job.status == 'Closed' %}
+                            This job is closed and billed.
+                            {% elif job.status == 'Completed' %}
+                            This job is marked as Completed.
+                            {% else %}
+                            Status transitions are locked.
+                            {% endif %}
                         </div>
                     {% endif %}
-                    {% if can_change_status and not is_closed and job.status != 'Closed' %}
-                    <div class="d-flex flex-wrap gap-2 align-items-center mb-3 p-2 bg-light rounded border">
-                        <span class="small fw-bold text-muted me-1"><i class="fas fa-bolt text-warning me-1"></i>Quick Actions:</span>
-                        {% if job.status == 'Pending' %}
-                            <button type="button" class="btn btn-sm btn-outline-info quick-status-trigger" data-target-status="Under Inspection">
-                                <i class="fas fa-search me-1"></i> Start Inspection
-                            </button>
-                        {% elif job.status == 'Under Inspection' %}
-                            <button type="button" class="btn btn-sm btn-outline-primary quick-status-trigger" data-target-status="Repairing">
-                                <i class="fas fa-tools me-1"></i> Start Repairing
-                            </button>
-                        {% elif job.status == 'Repairing' %}
-                            <button type="button" class="btn btn-sm btn-outline-success quick-status-trigger" data-target-status="Completed">
-                                <i class="fas fa-check-circle me-1"></i> Mark Completed
-                            </button>
-                        {% endif %}
-                        {% if job.status != 'Under Inspection' and job.status != 'Completed' %}
-                            <button type="button" class="btn btn-sm btn-outline-secondary quick-status-trigger" data-target-status="Under Inspection">
-                                <i class="fas fa-undo me-1"></i> Set Under Inspection
-                            </button>
-                        {% endif %}
-                        {% if job.status not in 'Completed,Ready for Pickup,Closed' and job.status != 'Specialized Service' %}
-                            <form method="post" action="{% url 'request_specialized_service' job.job_code %}" class="d-inline m-0">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-sm btn-outline-warning text-dark" onclick="return confirm('Send this job for Specialized Service?')">
-                                    <i class="fas fa-share-square me-1"></i> Specialized Service
+
+                    {% if not is_closed and job.status != 'Closed' and can_change_status %}
+                    <!-- Status Actions Bar (Direct buttons only, no dropdown, no extra title) -->
+                    <div class="mb-3 p-2 bg-light rounded border">
+                        <div class="d-flex flex-wrap gap-2 align-items-center" id="tech-status-actions-bar">
+                            <!-- Under Inspection -->
+                            {% if job.status == 'Under Inspection' %}
+                                <button type="button" class="btn btn-sm btn-info text-white active fw-bold disabled" style="cursor: default;" disabled>
+                                    <i class="fas fa-search me-1"></i> Under Inspection <i class="fas fa-check ms-1"></i>
                                 </button>
-                            </form>
-                        {% endif %}
+                            {% else %}
+                                <button type="button" class="btn btn-sm btn-outline-info tech-status-btn" data-target-status="Under Inspection">
+                                    <i class="fas fa-search me-1"></i> Under Inspection
+                                </button>
+                            {% endif %}
+
+                            <!-- Repairing -->
+                            {% if job.status == 'Repairing' %}
+                                <button type="button" class="btn btn-sm btn-primary active fw-bold disabled" style="cursor: default;" disabled>
+                                    <i class="fas fa-tools me-1"></i> Repairing <i class="fas fa-check ms-1"></i>
+                                </button>
+                            {% else %}
+                                <button type="button" class="btn btn-sm btn-outline-primary tech-status-btn" data-target-status="Repairing">
+                                    <i class="fas fa-tools me-1"></i> Repairing
+                                </button>
+                            {% endif %}
+
+                            <!-- Specialized Service -->
+                            {% if job.status == 'Specialized Service' %}
+                                <button type="button" class="btn btn-sm btn-warning text-dark active fw-bold disabled" style="cursor: default;" disabled>
+                                    <i class="fas fa-truck-loading me-1"></i> Specialized Service <i class="fas fa-check ms-1"></i>
+                                </button>
+                            {% elif job.status not in 'Completed,Ready for Pickup,Closed' %}
+                                <button type="button" class="btn btn-sm btn-outline-warning text-dark" data-bs-toggle="modal" data-bs-target="#specializedServiceConfirmModal">
+                                    <i class="fas fa-truck-loading me-1"></i> Specialized Service
+                                </button>
+                            {% endif %}
+
+                            <!-- Mark Completed -->
+                            {% if job.status == 'Completed' %}
+                                <button type="button" class="btn btn-sm btn-success active fw-bold disabled" style="cursor: default;" disabled>
+                                    <i class="fas fa-check-circle me-1"></i> Completed <i class="fas fa-check ms-1"></i>
+                                </button>
+                            {% else %}
+                                <button type="button" class="btn btn-sm btn-outline-success tech-status-btn" data-target-status="Completed">
+                                    <i class="fas fa-check-circle me-1"></i> Mark Completed
+                                </button>
+                            {% endif %}
+
+                            <!-- Mark Returned -->
+                            {% if job.status == 'Returned' %}
+                                <button type="button" class="btn btn-sm btn-danger active fw-bold disabled" style="cursor: default;" disabled>
+                                    <i class="fas fa-undo-alt me-1"></i> Returned <i class="fas fa-check ms-1"></i>
+                                </button>
+                            {% elif job.status not in 'Completed,Ready for Pickup,Closed' %}
+                                <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#markReturnedConfirmModal">
+                                    <i class="fas fa-undo-alt me-1"></i> Mark Returned
+                                </button>
+                            {% endif %}
+                        </div>
+                        <div id="tech-status-action-msg" class="mt-2 small" style="display:none;"></div>
                     </div>
                     {% endif %}
 
@@ -350,123 +390,128 @@
                         <i class="fas fa-lock text-secondary"></i>
                         <span>This job is <strong>Closed</strong>. Status transitions, notes, and checklist updates are locked.</span>
                     </div>
-                    {% if job.technician_notes %}
-                    <div class="mb-3 p-2.5 bg-light rounded border">
-                        <span class="small fw-bold text-muted d-block mb-1"><i class="fas fa-clipboard-list me-1"></i>Technician Notes:</span>
-                        <div class="small text-dark" style="white-space: pre-wrap;">{{ job.technician_notes }}</div>
-                    </div>
                     {% endif %}
-                    {% else %}
-                    <form method="post" id="update-status-form">
-                        {% csrf_token %}
-                        <input type="hidden" name="action" value="update_status">
 
-                        <div class="mb-3">
-                            <label for="status" class="form-label fw-bold small text-muted">Change Status</label>
-                            <select name="status" id="id_status" class="form-select form-select-sm" {% if not can_change_status %}disabled{% endif %}>
-                                {% for value, label in status_choices %}
-                                    <option value="{{ value }}" {% if value == job.status %}selected{% endif %}>{{ label }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-
-                        <div class="mb-3">
-                            <label for="technician_notes" class="form-label fw-bold small text-muted">Technician Notes</label>
-                            <textarea name="technician_notes" id="technician_notes" class="form-control form-control-sm" rows="3" placeholder="Add internal notes about fault diagnosis or repairs...">{{ job.technician_notes }}</textarea>
-                        </div>
-
-                        {% if checklist_schema %}
-                            <div class="checklist-wrap p-3 mb-3">
-                                <h6 class="mb-1 fw-bold text-dark">{{ checklist_title|default:"Device Checklist" }}</h6>
-                                {% if checklist_notes %}
-                                    <p class="section-note mb-2 small">{{ checklist_notes }}</p>
-                                {% endif %}
-
-                                <p class="section-note mb-2 small text-muted">
-                                    {% if checklist_required_for_completion %}
-                                    Complete all required fields before marking <strong>Completed</strong>.
-                                    {% else %}
-                                    Checklist is optional for this job.
-                                    {% endif %}
-                                </p>
-
-                                <div class="row g-2">
-                                    {% for field in checklist_schema %}
-                                        <div class="{% if field.type == 'textarea' %}col-12{% else %}col-md-6{% endif %}">
-                                            <label for="id_checklist_{{ field.key }}" class="form-label small mb-1">
-                                                {{ field.label }}{% if field.required %} <span class="text-danger">*</span>{% endif %}
-                                            </label>
-
-                                            {% if field.type == 'textarea' %}
-                                                <textarea
-                                                    id="id_checklist_{{ field.key }}"
-                                                    name="checklist_{{ field.key }}"
-                                                    class="form-control form-control-sm checklist-field"
-                                                    rows="2"
-                                                    placeholder="{{ field.placeholder }}"
-                                                    data-check-required="{% if field.required %}1{% else %}0{% endif %}"
-                                                    data-check-label="{{ field.label }}"
-                                                >{{ field.value }}</textarea>
-                                            {% elif field.type == 'select' %}
-                                                <select
-                                                    id="id_checklist_{{ field.key }}"
-                                                    name="checklist_{{ field.key }}"
-                                                    class="form-select form-select-sm checklist-field"
-                                                    data-check-required="{% if field.required %}1{% else %}0{% endif %}"
-                                                    data-check-label="{{ field.label }}"
-                                                >
-                                                    <option value="">-- Select --</option>
-                                                    {% for option in field.options %}
-                                                        <option value="{{ option }}" {% if option == field.value %}selected{% endif %}>{{ option }}</option>
-                                                    {% endfor %}
-                                                </select>
-                                            {% elif field.type == 'checkbox' %}
-                                                <div class="form-check">
-                                                    <input type="hidden" name="checklist_{{ field.key }}" value="0">
-                                                    <input
-                                                        type="checkbox"
-                                                        id="id_checklist_{{ field.key }}"
-                                                        name="checklist_{{ field.key }}"
-                                                        class="form-check-input checklist-field"
-                                                        value="1"
-                                                        {% if field.value == '1' %}checked{% endif %}
-                                                        data-check-required="{% if field.required %}1{% else %}0{% endif %}"
-                                                        data-check-label="{{ field.label }}"
-                                                    >
-                                                    <label class="form-check-label small" for="id_checklist_{{ field.key }}">
-                                                        Mark as verified
-                                                    </label>
-                                                </div>
-                                            {% else %}
-                                                <input
-                                                    type="{% if field.type == 'number' %}number{% else %}text{% endif %}"
-                                                    id="id_checklist_{{ field.key }}"
-                                                    name="checklist_{{ field.key }}"
-                                                    class="form-control form-control-sm checklist-field"
-                                                    value="{{ field.value }}"
-                                                    placeholder="{{ field.placeholder }}"
-                                                    {% if field.type == 'number' %}step="0.01"{% endif %}
-                                                    data-check-required="{% if field.required %}1{% else %}0{% endif %}"
-                                                    data-check-label="{{ field.label }}"
-                                                >
-                                            {% endif %}
-
-                                            {% if field.help_text %}
-                                                <div class="form-text small">{{ field.help_text }}</div>
-                                            {% endif %}
-                                        </div>
-                                    {% endfor %}
-                                </div>
+                    <!-- Technician Notes Section -->
+                    <div class="mb-3 p-3 bg-light rounded border">
+                        <label for="technician_notes" class="form-label fw-bold small text-muted mb-1">
+                            <i class="fas fa-clipboard-list me-1 text-primary"></i> Technician Notes
+                        </label>
+                        {% if is_closed or job.status == 'Closed' or not can_change_status %}
+                            <div class="small text-dark p-2 bg-white rounded border" style="white-space: pre-wrap;">{{ job.technician_notes|default:"No notes added." }}</div>
+                        {% else %}
+                            <textarea name="technician_notes" id="technician_notes" class="form-control form-control-sm mb-2" rows="3" placeholder="Add internal notes about fault diagnosis or repairs...">{{ job.technician_notes }}</textarea>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" id="save-tech-notes-btn" class="btn btn-primary btn-sm px-3">
+                                    <i class="fas fa-save me-1"></i> Save Notes
+                                </button>
+                                <span id="save-tech-notes-msg" class="small"></span>
                             </div>
                         {% endif %}
+                    </div>
 
-                        <div class="d-flex align-items-center gap-2">
-                            <button type="submit" class="btn btn-primary btn-sm px-3" id="update-status-btn" {% if not can_change_status %}disabled{% endif %}>
-                                <i class="fas fa-check-circle me-1"></i> {% if can_change_status %}Update Job{% else %}Status Locked{% endif %}
-                            </button>
-                            <span id="update-status-message" class="small"></span>
+                    <!-- Device Inspection Checklist Section -->
+                    {% if checklist_schema %}
+                    <div class="checklist-wrap p-3 mb-3 border rounded bg-white">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <h6 class="mb-0 fw-bold text-dark">{{ checklist_title|default:"Device Checklist" }}</h6>
+                            <span class="badge bg-secondary-subtle text-dark border small">Inspection</span>
                         </div>
-                    </form>
+                        {% if checklist_notes %}
+                            <p class="section-note mb-2 small text-muted">{{ checklist_notes }}</p>
+                        {% endif %}
+                        <p class="section-note mb-2 small text-muted">
+                            {% if checklist_required_for_completion %}
+                            Complete all required fields (<span class="text-danger">*</span>) before marking <strong>Completed</strong>.
+                            {% else %}
+                            Checklist is optional for this job.
+                            {% endif %}
+                        </p>
+
+                        <form id="tech-checklist-form" class="m-0">
+                            {% csrf_token %}
+                            <div class="row g-2 mb-3" id="tech-checklist-fields-wrap">
+                                {% for field in checklist_schema %}
+                                    <div class="{% if field.type == 'textarea' %}col-12{% else %}col-md-6{% endif %}">
+                                        <label for="id_checklist_{{ field.key }}" class="form-label small mb-1">
+                                            {{ field.label }}{% if field.required %} <span class="text-danger">*</span>{% endif %}
+                                        </label>
+
+                                        {% if field.type == 'textarea' %}
+                                            <textarea
+                                                id="id_checklist_{{ field.key }}"
+                                                name="checklist_{{ field.key }}"
+                                                class="form-control form-control-sm checklist-field"
+                                                rows="2"
+                                                placeholder="{{ field.placeholder }}"
+                                                data-check-required="{% if field.required %}1{% else %}0{% endif %}"
+                                                data-check-label="{{ field.label }}"
+                                                {% if is_closed or job.status == 'Closed' or not can_change_status %}disabled{% endif %}
+                                            >{{ field.value }}</textarea>
+                                        {% elif field.type == 'select' %}
+                                            <select
+                                                id="id_checklist_{{ field.key }}"
+                                                name="checklist_{{ field.key }}"
+                                                class="form-select form-select-sm checklist-field"
+                                                data-check-required="{% if field.required %}1{% else %}0{% endif %}"
+                                                data-check-label="{{ field.label }}"
+                                                {% if is_closed or job.status == 'Closed' or not can_change_status %}disabled{% endif %}
+                                            >
+                                                <option value="">-- Select --</option>
+                                                {% for option in field.options %}
+                                                    <option value="{{ option }}" {% if option == field.value %}selected{% endif %}>{{ option }}</option>
+                                                {% endfor %}
+                                            </select>
+                                        {% elif field.type == 'checkbox' %}
+                                            <div class="form-check">
+                                                <input type="hidden" name="checklist_{{ field.key }}" value="0">
+                                                <input
+                                                    type="checkbox"
+                                                    id="id_checklist_{{ field.key }}"
+                                                    name="checklist_{{ field.key }}"
+                                                    class="form-check-input checklist-field"
+                                                    value="1"
+                                                    {% if field.value == '1' %}checked{% endif %}
+                                                    data-check-required="{% if field.required %}1{% else %}0{% endif %}"
+                                                    data-check-label="{{ field.label }}"
+                                                    {% if is_closed or job.status == 'Closed' or not can_change_status %}disabled{% endif %}
+                                                >
+                                                <label class="form-check-label small" for="id_checklist_{{ field.key }}">
+                                                    Mark as verified
+                                                </label>
+                                            </div>
+                                        {% else %}
+                                            <input
+                                                type="{% if field.type == 'number' %}number{% else %}text{% endif %}"
+                                                id="id_checklist_{{ field.key }}"
+                                                name="checklist_{{ field.key }}"
+                                                class="form-control form-control-sm checklist-field"
+                                                value="{{ field.value }}"
+                                                placeholder="{{ field.placeholder }}"
+                                                {% if field.type == 'number' %}step="0.01"{% endif %}
+                                                data-check-required="{% if field.required %}1{% else %}0{% endif %}"
+                                                data-check-label="{{ field.label }}"
+                                                {% if is_closed or job.status == 'Closed' or not can_change_status %}disabled{% endif %}
+                                            >
+                                        {% endif %}
+
+                                        {% if field.help_text %}
+                                            <div class="form-text small">{{ field.help_text }}</div>
+                                        {% endif %}
+                                    </div>
+                                {% endfor %}
+                            </div>
+
+                            {% if not is_closed and job.status != 'Closed' and can_change_status %}
+                            <div class="d-flex align-items-center gap-2 pt-2 border-top">
+                                <button type="button" id="save-tech-checklist-btn" class="btn btn-outline-primary btn-sm px-3">
+                                    <i class="fas fa-save me-1"></i> Save Checklist
+                                </button>
+                                <span id="save-tech-checklist-msg" class="small"></span>
+                            </div>
+                            {% endif %}
+                        </form>
+                    </div>
                     {% endif %}
                 </div>
             </div>
@@ -490,7 +535,7 @@
                     <div class="card mb-3">
                         <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
                             <div class="d-flex align-items-center gap-2 small">
-                                <span class="badge bg-success"><i class="fas fa-check me-1"></i>Returned</span>
+                                <span class="badge bg-success"><i class="fas fa-check me-1"></i>Returned from Vendor</span>
                                 <span><strong>Vendor:</strong> {{ job.specialized_service.vendor.company_name }}</span>
                                 {% if job.specialized_service.vendor_bill_number %}
                                     <span class="text-muted ms-1">&bull; Bill:</span> <span class="font-monospace text-dark">{{ job.specialized_service.vendor_bill_number }}</span>
@@ -499,29 +544,6 @@
                                     <span class="text-muted ms-1">&bull; Date:</span> <span>{{ job.specialized_service.returned_date|date:"d M Y" }}</span>
                                 {% endif %}
                             </div>
-                            {% if job.status not in 'Completed,Ready for Pickup,Closed' %}
-                                <form method="post" action="{% url 'request_specialized_service' job.job_code %}" class="m-0">
-                                    {% csrf_token %}
-                                    <button type="submit" class="btn btn-sm btn-outline-warning text-dark" onclick="return confirm('Send this job for Specialized Service?')">
-                                        <i class="fas fa-share-square me-1"></i> Request Specialized Service
-                                    </button>
-                                </form>
-                            {% endif %}
-                        </div>
-                    </div>
-                {% elif job.status not in 'Completed,Ready for Pickup,Closed' %}
-                    <div class="card mb-3">
-                        <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
-                            <div class="small text-muted">
-                                <i class="fas fa-truck-loading me-1 text-secondary"></i>
-                                <strong>Specialized Service:</strong> Outsource this job to an external vendor.
-                            </div>
-                            <form method="post" action="{% url 'request_specialized_service' job.job_code %}" class="m-0">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-sm btn-outline-warning text-dark" onclick="return confirm('Send this job for Specialized Service?')">
-                                    <i class="fas fa-share-square me-1"></i> Request Specialized Service
-                                </button>
-                            </form>
                         </div>
                     </div>
                 {% endif %}
@@ -818,6 +840,102 @@
     </div>
 </div>
 
+<!-- Specialized Service Confirmation Modal -->
+<div class="modal fade" id="specializedServiceConfirmModal" tabindex="-1" aria-labelledby="specializedServiceConfirmModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content shadow border-0">
+            <form method="post" action="{% url 'request_specialized_service' job.job_code %}">
+                {% csrf_token %}
+                <div class="modal-header border-bottom">
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="rounded-circle bg-warning bg-opacity-10 d-inline-flex align-items-center justify-content-center text-warning" style="width: 38px; height: 38px;">
+                            <i class="fas fa-truck-loading fs-5"></i>
+                        </div>
+                        <div>
+                            <h5 class="modal-title fw-bold text-dark mb-0" id="specializedServiceConfirmModalLabel">Request Specialized Service?</h5>
+                            <span class="text-muted small">Outsource to specialized service partner</span>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="p-3 bg-light rounded-3 border mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="badge bg-primary fw-bold px-2 py-1">#{{ job.job_code }}</span>
+                            <span class="text-muted small fw-medium">{{ job.customer_name }}</span>
+                        </div>
+                        <div class="fw-bold text-dark text-truncate">{{ job.device_brand }} {{ job.device_model|default:job.device_type }}</div>
+                        {% if job.reported_fault %}
+                        <div class="small text-muted mt-2 pt-2 border-top">
+                            <span class="fw-semibold">Reported Issue:</span> {{ job.reported_fault|truncatechars:100 }}
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="alert alert-warning border-0 bg-warning bg-opacity-10 text-dark small mb-0">
+                        <div class="d-flex gap-2">
+                            <i class="fas fa-info-circle text-warning fs-5 flex-shrink-0 mt-1"></i>
+                            <div>
+                                <strong>External Service Partner:</strong> This device will be dispatched to an external specialized service partner for component-level service. The job status will update to <strong>Specialized Service</strong> until received back.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-top bg-light">
+                    <button type="button" class="btn btn-light border px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-warning text-dark fw-bold px-3 shadow-sm">
+                        <i class="fas fa-truck-loading me-1"></i> Send for Specialized Service
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Mark Returned Confirmation Modal -->
+<div class="modal fade" id="markReturnedConfirmModal" tabindex="-1" aria-labelledby="markReturnedConfirmModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content shadow border-0">
+            <div class="modal-header border-bottom">
+                <div class="d-flex align-items-center gap-2">
+                    <div class="rounded-circle bg-danger bg-opacity-10 d-inline-flex align-items-center justify-content-center text-danger" style="width: 38px; height: 38px;">
+                        <i class="fas fa-undo-alt fs-5"></i>
+                    </div>
+                    <div>
+                        <h5 class="modal-title fw-bold text-dark mb-0" id="markReturnedConfirmModalLabel">Mark Job as Returned?</h5>
+                        <span class="text-muted small">Return unrepaired or customer cancelled</span>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="p-3 bg-light rounded-3 border mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="badge bg-primary fw-bold px-2 py-1">#{{ job.job_code }}</span>
+                        <span class="text-muted small fw-medium">{{ job.customer_name }}</span>
+                    </div>
+                    <div class="fw-bold text-dark text-truncate">{{ job.device_brand }} {{ job.device_model|default:job.device_type }}</div>
+                </div>
+
+                <div class="alert alert-danger border-0 bg-danger bg-opacity-10 text-danger small mb-0">
+                    <div class="d-flex gap-2">
+                        <i class="fas fa-exclamation-triangle text-danger fs-5 flex-shrink-0 mt-1"></i>
+                        <div class="text-dark">
+                            <strong>Mark as Returned:</strong> This device will be marked as returned without repair or rejected by the customer. Further technician action on this ticket will be closed.
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-top bg-light">
+                <button type="button" class="btn btn-light border px-3" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger fw-bold px-3 shadow-sm" id="confirm-modal-returned-btn" data-bs-dismiss="modal">
+                    <i class="fas fa-undo-alt me-1"></i> Mark as Returned
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 {% endblock %}
 
 {% block extra_js %}
@@ -847,42 +965,136 @@
         showMessage('add-service-message', message || title || 'Action completed.', kind);
     }
 
-    // Handle Update Status & Notes form
-    const updateStatusForm = document.getElementById('update-status-form');
-    const statusSelect = document.getElementById('id_status');
+    // Handle Direct Status Action Buttons
+    function triggerStatusChange(targetStatus) {
+        const msgEl = document.getElementById('tech-status-action-msg');
+        if (msgEl) {
+            msgEl.style.display = 'none';
+            msgEl.className = 'mt-2 small';
+        }
 
-    if (updateStatusForm) {
-        updateStatusForm.addEventListener('submit', function(e) {
-            e.preventDefault();
+        if (targetStatus === 'Completed') {
+            const missingChecklist = [];
+            document.querySelectorAll('.checklist-field[data-check-required="1"]').forEach(field => {
+                const value = field.type === 'checkbox' ? (field.checked ? '1' : '') : (field.value || '').trim();
+                if (!value) {
+                    missingChecklist.push(field.dataset.checkLabel || field.name || 'Required field');
+                    field.classList.add('is-invalid');
+                } else {
+                    field.classList.remove('is-invalid');
+                }
+            });
+            if (missingChecklist.length > 0) {
+                const preview = missingChecklist.slice(0, 6).join(', ');
+                const suffix = missingChecklist.length > 6 ? '...' : '';
+                if (msgEl) {
+                    msgEl.style.display = 'block';
+                    msgEl.className = 'mt-2 small text-danger fw-bold';
+                    msgEl.innerHTML = `<i class="fas fa-exclamation-circle me-1"></i> Complete required checklist fields before marking Completed: ${preview}${suffix}`;
+                }
+                const checklistWrap = document.querySelector('.checklist-wrap');
+                if (checklistWrap) {
+                    checklistWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                return;
+            }
+        } else {
+            document.querySelectorAll('.checklist-field').forEach(field => field.classList.remove('is-invalid'));
+        }
 
-            const selectedStatus = statusSelect ? (statusSelect.value || '').trim() : '';
-            if (selectedStatus === 'Completed') {
-                const missingChecklist = [];
-                updateStatusForm.querySelectorAll('.checklist-field[data-check-required="1"]').forEach(field => {
-                    const value = field.type === 'checkbox' ? (field.checked ? '1' : '') : (field.value || '').trim();
-                    if (!value) {
-                        missingChecklist.push(field.dataset.checkLabel || field.name || 'Required field');
-                        field.classList.add('is-invalid');
-                    } else {
-                        field.classList.remove('is-invalid');
+        const formData = new FormData();
+        formData.append('action', 'update_status');
+        formData.append('status', targetStatus);
+
+        // Also include checklist answers if completed
+        if (targetStatus === 'Completed') {
+            const checklistForm = document.getElementById('tech-checklist-form');
+            if (checklistForm) {
+                const cData = new FormData(checklistForm);
+                for (let [k, v] of cData.entries()) {
+                    formData.append(k, v);
+                }
+            }
+        }
+
+        if (msgEl) {
+            msgEl.style.display = 'block';
+            msgEl.className = 'mt-2 small text-muted';
+            msgEl.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Updating status...';
+        }
+
+        fetch(window.location.href, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCsrf(),
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: formData
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.ok) {
+                if (data.redirect_url) {
+                    if (msgEl) {
+                        msgEl.className = 'mt-2 small text-success fw-bold';
+                        msgEl.innerHTML = '<i class="fas fa-check-circle me-1"></i> ' + (data.message || 'Job completed! Redirecting...');
                     }
-                });
-                if (missingChecklist.length > 0) {
-                    const preview = missingChecklist.slice(0, 6).join(', ');
-                    const suffix = missingChecklist.length > 6 ? '...' : '';
-                    showMessage('update-status-message', `Complete required checklist fields before marking completed: ${preview}${suffix}`, 'error');
+                    setTimeout(() => {
+                        window.location.href = data.redirect_url;
+                    }, 500);
                     return;
                 }
+                // Reload page to refresh active status buttons and state
+                window.location.reload();
             } else {
-                updateStatusForm.querySelectorAll('.checklist-field').forEach(field => field.classList.remove('is-invalid'));
+                if (msgEl) {
+                    msgEl.className = 'mt-2 small text-danger fw-bold';
+                    msgEl.innerHTML = '<i class="fas fa-exclamation-circle me-1"></i> ' + (data.message || 'Error updating status.');
+                }
             }
+        })
+        .catch(() => {
+            if (msgEl) {
+                msgEl.className = 'mt-2 small text-danger fw-bold';
+                msgEl.innerHTML = '<i class="fas fa-exclamation-circle me-1"></i> Network error. Please try again.';
+            }
+        });
+    }
 
-            const submitBtn = document.getElementById('update-status-btn');
-            const originalText = submitBtn.innerHTML;
-            submitBtn.disabled = true;
-            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Updating...';
+    document.querySelectorAll('.tech-status-btn').forEach(btn => {
+        btn.addEventListener('click', function(e) {
+            e.preventDefault();
+            const target = this.dataset.targetStatus;
+            if (target) {
+                triggerStatusChange(target);
+            }
+        });
+    });
 
-            const formData = new FormData(updateStatusForm);
+    const confirmReturnedBtn = document.getElementById('confirm-modal-returned-btn');
+    if (confirmReturnedBtn) {
+        confirmReturnedBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            triggerStatusChange('Returned');
+        });
+    }
+
+    // Handle Save Technician Notes
+    const saveNotesBtn = document.getElementById('save-tech-notes-btn');
+    if (saveNotesBtn) {
+        saveNotesBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            const notesInput = document.getElementById('technician_notes');
+            const msgEl = document.getElementById('save-tech-notes-msg');
+            const origHtml = saveNotesBtn.innerHTML;
+
+            saveNotesBtn.disabled = true;
+            saveNotesBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Saving...';
+            if (msgEl) msgEl.textContent = '';
+
+            const formData = new FormData();
+            formData.append('action', 'save_notes');
+            formData.append('technician_notes', notesInput ? notesInput.value : '');
 
             fetch(window.location.href, {
                 method: 'POST',
@@ -892,70 +1104,85 @@
                 },
                 body: formData
             })
-            .then(response => response.json())
+            .then(res => res.json())
             .then(data => {
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = originalText;
-
+                saveNotesBtn.disabled = false;
+                saveNotesBtn.innerHTML = origHtml;
                 if (data.ok) {
-                    showMessage('update-status-message', data.message || 'Updated successfully!', 'success');
-
-                    if (data.redirect_url) {
-                        setTimeout(() => {
-                            window.location.href = data.redirect_url;
-                        }, 500);
-                        return;
-                    }
-
-                    const headerBadge = document.getElementById('header-status-badge');
-                    if (headerBadge && data.status_display) {
-                        headerBadge.textContent = data.status_display;
-                        const s = data.status;
-                        headerBadge.className = 'badge fs-6 ' + (s === 'Completed' ? 'bg-success' : s === 'Repairing' ? 'bg-primary' : s === 'Under Inspection' ? 'bg-info text-dark' : s === 'Specialized Service' ? 'bg-warning text-dark' : 'bg-secondary');
-                    }
-
-                    const statusBadge = document.querySelector('.badge-status');
-                    if (statusBadge && data.status_display) {
-                        statusBadge.textContent = data.status_display;
+                    if (msgEl) {
+                        msgEl.className = 'small text-success fw-bold';
+                        msgEl.textContent = '✅ Notes saved successfully.';
+                        setTimeout(() => { msgEl.textContent = ''; }, 3000);
                     }
                 } else {
-                    if (data.is_closed) {
-                        showMessage('update-status-message', data.message || 'Job is closed and billed. Refreshing...', 'error');
-                        setTimeout(() => window.location.reload(), 1200);
-                        return;
-                    }
-                    if (Array.isArray(data.missing_checklist_fields)) {
-                        const preview = data.missing_checklist_fields.slice(0, 6).join(', ');
-                        const suffix = data.missing_checklist_fields.length > 6 ? '...' : '';
-                        showMessage('update-status-message', data.message || `Complete required checklist fields before marking completed: ${preview}${suffix}`, 'error');
-                    } else {
-                        showMessage('update-status-message', data.message || 'Error updating job.', 'error');
+                    if (msgEl) {
+                        msgEl.className = 'small text-danger fw-bold';
+                        msgEl.textContent = '❌ ' + (data.message || 'Failed to save notes.');
                     }
                 }
             })
             .catch(() => {
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = originalText;
-                showMessage('update-status-message', 'Network error. Please try again.', 'error');
+                saveNotesBtn.disabled = false;
+                saveNotesBtn.innerHTML = origHtml;
+                if (msgEl) {
+                    msgEl.className = 'small text-danger fw-bold';
+                    msgEl.textContent = '❌ Network error.';
+                }
             });
         });
     }
 
-    // 1-Click Quick Workflow Action Triggers
-    document.querySelectorAll('.quick-status-trigger').forEach(btn => {
-        btn.addEventListener('click', function() {
-            const targetStatus = this.dataset.targetStatus;
-            if (statusSelect && updateStatusForm) {
-                statusSelect.value = targetStatus;
-                if (targetStatus === 'Completed') {
-                    updateStatusForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    showMessage('update-status-message', 'Status set to Completed. Please verify checklist, then click Update Job.', 'warning');
+    // Handle Save Technician Checklist
+    const saveChecklistBtn = document.getElementById('save-tech-checklist-btn');
+    if (saveChecklistBtn) {
+        saveChecklistBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            const checklistForm = document.getElementById('tech-checklist-form');
+            const msgEl = document.getElementById('save-tech-checklist-msg');
+            const origHtml = saveChecklistBtn.innerHTML;
+
+            saveChecklistBtn.disabled = true;
+            saveChecklistBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Saving...';
+            if (msgEl) msgEl.textContent = '';
+
+            const formData = checklistForm ? new FormData(checklistForm) : new FormData();
+            formData.append('action', 'save_checklist');
+
+            fetch(window.location.href, {
+                method: 'POST',
+                headers: {
+                    'X-CSRFToken': getCsrf(),
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                saveChecklistBtn.disabled = false;
+                saveChecklistBtn.innerHTML = origHtml;
+                if (data.ok) {
+                    if (msgEl) {
+                        msgEl.className = 'small text-success fw-bold';
+                        msgEl.textContent = '✅ Checklist saved successfully.';
+                        setTimeout(() => { msgEl.textContent = ''; }, 3000);
+                    }
                 } else {
-                    updateStatusForm.dispatchEvent(new Event('submit', { cancelable: true }));
+                    if (msgEl) {
+                        msgEl.className = 'small text-danger fw-bold';
+                        msgEl.textContent = '❌ ' + (data.message || 'Failed to save checklist.');
+                    }
                 }
-            }
+            })
+            .catch(() => {
+                saveChecklistBtn.disabled = false;
+                saveChecklistBtn.innerHTML = origHtml;
+                if (msgEl) {
+                    msgEl.className = 'small text-danger fw-bold';
+                    msgEl.textContent = '❌ Network error.';
+                }
+            });
         });
-    });
+    }
 
     const rackOccupancyData = {{ rack_occupancy_data_json|default:'{}'|safe }};
 

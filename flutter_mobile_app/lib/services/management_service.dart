@@ -1,10 +1,9 @@
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
-
 import '../config/app_config.dart';
 import '../models/feedback_model.dart';
 import '../models/management_models.dart';
+import 'api_client.dart';
 import 'auth_service.dart';
 
 class ManagementService {
@@ -14,20 +13,12 @@ class ManagementService {
 
   Future<ProductListResponse> fetchProducts({String query = ''}) async {
     final queryPart = query.trim().isEmpty ? '' : '?q=${Uri.encodeQueryComponent(query.trim())}';
-    final response = await http.get(
+    final response = await _authService.apiClient.get(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/products/$queryPart'),
       headers: _authService.authHeaders(),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load products.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     final productsRaw = body['products'];
     final products = productsRaw is List
         ? productsRaw.whereType<Map<String, dynamic>>().map(ProductRecord.fromJson).toList(growable: false)
@@ -49,7 +40,7 @@ class ManagementService {
     required String description,
     required bool isActive,
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/products/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({
@@ -64,14 +55,7 @@ class ManagementService {
         'is_active': isActive,
       }),
     );
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to create product.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
     return (body['message'] ?? 'Product created.').toString();
   }
 
@@ -87,7 +71,7 @@ class ManagementService {
     required String description,
     required bool isActive,
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/products/$productId/update/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({
@@ -102,33 +86,18 @@ class ManagementService {
         'is_active': isActive,
       }),
     );
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to update product.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
     return (body['message'] ?? 'Product updated.').toString();
   }
 
   Future<ClientListResponse> fetchClients({String query = ''}) async {
     final queryPart = query.trim().isEmpty ? '' : '?q=${Uri.encodeQueryComponent(query.trim())}';
-    final response = await http.get(
+    final response = await _authService.apiClient.get(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/clients/$queryPart'),
       headers: _authService.authHeaders(),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load clients.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     final clientsRaw = body['clients'];
     final clients = clientsRaw is List
         ? clientsRaw.whereType<Map<String, dynamic>>().map(ClientRecord.fromJson).toList(growable: false)
@@ -148,7 +117,7 @@ class ManagementService {
     required String notes,
     required bool isActive,
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/clients/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({
@@ -161,14 +130,7 @@ class ManagementService {
         'is_active': isActive,
       }),
     );
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to create client.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
     return (body['message'] ?? 'Client created.').toString();
   }
 
@@ -182,7 +144,7 @@ class ManagementService {
     required String notes,
     required bool isActive,
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/clients/$clientId/update/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({
@@ -195,30 +157,16 @@ class ManagementService {
         'is_active': isActive,
       }),
     );
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to update client.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
     return (body['message'] ?? 'Client updated.').toString();
   }
 
   Future<PendingApprovalsResponse> fetchPendingApprovals() async {
-    final response = await http.get(
+    final response = await _authService.apiClient.get(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/approvals/pending/'),
       headers: _authService.authHeaders(),
     );
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load approvals.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
 
     final approvalsRaw = body['approvals'];
     final approvals = approvalsRaw is List
@@ -238,36 +186,21 @@ class ManagementService {
     required String action,
     String note = '',
   }) async {
-    final response = await http.post(
+    final response = await _authService.apiClient.post(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/approvals/pending/$assignmentId/action/'),
       headers: _authService.authHeaders(),
       body: jsonEncode({'action': action, 'note': note}),
     );
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to submit approval response.');
-    }
+    final body = ApiClient.safeJsonDecode(response.body);
     return (body['message'] ?? 'Response submitted.').toString();
   }
 
   Future<ReportsSummary> fetchReportsSummary({String preset = 'this_month'}) async {
-    final response = await http.get(
+    final response = await _authService.apiClient.get(
       Uri.parse('${AppConfig.baseUrl}/api/mobile/reports/summary/?preset=${Uri.encodeQueryComponent(preset)}'),
       headers: _authService.authHeaders(),
     );
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load reports.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     return ReportsSummary.fromJson(body);
   }
 
@@ -285,35 +218,12 @@ class ManagementService {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/technician/feedback/')
         .replace(queryParameters: queryParams.isNotEmpty ? queryParams : null);
 
-    final response = await http.get(
+    final response = await _authService.apiClient.get(
       uri,
       headers: _authService.authHeaders(),
     );
 
-    final body = _safeJsonDecode(response.body);
-    if (response.statusCode == 401) {
-      await _authService.logout();
-      throw Exception(body['message'] ?? 'Session expired. Please login again.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load technician feedback.');
-    }
-
+    final body = ApiClient.safeJsonDecode(response.body);
     return TechnicianFeedbackResponse.fromJson(body);
-  }
-
-  Map<String, dynamic> _safeJsonDecode(String rawBody) {
-    if (rawBody.isEmpty) {
-      return {};
-    }
-    try {
-      final decoded = jsonDecode(rawBody);
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
-      }
-    } catch (_) {
-      // Ignore decode errors and return fallback object.
-    }
-    return {};
   }
 }

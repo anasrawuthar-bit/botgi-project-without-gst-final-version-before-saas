@@ -21,8 +21,10 @@ class JobTicketsConfig(AppConfig):
 
         try:
             from .whatsapp_bridge_manager import ensure_bridge_running
+            from .whatsapp_scheduler import start_daily_report_scheduler
 
             ensure_bridge_running()
+            start_daily_report_scheduler()
         except Exception:
             # Bridge startup should never prevent Django from booting.
             pass

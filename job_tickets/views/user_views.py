@@ -3,6 +3,7 @@ from .helpers import (
     _staff_access_required,
     _summarize_user_agent,
 )
+from ..access_control import ensure_access_groups
 from ..workspaces import ensure_user_workspace_membership
 
 
@@ -12,6 +13,7 @@ def staff_technicians(request):
     if denied:
         return denied
     
+    ensure_access_groups()
     # Ensure groups exist
     technicians_group, _ = Group.objects.get_or_create(name='Technicians')
     staff_group, _ = Group.objects.get_or_create(name='Staff')

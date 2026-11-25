@@ -105,12 +105,12 @@
                             <th>Status</th>
                             <th>Created At</th>
                             <th>Assigned Technician</th>
-                            <th class="text-end pe-3">Actions</th>
+                            <th class="text-end pe-3">Bill</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for job in jobs %}
-                        <tr>
+                        <tr class="clickable-row" data-href="{% url 'staff_job_detail' job.job_code %}">
                             <td class="ps-3">
                                 <a href="{% url 'staff_job_detail' job.job_code %}" class="fw-bold text-primary text-decoration-none">
                                     {{ job.job_code }}
@@ -162,14 +162,9 @@
                                 {% endif %}
                             </td>
                             <td class="text-end pe-3">
-                                <div class="d-inline-flex gap-1">
-                                    <a href="{% url 'job_billing_print_view' job.job_code %}" class="btn btn-sm btn-outline-success" title="Print Bill">
-                                        <i class="fas fa-file-invoice"></i> Bill
-                                    </a>
-                                    <a href="{% url 'staff_job_detail' job.job_code %}" class="btn btn-sm btn-outline-primary" title="View Details">
-                                        <i class="fas fa-eye"></i> View
-                                    </a>
-                                </div>
+                                <a href="{% url 'job_billing_print_view' job.job_code %}" class="btn btn-sm btn-outline-success" title="Print Bill">
+                                    <i class="fas fa-file-invoice"></i> Bill
+                                </a>
                             </td>
                         </tr>
                         {% empty %}

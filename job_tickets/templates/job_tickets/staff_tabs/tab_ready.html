@@ -13,7 +13,7 @@
         </thead>
         <tbody>
             {% for job in ready_for_pickup_jobs %}
-            <tr data-job-code="{{ job.job_code }}">
+            <tr class="clickable-row" data-job-code="{{ job.job_code }}" data-href="{% url 'staff_job_detail' job.job_code %}">
                 <td>
                     <a href="{% url 'staff_job_detail' job.job_code %}" class="fw-bold text-decoration-none">
                         {{ job.job_code }}

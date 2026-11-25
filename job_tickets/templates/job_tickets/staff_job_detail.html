@@ -294,8 +294,37 @@
                             <td>{{ job.created_at|date:"Y-m-d H:i" }} by {{ job.created_by.username|default:"N/A" }}</td>
                         </tr>
                         <tr>
-                            <th>Last Updated</th>
-                            <td>{{ job.updated_at|date:"Y-m-d H:i" }}</td>
+                            <th>Closed Date</th>
+                            <td>
+                                {% if closed_dates|length > 1 %}
+                                    <div class="d-flex flex-column gap-1">
+                                        {% for entry in closed_dates %}
+                                        <div class="d-flex align-items-center flex-wrap gap-1">
+                                            <span class="badge bg-light text-secondary border">#{{ forloop.counter }} Closed</span>
+                                            <span class="fw-medium text-dark">{{ entry.timestamp|date:"Y-m-d H:i" }}</span>
+                                            {% if entry.user %}<span class="text-muted small">by {{ entry.user }}</span>{% endif %}
+                                            {% if forloop.last and job.status == 'Closed' %}
+                                                <span class="badge bg-success-subtle text-success border border-success-subtle">Latest</span>
+                                            {% endif %}
+                                        </div>
+                                        {% endfor %}
+                                        {% if job.status != 'Closed' %}
+                                        <div><span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Currently Reopened</span></div>
+                                        {% endif %}
+                                    </div>
+                                {% elif closed_dates|length == 1 %}
+                                    {% with entry=closed_dates.0 %}
+                                    <div class="d-flex align-items-center flex-wrap gap-1">
+                                        <span>{{ entry.timestamp|date:"Y-m-d H:i" }}{% if entry.user %} by {{ entry.user }}{% endif %}</span>
+                                        {% if job.status != 'Closed' %}
+                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Reopened</span>
+                                        {% endif %}
+                                    </div>
+                                    {% endwith %}
+                                {% else %}
+                                    <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -923,7 +952,10 @@
                                 <td class="text-end fw-bold text-dark">&#8377;{{ exp.amount|floatformat:2 }}</td>
                                 <td class="text-end">
                                     {% if staff_access.expense_management %}
-                                    <form method="post" action="{% url 'expense_delete' exp.id %}" class="d-inline" onsubmit="return confirm('Delete this job expense?');">
+                                    <form method="post" action="{% url 'expense_delete' exp.id %}" class="d-inline"
+                                          data-confirm="Delete this job expense (₹{{ exp.amount|floatformat:2 }})?"
+                                          data-confirm-title="Delete Job Expense"
+                                          data-confirm-btn="Delete">
                                         {% csrf_token %}
                                         <input type="hidden" name="next" value="{{ request.get_full_path }}">
                                         <button type="submit" class="btn btn-sm btn-link text-danger p-0" title="Delete"><i class="fas fa-times"></i></button>

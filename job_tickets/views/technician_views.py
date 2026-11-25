@@ -303,7 +303,7 @@ def job_detail_technician(request, job_code):
 
     EXCLUDED_STATUSES = ['Ready for Pickup', 'Closed', 'Specialized Service']
     
-    if is_closed or is_ready_for_pickup:
+    if is_closed or is_ready_for_pickup or (job.status == 'Returned'):
         technician_status_choices = []
         can_change_status = False
     else:
@@ -333,6 +333,70 @@ def job_detail_technician(request, job_code):
 
         action = request.POST.get('action')
 
+        if action == 'save_notes':
+            technician_notes = request.POST.get('technician_notes', '')
+            old_notes = job.technician_notes
+            job.technician_notes = technician_notes
+            job.save(update_fields=['technician_notes', 'updated_at'])
+            if old_notes != technician_notes:
+                details = f"Technician notes updated: \"{technician_notes}\""
+                JobTicketLog.objects.create(job_ticket=job, user=request.user, action='NOTE', details=details)
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                return JsonResponse({
+                    'ok': True,
+                    'message': 'Technician notes saved successfully.',
+                    'technician_notes': job.technician_notes,
+                })
+            messages.success(request, 'Technician notes saved.')
+            return redirect('job_detail_technician', job_code=job_code)
+
+        if action == 'save_checklist':
+            posted_answers, missing_required_labels, invalid_option_labels = _extract_checklist_answers_from_post(
+                request.POST,
+                checklist_schema,
+            )
+            if invalid_option_labels:
+                error_message = (
+                    "Invalid checklist selection for: "
+                    + ', '.join(invalid_option_labels[:6])
+                    + ('...' if len(invalid_option_labels) > 6 else '')
+                )
+                if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                    return JsonResponse({'ok': False, 'message': error_message}, status=400)
+                messages.error(request, error_message)
+                return redirect('job_detail_technician', job_code=job_code)
+
+            existing_answers = _get_job_checklist_answers(job)
+            merged_answers = _merge_checklist_answers(existing_answers, posted_answers)
+            old_answers = _get_job_checklist_answers(job)
+            job.technician_checklist = merged_answers
+            job.save(update_fields=['technician_checklist', 'updated_at'])
+
+            if old_answers != merged_answers:
+                changed_labels = []
+                for field in checklist_schema:
+                    key = field['key']
+                    old_value = _normalize_checklist_answer(old_answers.get(key, ''))
+                    new_value = _normalize_checklist_answer(merged_answers.get(key, ''))
+                    if old_value != new_value:
+                        changed_labels.append(field['label'])
+                if changed_labels:
+                    summary = ', '.join(changed_labels[:8])
+                    if len(changed_labels) > 8:
+                        summary += '...'
+                    details = f"Technician checklist updated: {summary}"
+                else:
+                    details = "Technician checklist updated."
+                JobTicketLog.objects.create(job_ticket=job, user=request.user, action='NOTE', details=details)
+
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                return JsonResponse({
+                    'ok': True,
+                    'message': 'Inspection checklist saved successfully.',
+                })
+            messages.success(request, 'Checklist saved.')
+            return redirect('job_detail_technician', job_code=job_code)
+
         if action == 'update_status':
             if is_ready_for_pickup:
                 error_message = "Cannot change status of a job that is Ready for Pickup."
@@ -342,13 +406,13 @@ def job_detail_technician(request, job_code):
                 return redirect('job_detail_technician', job_code=job_code)
 
             new_status = (request.POST.get('status') or '').strip()
-            technician_notes = request.POST.get('technician_notes', '')
+            technician_notes = request.POST.get('technician_notes')
             posted_answers, missing_required_labels, invalid_option_labels = _extract_checklist_answers_from_post(
                 request.POST,
                 checklist_schema,
             )
             existing_answers = _get_job_checklist_answers(job)
-            merged_answers = _merge_checklist_answers(existing_answers, posted_answers)
+            merged_answers = _merge_checklist_answers(existing_answers, posted_answers) if posted_answers else existing_answers
 
             # VALIDATION: Ensure the technician didn't somehow post an excluded status
             if new_status in EXCLUDED_STATUSES:
@@ -387,6 +451,13 @@ def job_detail_technician(request, job_code):
                 messages.error(request, error_message)
                 return redirect('job_detail_technician', job_code=job_code)
             
+            if job.status == 'Returned':
+                error_message = 'Cannot change status of a returned job.'
+                if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                    return JsonResponse({'ok': False, 'message': error_message}, status=403)
+                messages.error(request, error_message)
+                return redirect('job_detail_technician', job_code=job_code)
+
             # VALIDATION: Check if job is in specialized service and not returned from vendor
             if job.status == 'Specialized Service':
                 specialized_service = getattr(job, 'specialized_service', None)
@@ -403,8 +474,10 @@ def job_detail_technician(request, job_code):
             old_answers = _get_job_checklist_answers(job)
 
             job.status = new_status
-            job.technician_notes = technician_notes
-            job.technician_checklist = merged_answers
+            if technician_notes is not None:
+                job.technician_notes = technician_notes
+            if posted_answers:
+                job.technician_checklist = merged_answers
             job.save()
 
             if new_status == 'Completed':
@@ -1264,8 +1337,10 @@ def technician_task_dashboard(request):
     tab = (request.GET.get('tab') or 'my').strip().lower()
     if tab == 'pool':
         qs = Task.objects.filter(
-            Q(is_open_to_all=True) | Q(assigned_to__isnull=True),
-            status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
+            assigned_to__isnull=True,
+            assigned_user__isnull=True,
+            claimed_at__isnull=True,
+            status=Task.STATUS_OPEN,
         )
         if technician.workspace:
             qs = qs.filter(workspace=technician.workspace)
@@ -1306,8 +1381,10 @@ def technician_task_dashboard(request):
     done_count = my_base_qs.filter(status=Task.STATUS_DONE).count()
 
     pool_qs = Task.objects.filter(
-        Q(is_open_to_all=True) | Q(assigned_to__isnull=True),
-        status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
+        assigned_to__isnull=True,
+        assigned_user__isnull=True,
+        claimed_at__isnull=True,
+        status=Task.STATUS_OPEN,
     )
     if technician.workspace:
         pool_qs = pool_qs.filter(workspace=technician.workspace)
@@ -1670,6 +1747,57 @@ def technician_feedback_view(request):
         'preset': preset,
     }
     return render(request, 'job_tickets/technician_feedback.html', context)
+
+
+@login_required
+def web_api_due_alarms(request):
+    """Return active tasks with alarms enabled for global web alarm scheduling & ringing."""
+    workspace = getattr(request, 'current_workspace', None)
+    is_tech = request.user.groups.filter(name='Technicians').exists() and not request.user.is_staff
+
+    qs = Task.objects.filter(
+        has_alarm=True,
+        status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
+    )
+    if workspace:
+        qs = qs.filter(workspace=workspace)
+
+    # Assigned to current user OR claimable Open Pool tasks
+    qs = qs.filter(
+        Q(assigned_user=request.user)
+        | Q(assigned_to__user=request.user)
+        | Q(is_open_to_all=True, assigned_user__isnull=True, assigned_to__isnull=True, claimed_at__isnull=True)
+    )
+
+    now = timezone.now()
+    alarms = []
+    for t in qs.order_by('alarm_time', 'due_date', '-created_at')[:50]:
+        trigger_dt = t.alarm_time or t.due_date or t.created_at
+        is_due = bool(trigger_dt and trigger_dt <= now)
+        detail_url = (
+            reverse('technician_task_detail', kwargs={'task_id': t.id})
+            if is_tech
+            else reverse('task_detail', kwargs={'task_id': t.id})
+        )
+        alarms.append({
+            'id': t.id,
+            'task_code': t.task_code or f"TSK-{t.id}",
+            'title': t.title,
+            'description': (t.description or '')[:140],
+            'priority': t.priority,
+            'trigger_iso': trigger_dt.isoformat() if trigger_dt else '',
+            'alarm_time_display': timezone.localtime(trigger_dt).strftime('%d %b, %I:%M %p') if trigger_dt else '',
+            'is_due': is_due,
+            'is_open_to_all': t.is_open_to_all,
+            'url': detail_url,
+        })
+
+    return JsonResponse({
+        'ok': True,
+        'server_now_iso': now.isoformat(),
+        'alarms': alarms,
+    })
+
 
 
 

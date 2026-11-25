@@ -58,6 +58,7 @@ from ..models import (
     VendorPayment,
     WhatsAppIntegrationSettings,
     MobileAppRelease,
+    MobileDeviceToken,
     MobileQrLoginToken,
 )
 from ..forms import JobTicketForm, AssignJobForm, ServiceLogForm, ReworkForm, DiscountForm, AssignVendorForm, ReturnVendorServiceForm, ReassignTechnicianForm, TaskCreateForm, TaskMessageForm, ExpenseForm, VendorForm, FeedbackForm, CompanyProfileForm, ClientForm, ProductForm, InventoryPartyForm, InventoryEntryForm, WhatsAppIntegrationSettingsForm, get_assignable_technician_queryset, FinancialAccountForm, AccountTransferForm
@@ -553,13 +554,18 @@ def decode_mobile_jwt(token):
 
 def authenticate_mobile_request(request):
     auth_header = (request.headers.get('Authorization') or '').strip()
-    if not auth_header.startswith('Bearer '):
+    token = None
+    if auth_header.startswith('Bearer '):
+        token = auth_header.split(' ', 1)[1].strip()
+    elif request.GET.get('token'):
+        token = request.GET.get('token').strip()
+
+    if not token:
         return None, JsonResponse(
             {'error': 'missing_token', 'message': 'Authorization header missing Bearer token.'},
             status=401,
         )
 
-    token = auth_header.split(' ', 1)[1].strip()
     payload, error_message = decode_mobile_jwt(token)
     if error_message:
         return None, JsonResponse({'error': 'invalid_token', 'message': error_message}, status=401)
@@ -647,28 +653,57 @@ def get_mobile_job_available_actions(user, job):
     if not permissions['can_access']:
         return []
 
+    # If job is closed or completed or ready for pickup or returned, technicians have no action transitions
+    if job.status in ['Closed', 'Ready for Pickup', 'Completed', 'Returned']:
+        actions = []
+        if permissions['is_staff'] and job.status == 'Completed' and user_has_staff_access(user, 'job_status_change'):
+            actions.append({'key': 'ready_for_pickup', 'label': 'Ready for Pickup'})
+        if permissions['is_staff'] and job.status in ['Completed', 'Ready for Pickup']:
+            actions.append({'key': 'close', 'label': 'Close Job'})
+        return actions
+
+    # If job is in Specialized Service and with vendor, no actions until returned from vendor
+    if job.status == 'Specialized Service':
+        specialized_service = getattr(job, 'specialized_service', None)
+        if not specialized_service or specialized_service.status != 'Returned from Vendor':
+            return []
+
     actions = []
-    if permissions['is_assigned_tech'] and job.is_new_assignment:
-        actions.append({'key': 'acknowledge', 'label': 'Acknowledge'})
-        actions.append({'key': 'return_to_staff', 'label': 'Return to Staff'})
+
+    # Specialized Service outsource request
+    if permissions['is_assigned_tech'] and job.status not in ['Completed', 'Ready for Pickup', 'Closed', 'Returned', 'Specialized Service']:
+        actions.append({'key': 'request_specialized_service', 'label': 'Specialized Service'})
+
+    if job.status == 'Pending':
+        actions.append({'key': 'under_inspection', 'label': 'Start Inspection'})
 
     if job.status in ['Pending', 'Under Inspection']:
-        actions.append({'key': 'start', 'label': 'Mark Started'})
+        actions.append({'key': 'start', 'label': 'Start Repairing'})
 
-    if job.status in ['Under Inspection', 'Repairing', 'Specialized Service']:
+    if job.status in ['Under Inspection', 'Repairing'] or (
+        job.status == 'Specialized Service'
+        and getattr(getattr(job, 'specialized_service', None), 'status', '') == 'Returned from Vendor'
+    ):
         actions.append({'key': 'complete', 'label': 'Mark Completed'})
 
-    if permissions['is_staff'] and job.status == 'Completed' and user_has_staff_access(user, 'job_status_change'):
-        actions.append({'key': 'ready_for_pickup', 'label': 'Ready for Pickup'})
-
-    if permissions['is_staff'] and job.status in ['Completed', 'Ready for Pickup']:
-        actions.append({'key': 'close', 'label': 'Close Job'})
+    # Status Return (unrepaired / rejected device)
+    if permissions['is_assigned_tech'] and job.status not in ['Closed', 'Completed', 'Ready for Pickup', 'Returned', 'Specialized Service']:
+        actions.append({'key': 'mark_returned', 'label': 'Mark as Returned'})
 
     return actions
 
 def mobile_can_edit_notes(user, job):
     permissions = get_mobile_job_permissions(user, job)
-    return bool(permissions['can_access'])
+    if not permissions['can_access']:
+        return False
+    if not permissions['is_staff']:
+        if job.status in ['Completed', 'Ready for Pickup', 'Closed', 'Returned']:
+            return False
+        if job.status == 'Specialized Service':
+            specialized_service = getattr(job, 'specialized_service', None)
+            if not specialized_service or specialized_service.status != 'Returned from Vendor':
+                return False
+    return True
 
 def mobile_can_manage_service_lines(user, job):
     permissions = get_mobile_job_permissions(user, job)
@@ -1663,26 +1698,33 @@ def get_phone_service_snapshot(phone, workspace=None):
 
 def send_job_update_message(job_code, new_status, old_status=None, is_assignment=False):
     """Utility to send a real-time status update to all clients watching jobs."""
+    job = None
+    try:
+        job = (
+            JobTicket.objects.select_related('assigned_to__user')
+            .only(
+                'job_code',
+                'workspace_id',
+                'customer_name',
+                'device_type',
+                'device_brand',
+                'status',
+                'assigned_to_id',
+                'assigned_to__user_id',
+                'assigned_to__user__username',
+            )
+            .get(job_code=job_code)
+        )
+    except Exception:
+        job = None
+
     try:
         from channels.layers import get_channel_layer
         from asgiref.sync import async_to_sync
         from ..consumers import staff_group_name, tech_group_name, job_group_name, tech_tasks_group_name
-        
+
         channel_layer = get_channel_layer()
-        if channel_layer:
-            job = (
-                JobTicket.objects.select_related('assigned_to__user')
-                .only(
-                    'job_code',
-                    'workspace_id',
-                    'customer_name',
-                    'device_type',
-                    'device_brand',
-                    'assigned_to_id',
-                    'assigned_to__user__username',
-                )
-                .get(job_code=job_code)
-            )
+        if channel_layer and job is not None:
             tech_user = job.assigned_to.user.username if job.assigned_to and job.assigned_to.user else None
             tech_id = job.assigned_to_id
             device_str = f"{job.device_type} {job.device_brand or ''}".strip()
@@ -1716,11 +1758,18 @@ def send_job_update_message(job_code, new_status, old_status=None, is_assignment
                     'technician_username': tech_user,
                 }
                 async_to_sync(channel_layer.group_send)(tech_tasks_group_name(workspace_id, tech_id), personal_event)
-            
+
             async_to_sync(channel_layer.group_send)(job_group_name(workspace_id, job_code), message)
     except Exception as e:
         # Silently fail if channels is not configured
         print(f"WebSocket update failed: {e}")
+
+    try:
+        if job is not None and is_assignment and job.assigned_to_id and new_status not in ['Closed', 'Completed', 'Ready for Pickup']:
+            from ..services.fcm_service import dispatch_job_push
+            dispatch_job_push(job, event_type='job_assigned')
+    except Exception as e:
+        print(f"FCM job push failed: {e}")
 
 
 def broadcast_task_message(task, msg):
@@ -1731,56 +1780,60 @@ def broadcast_task_message(task, msg):
         from ..consumers import task_room_group_name, staff_tasks_group_name, tech_tasks_group_name
 
         channel_layer = get_channel_layer()
-        if not channel_layer:
-            return
+        if channel_layer:
+            workspace_id = task.workspace_id
+            attachments = []
+            if hasattr(msg, 'attachments'):
+                for att in msg.attachments.all():
+                    attachments.append({
+                        'id': att.id,
+                        'name': att.file_name or (att.file.name.split('/')[-1] if att.file else 'file'),
+                        'url': att.file.url if att.file else '',
+                        'size': att.file_size or 0,
+                    })
 
-        workspace_id = task.workspace_id
-        attachments = []
-        if hasattr(msg, 'attachments'):
-            for att in msg.attachments.all():
-                attachments.append({
-                    'id': att.id,
-                    'name': att.file_name or (att.file.name.split('/')[-1] if att.file else 'file'),
-                    'url': att.file.url if att.file else '',
-                    'size': att.file_size or 0,
-                })
+            payload = {
+                'type': 'task_message_event',
+                'task_id': task.id,
+                'id': msg.id,
+                'message_id': msg.id,
+                'sender': msg.sender.username if msg.sender else 'System',
+                'sender_id': msg.sender_id,
+                'body': msg.body,
+                'sent_at': timezone.localtime(msg.sent_at).strftime('%d %b %Y, %H:%M'),
+                'attachments': attachments,
+            }
 
-        payload = {
-            'type': 'task_message_event',
-            'task_id': task.id,
-            'id': msg.id,
-            'message_id': msg.id,
-            'sender': msg.sender.username if msg.sender else 'System',
-            'sender_id': msg.sender_id,
-            'body': msg.body,
-            'sent_at': timezone.localtime(msg.sent_at).strftime('%d %b %Y, %H:%M'),
-            'attachments': attachments,
-        }
-
-        async_to_sync(channel_layer.group_send)(
-            task_room_group_name(workspace_id, task.id),
-            payload,
-        )
-
-        feed_notice = {
-            'type': 'task_feed_event',
-            'action': 'new_message',
-            'task_id': task.id,
-            'task_title': task.title,
-            'sender': msg.sender.username if msg.sender else 'System',
-            'preview': msg.body[:80],
-        }
-        async_to_sync(channel_layer.group_send)(
-            staff_tasks_group_name(workspace_id),
-            feed_notice,
-        )
-        if task.assigned_to_id:
             async_to_sync(channel_layer.group_send)(
-                tech_tasks_group_name(workspace_id, task.assigned_to_id),
+                task_room_group_name(workspace_id, task.id),
+                payload,
+            )
+
+            feed_notice = {
+                'type': 'task_feed_event',
+                'action': 'new_message',
+                'task_id': task.id,
+                'task_title': task.title,
+                'sender': msg.sender.username if msg.sender else 'System',
+                'preview': msg.body[:80],
+            }
+            async_to_sync(channel_layer.group_send)(
+                staff_tasks_group_name(workspace_id),
                 feed_notice,
             )
+            if task.assigned_to_id:
+                async_to_sync(channel_layer.group_send)(
+                    tech_tasks_group_name(workspace_id, task.assigned_to_id),
+                    feed_notice,
+                )
     except Exception as e:
         print(f"broadcast_task_message failed: {e}")
+
+    try:
+        from ..services.fcm_service import dispatch_task_message_push
+        dispatch_task_message_push(task, msg)
+    except Exception as e:
+        print(f"FCM task message push failed: {e}")
 
 
 def broadcast_task_status(task, old_status, new_status, user=None):
@@ -1842,62 +1895,68 @@ def broadcast_task_created(task):
         from ..consumers import staff_tasks_group_name, tech_tasks_group_name, tech_group_name
 
         channel_layer = get_channel_layer()
-        if not channel_layer:
-            return
+        if channel_layer:
+            workspace_id = task.workspace_id
+            feed_payload = {
+                'type': 'task_feed_event',
+                'action': 'task_created',
+                'task_id': task.id,
+                'title': task.title,
+                'description': task.description[:120] if task.description else '',
+                'priority': task.priority,
+                'priority_display': task.get_priority_display(),
+                'status': task.status,
+                'status_display': task.get_status_display(),
+                'due_date': timezone.localtime(task.due_date).strftime('%d %b, %H:%M') if task.due_date else '',
+                'due_date_iso': task.due_date.isoformat() if task.due_date else '',
+                'assigned_to_id': task.assigned_to_id,
+                'assigned_to_name': task.assigned_to.user.username if task.assigned_to and getattr(task.assigned_to, 'user', None) else '',
+                'is_open_to_all': task.is_open_to_all,
+                'has_alarm': task.has_alarm,
+                'alarm_time': timezone.localtime(task.alarm_time).strftime('%d %b, %H:%M') if task.alarm_time else '',
+                'alarm_time_iso': task.alarm_time.isoformat() if task.alarm_time else '',
+                'created_at': timezone.localtime(task.created_at).strftime('%d %b, %H:%M'),
+            }
 
-        workspace_id = task.workspace_id
-        feed_payload = {
-            'type': 'task_feed_event',
-            'action': 'task_created',
-            'task_id': task.id,
-            'title': task.title,
-            'description': task.description[:120] if task.description else '',
-            'priority': task.priority,
-            'priority_display': task.get_priority_display(),
-            'status': task.status,
-            'status_display': task.get_status_display(),
-            'due_date': timezone.localtime(task.due_date).strftime('%d %b, %H:%M') if task.due_date else '',
-            'assigned_to_id': task.assigned_to_id,
-            'assigned_to_name': task.assigned_to.user.username if task.assigned_to and getattr(task.assigned_to, 'user', None) else '',
-            'is_open_to_all': task.is_open_to_all,
-            'has_alarm': task.has_alarm,
-            'alarm_time': timezone.localtime(task.alarm_time).strftime('%d %b, %H:%M') if task.alarm_time else '',
-            'created_at': timezone.localtime(task.created_at).strftime('%d %b, %H:%M'),
-        }
-
-        async_to_sync(channel_layer.group_send)(
-            staff_tasks_group_name(workspace_id),
-            feed_payload,
-        )
-        if workspace_id:
             async_to_sync(channel_layer.group_send)(
-                staff_tasks_group_name(None),
-                feed_payload,
-            )
-
-        if task.assigned_to_id:
-            async_to_sync(channel_layer.group_send)(
-                tech_tasks_group_name(workspace_id, task.assigned_to_id),
+                staff_tasks_group_name(workspace_id),
                 feed_payload,
             )
             if workspace_id:
                 async_to_sync(channel_layer.group_send)(
-                    tech_tasks_group_name(None, task.assigned_to_id),
+                    staff_tasks_group_name(None),
                     feed_payload,
                 )
-        elif task.is_open_to_all:
-            # Broadcast to ALL technicians' global channel
-            async_to_sync(channel_layer.group_send)(
-                tech_group_name(workspace_id),
-                feed_payload,
-            )
-            if workspace_id:
+
+            if task.assigned_to_id:
                 async_to_sync(channel_layer.group_send)(
-                    tech_group_name(None),
+                    tech_tasks_group_name(workspace_id, task.assigned_to_id),
                     feed_payload,
                 )
+                if workspace_id:
+                    async_to_sync(channel_layer.group_send)(
+                        tech_tasks_group_name(None, task.assigned_to_id),
+                        feed_payload,
+                    )
+            elif task.is_open_to_all:
+                # Broadcast to ALL technicians' global channel
+                async_to_sync(channel_layer.group_send)(
+                    tech_group_name(workspace_id),
+                    feed_payload,
+                )
+                if workspace_id:
+                    async_to_sync(channel_layer.group_send)(
+                        tech_group_name(None),
+                        feed_payload,
+                    )
     except Exception as e:
         print(f"broadcast_task_created failed: {e}")
+
+    try:
+        from ..services.fcm_service import dispatch_task_push
+        dispatch_task_push(task, event_type='task_created', actor=task.created_by)
+    except Exception as e:
+        print(f"FCM task created push failed: {e}")
 
 
 def broadcast_task_accepted(task, technician):
@@ -2005,6 +2064,46 @@ def with_report_dates(jobs):
             default=F('updated_at'), output_field=DateTimeField(),
         ),
     )
+
+
+def get_job_closed_dates(job, history_logs=None):
+    """Return chronological close events ([{'timestamp', 'user'}]) from logs and job.closed_at."""
+    logs_iter = (
+        list(history_logs)
+        if history_logs is not None
+        else list(job.logs.select_related('user').order_by('timestamp', 'id'))
+    )
+    logs_chrono = sorted(logs_iter, key=lambda entry: (entry.timestamp, entry.id))
+
+    closed_entries = []
+    for entry in logs_chrono:
+        details_lower = (entry.details or '').lower()
+        is_close_log = entry.action == 'CLOSED' or "to 'closed'" in details_lower
+        if not is_close_log:
+            continue
+        # Deduplicate back-to-back logs emitted for the exact same close transition
+        if closed_entries and abs((entry.timestamp - closed_entries[-1]['timestamp']).total_seconds()) <= 5:
+            if not closed_entries[-1]['user'] and entry.user:
+                closed_entries[-1]['user'] = entry.user.username
+            continue
+        closed_entries.append({
+            'timestamp': entry.timestamp,
+            'user': entry.user.username if entry.user else None,
+        })
+
+    if getattr(job, 'closed_at', None):
+        already_recorded = any(
+            abs((job.closed_at - item['timestamp']).total_seconds()) <= 60
+            for item in closed_entries
+        )
+        if not already_recorded:
+            closed_entries.append({
+                'timestamp': job.closed_at,
+                'user': None,
+            })
+            closed_entries.sort(key=lambda item: item['timestamp'])
+
+    return closed_entries
 
 
 def get_jobs_for_report_period(start_of_period, end_of_period, status_filter=None, workspace=None):
@@ -2306,10 +2405,24 @@ def _get_post_login_redirect(user):
         access = get_staff_access(user)
         if access.get("staff_dashboard"):
             return redirect('staff_dashboard')
+        if access.get("crm"):
+            return redirect('crm_pipeline')
+        if access.get("whatsapp_desk"):
+            return redirect('whatsapp_inbox')
+        if access.get("client_management"):
+            return redirect('client_dashboard')
+        if access.get("vendor_management"):
+            return redirect('vendor_dashboard')
+        if access.get("task_management"):
+            return redirect('task_dashboard')
         if access.get("reports_dashboard"):
             return redirect('reports_dashboard')
         if access.get("inventory"):
             return redirect('inventory_dashboard')
+        if access.get("expense_management"):
+            return redirect('expense_dashboard')
+        if access.get("account_management"):
+            return redirect('accounts_dashboard')
         if access.get("team_management"):
             return redirect('staff_technicians')
         if access.get("feedback_analytics"):
@@ -2350,14 +2463,19 @@ def _get_permitted_next_url(user, next_url):
 
     guarded_prefixes = (
         ('/staff-dashboard/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
-        ('/staff/clients/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
-        ('/staff/vendors/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
+        ('/staff/clients/', bool(getattr(user, 'is_staff', False) and (access.get('client_management') or access.get('staff_dashboard')))),
+        ('/staff/vendors/', bool(getattr(user, 'is_staff', False) and (access.get('vendor_management') or access.get('staff_dashboard')))),
         ('/job-created/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
         ('/staff/billing/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
         ('/staff/job/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
         ('/staff/job-archive/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
         ('/api/job-status/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
-        ('/api/client-phone-lookup/', bool(getattr(user, 'is_staff', False) and access.get('staff_dashboard'))),
+        ('/api/client-phone-lookup/', bool(getattr(user, 'is_staff', False) and (access.get('staff_dashboard') or access.get('client_management') or access.get('crm') or access.get('whatsapp_desk')))),
+        ('/staff/crm/', bool(getattr(user, 'is_staff', False) and access.get('crm'))),
+        ('/whatsapp/', bool(getattr(user, 'is_staff', False) and access.get('whatsapp_desk'))),
+        ('/staff/tasks/', bool(getattr(user, 'is_staff', False) and access.get('task_management'))),
+        ('/staff/expenses/', bool(getattr(user, 'is_staff', False) and access.get('expense_management'))),
+        ('/staff/accounts/', bool(getattr(user, 'is_staff', False) and access.get('account_management'))),
         ('/staff/inventory/', bool(getattr(user, 'is_staff', False) and access.get('inventory'))),
         ('/staff/products/', bool(getattr(user, 'is_staff', False) and access.get('inventory'))),
         ('/staff/technicians/', bool(getattr(user, 'is_staff', False) and access.get('team_management'))),

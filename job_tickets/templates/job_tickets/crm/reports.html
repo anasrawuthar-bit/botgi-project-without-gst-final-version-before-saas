@@ -1,0 +1,539 @@
+{% extends 'job_tickets/base.html' %}
+{% load static %}
+
+{% block title %}CRM Reports & Analytics - Sales Performance{% endblock %}
+
+{% block auto_page_title %}{% endblock %}
+
+{% block extra_css %}
+<style>
+    .reports-wrapper {
+        padding: 1.25rem;
+    }
+    .report-kpi-card {
+        background: #ffffff;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+        padding: 1rem 1.2rem;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .report-kpi-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 10px rgba(0,0,0,0.06);
+    }
+    .report-kpi-icon {
+        width: 42px;
+        height: 42px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.2rem;
+        flex-shrink: 0;
+    }
+    .report-period-pill {
+        border-radius: 20px;
+        padding: 0.35rem 0.9rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        transition: all 0.15s ease;
+        border: 1px solid #e2e8f0;
+        color: #475569;
+        background: #f8fafc;
+    }
+    .report-period-pill:hover {
+        background: #f1f5f9;
+        color: #0f172a;
+    }
+    .report-period-pill.active {
+        background: #2563eb;
+        color: #ffffff;
+        border-color: #2563eb;
+    }
+    .report-section-card {
+        background: #ffffff;
+        border-radius: 14px;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+        margin-bottom: 1.5rem;
+        overflow: hidden;
+    }
+    .report-section-header {
+        padding: 1rem 1.25rem;
+        border-bottom: 1px solid #e2e8f0;
+        background: #fafafa;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .staff-table th {
+        font-size: 0.76rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-weight: 700;
+        color: #64748b;
+        background: #f8fafc;
+        border-bottom: 2px solid #e2e8f0;
+        padding: 0.75rem 0.85rem;
+    }
+    .staff-table td {
+        font-size: 0.85rem;
+        padding: 0.8rem 0.85rem;
+        vertical-align: middle;
+        border-bottom: 1px solid #f1f5f9;
+    }
+    .staff-avatar-circle {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: #e0e7ff;
+        color: #3730a3;
+        font-weight: 700;
+        font-size: 0.8rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-right: 0.5rem;
+    }
+    .conversion-bar-bg {
+        background: #e2e8f0;
+        border-radius: 10px;
+        height: 6px;
+        width: 70px;
+        overflow: hidden;
+        display: inline-block;
+        vertical-align: middle;
+        margin-right: 6px;
+    }
+    .conversion-bar-fill {
+        height: 100%;
+        border-radius: 10px;
+        background: #16a34a;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="reports-wrapper">
+    <!-- Header with Breadcrumb & Timeframe Selector -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom">
+        <div>
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <a href="{% url 'crm_pipeline' %}" class="btn btn-xs btn-outline-secondary py-0.5 px-2 rounded">
+                    <i class="fa-solid fa-arrow-left me-1"></i>Pipeline
+                </a>
+                <span class="text-muted small">/</span>
+                <span class="badge bg-primary-subtle text-primary fw-semibold px-2 py-1">CRM Analytics</span>
+            </div>
+            <h3 class="fw-bold text-dark mb-0">
+                <i class="fa-solid fa-chart-line text-primary me-2"></i>CRM Reports &amp; Analytics
+            </h3>
+            <span class="text-muted small">Calculated for <strong>{{ period_label }}</strong> &bull; Excludes deleted leads</span>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <!-- Period Selector Filter Pills -->
+            <div class="d-flex flex-wrap align-items-center gap-1 bg-white p-1 rounded-3 border shadow-xs">
+                <a href="?period=this_month" class="report-period-pill {% if period == 'this_month' %}active{% endif %}">
+                    This Month
+                </a>
+                <a href="?period=last_month" class="report-period-pill {% if period == 'last_month' %}active{% endif %}">
+                    Last Month
+                </a>
+                <a href="?period=this_quarter" class="report-period-pill {% if period == 'this_quarter' %}active{% endif %}">
+                    This Quarter
+                </a>
+                <a href="?period=this_year" class="report-period-pill {% if period == 'this_year' %}active{% endif %}">
+                    This Year
+                </a>
+                <button type="button" class="report-period-pill border-0 {% if period == 'custom' %}active{% endif %}" data-bs-toggle="modal" data-bs-target="#customPeriodModal">
+                    <i class="fa-regular fa-calendar me-1"></i>Custom Range
+                </button>
+            </div>
+
+            <!-- Pipeline Quick Link -->
+            <a href="{% url 'crm_pipeline' %}" class="btn btn-sm btn-primary fw-semibold shadow-xs px-3">
+                <i class="fa-solid fa-table-columns me-1"></i>Open Pipeline
+            </a>
+        </div>
+    </div>
+
+    <!-- ── KEY PERFORMANCE INDICATOR CARDS (Strict This Month / Period Scope) ── -->
+    <div class="row g-3 mb-4">
+        <!-- New Inquiries in Period -->
+        <div class="col-xl-3 col-md-6">
+            <div class="report-kpi-card">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small text-muted fw-bold text-uppercase" style="font-size: 0.72rem;">New Inquiries</span>
+                    <div class="report-kpi-icon bg-primary-subtle text-primary">
+                        <i class="fa-solid fa-user-plus"></i>
+                    </div>
+                </div>
+                <div class="h2 fw-bold text-dark mb-1">{{ new_inquiries_count }}</div>
+                <div class="small text-muted" style="font-size: 0.75rem;">
+                    Created in {{ period_label }}
+                </div>
+            </div>
+        </div>
+
+        <!-- Active Pipeline Leads -->
+        <div class="col-xl-3 col-md-6">
+            <div class="report-kpi-card">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small text-muted fw-bold text-uppercase" style="font-size: 0.72rem;">Active in Pipeline</span>
+                    <div class="report-kpi-icon bg-info-subtle text-info">
+                        <i class="fa-solid fa-filter-circle-dollar"></i>
+                    </div>
+                </div>
+                <div class="h2 fw-bold text-dark mb-1">{{ active_pipeline_count }}</div>
+                <div class="small text-muted" style="font-size: 0.75rem;">
+                    Value: <strong>₹{{ active_pipeline_value|floatformat:2 }}</strong>
+                </div>
+            </div>
+        </div>
+
+        <!-- Deals Won in Period -->
+        <div class="col-xl-3 col-md-6">
+            <div class="report-kpi-card" style="border-left: 4px solid #16a34a;">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small text-muted fw-bold text-uppercase" style="font-size: 0.72rem;">Deals Won</span>
+                    <div class="report-kpi-icon bg-success-subtle text-success">
+                        <i class="fa-solid fa-trophy"></i>
+                    </div>
+                </div>
+                <div class="h2 fw-bold text-success mb-1">{{ won_leads_count }}</div>
+                <div class="small text-muted" style="font-size: 0.75rem;">
+                    Won Revenue: <strong>₹{{ won_leads_value|floatformat:2 }}</strong>
+                </div>
+            </div>
+        </div>
+
+        <!-- Deals Lost in Period -->
+        <div class="col-xl-3 col-md-6">
+            <div class="report-kpi-card" style="border-left: 4px solid #dc2626;">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small text-muted fw-bold text-uppercase" style="font-size: 0.72rem;">Deals Lost</span>
+                    <div class="report-kpi-icon bg-danger-subtle text-danger">
+                        <i class="fa-solid fa-circle-xmark"></i>
+                    </div>
+                </div>
+                <div class="h2 fw-bold text-danger mb-1">{{ lost_leads_count }}</div>
+                <div class="small text-muted" style="font-size: 0.75rem;">
+                    Lost Pipeline: <strong>₹{{ lost_leads_value|floatformat:2 }}</strong>
+                </div>
+            </div>
+        </div>
+
+        <!-- Win Conversion Rate -->
+        <div class="col-xl-4 col-md-6">
+            <div class="report-kpi-card">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small text-muted fw-bold text-uppercase" style="font-size: 0.72rem;">Win Conversion Rate</span>
+                    <div class="report-kpi-icon bg-purple bg-opacity-10 text-purple">
+                        <i class="fa-solid fa-percent"></i>
+                    </div>
+                </div>
+                <div class="h2 fw-bold text-dark mb-1">{{ conversion_rate }}%</div>
+                <div class="progress mb-1" style="height: 6px;">
+                    <div class="progress-bar bg-success" role="progressbar" style="width: {{ conversion_rate }}%;" aria-valuenow="{{ conversion_rate }}" aria-valuemin="0" aria-valuemax="100"></div>
+                </div>
+                <div class="small text-muted" style="font-size: 0.75rem;">
+                    Based on {{ won_leads_count|add:lost_leads_count }} closed decisions
+                </div>
+            </div>
+        </div>
+
+        <!-- Cash Collected in Period -->
+        <div class="col-xl-4 col-md-6">
+            <div class="report-kpi-card">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small text-muted fw-bold text-uppercase" style="font-size: 0.72rem;">Cash Collected</span>
+                    <div class="report-kpi-icon bg-success-subtle text-success">
+                        <i class="fa-solid fa-money-bill-wave"></i>
+                    </div>
+                </div>
+                <div class="h2 fw-bold text-success mb-1">₹{{ total_cash_collected|floatformat:2 }}</div>
+                <div class="small text-muted" style="font-size: 0.75rem;">
+                    Actual installment payments received in period
+                </div>
+            </div>
+        </div>
+
+        <!-- Outstanding Receivables -->
+        <div class="col-xl-4 col-md-12">
+            <div class="report-kpi-card">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small text-muted fw-bold text-uppercase" style="font-size: 0.72rem;">Outstanding Receivables</span>
+                    <div class="report-kpi-icon bg-warning-subtle text-warning">
+                        <i class="fa-solid fa-clock"></i>
+                    </div>
+                </div>
+                <div class="h2 fw-bold text-warning mb-1">₹{{ outstanding_receivables|floatformat:2 }}</div>
+                <div class="small text-muted" style="font-size: 0.75rem;">
+                    Pending balance on active pipeline deals
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── STAFF PERFORMANCE & LEAD COMPARISON TABLE ── -->
+    <div class="report-section-card">
+        <div class="report-section-header">
+            <div>
+                <h5 class="fw-bold text-dark mb-0">
+                    <i class="fa-solid fa-users-gear text-primary me-2"></i>Staff Lead Performance &amp; Comparison
+                </h5>
+                <span class="text-muted small">Compare how each staff member manages, wins, loses, and actively handles leads</span>
+            </div>
+            <span class="badge bg-secondary-subtle text-secondary fw-semibold">
+                {{ staff_comparison|length }} Staff Members
+            </span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover staff-table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th style="width: 40px;" class="text-center">#</th>
+                        <th>Staff Member</th>
+                        <th class="text-center">Active Now</th>
+                        <th class="text-end">Active Value</th>
+                        <th class="text-center text-success">Won</th>
+                        <th class="text-end text-success">Won Revenue</th>
+                        <th class="text-center text-danger">Lost</th>
+                        <th class="text-end text-danger">Lost Value</th>
+                        <th class="text-center">Total Handled</th>
+                        <th class="text-center">Win Rate</th>
+                        <th class="text-end">Cash Collected</th>
+                        <th class="text-center" style="width: 100px;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in staff_comparison %}
+                    <tr>
+                        <td class="text-center text-muted fw-bold small">{{ forloop.counter }}</td>
+                        <td>
+                            <div class="d-flex align-items-center">
+                                <div class="staff-avatar-circle">
+                                    {{ row.name|slice:":1"|upper }}
+                                </div>
+                                <div>
+                                    <div class="fw-bold text-dark">{{ row.name }}</div>
+                                    <div class="text-muted" style="font-size: 0.72rem;">@{{ row.username }}</div>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="text-center">
+                            <span class="badge bg-primary-subtle text-primary fw-bold px-2 py-1">
+                                {{ row.active_count }}
+                            </span>
+                        </td>
+                        <td class="text-end fw-semibold text-dark">
+                            ₹{{ row.active_value|floatformat:0 }}
+                        </td>
+                        <td class="text-center">
+                            <span class="badge bg-success-subtle text-success fw-bold px-2 py-1">
+                                {{ row.won_count }}
+                            </span>
+                        </td>
+                        <td class="text-end fw-bold text-success">
+                            ₹{{ row.won_value|floatformat:0 }}
+                        </td>
+                        <td class="text-center">
+                            <span class="badge bg-danger-subtle text-danger fw-bold px-2 py-1">
+                                {{ row.lost_count }}
+                            </span>
+                        </td>
+                        <td class="text-end fw-semibold text-danger">
+                            ₹{{ row.lost_value|floatformat:0 }}
+                        </td>
+                        <td class="text-center fw-bold text-dark">
+                            {{ row.total_handled }}
+                        </td>
+                        <td class="text-center">
+                            <div class="d-inline-flex align-items-center">
+                                <div class="conversion-bar-bg">
+                                    <div class="conversion-bar-fill" style="width: {{ row.win_rate }}%;"></div>
+                                </div>
+                                <span class="fw-bold small">{{ row.win_rate }}%</span>
+                            </div>
+                        </td>
+                        <td class="text-end fw-bold text-dark">
+                            ₹{{ row.cash_collected|floatformat:0 }}
+                        </td>
+                        <td class="text-center">
+                            <a href="{% url 'crm_pipeline' %}?staff={{ row.user.id }}" class="btn btn-xs btn-outline-primary py-1 px-2 rounded" title="Filter Pipeline for this Staff">
+                                <i class="fa-solid fa-filter me-1"></i>View Leads
+                            </a>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="12" class="text-center text-muted py-4">
+                            No staff activity recorded for this period.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                {% if staff_comparison %}
+                <tfoot class="bg-light fw-bold border-top-2">
+                    <tr>
+                        <td colspan="2" class="text-uppercase small ps-3">Total / Team Performance</td>
+                        <td class="text-center text-primary">{{ totals.active_count }}</td>
+                        <td class="text-end text-dark">₹{{ totals.active_value|floatformat:0 }}</td>
+                        <td class="text-center text-success">{{ totals.won_count }}</td>
+                        <td class="text-end text-success">₹{{ totals.won_value|floatformat:0 }}</td>
+                        <td class="text-center text-danger">{{ totals.lost_count }}</td>
+                        <td class="text-end text-danger">₹{{ totals.lost_value|floatformat:0 }}</td>
+                        <td class="text-center text-dark">{{ totals.total_handled }}</td>
+                        <td class="text-center">{{ totals.win_rate }}%</td>
+                        <td class="text-end text-success">₹{{ totals.cash_collected|floatformat:0 }}</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+                {% endif %}
+            </table>
+        </div>
+    </div>
+
+    <!-- ── CATEGORY & STAGE BREAKDOWN ROW ── -->
+    <div class="row g-3 mb-4">
+        <!-- Category Inquiries -->
+        <div class="col-lg-6">
+            <div class="report-section-card h-100 mb-0">
+                <div class="report-section-header">
+                    <h6 class="fw-bold text-dark mb-0">
+                        <i class="fa-solid fa-tags text-primary me-2"></i>Inquiries by Category ({{ period_label }})
+                    </h6>
+                </div>
+                <div class="p-3">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead>
+                                <tr class="text-muted small">
+                                    <th>Category</th>
+                                    <th class="text-center">Total Inquiries</th>
+                                    <th class="text-center text-success">Won Deals</th>
+                                    <th class="text-end">Quoted Value</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for cat in category_metrics %}
+                                <tr>
+                                    <td>
+                                        <span class="d-inline-block rounded-circle me-1.5" style="width: 10px; height: 10px; background-color: {{ cat.color }};"></span>
+                                        <span class="fw-semibold text-dark">{{ cat.name }}</span>
+                                    </td>
+                                    <td class="text-center fw-bold">{{ cat.count }}</td>
+                                    <td class="text-center text-success fw-bold">{{ cat.won_count }}</td>
+                                    <td class="text-end fw-semibold">₹{{ cat.value|floatformat:0 }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="4" class="text-center text-muted py-3">No category data.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Pipeline Stage Distribution -->
+        <div class="col-lg-6">
+            <div class="report-section-card h-100 mb-0">
+                <div class="report-section-header">
+                    <h6 class="fw-bold text-dark mb-0">
+                        <i class="fa-solid fa-bars-progress text-info me-2"></i>Current Stage Distribution
+                    </h6>
+                </div>
+                <div class="p-3">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead>
+                                <tr class="text-muted small">
+                                    <th>Stage</th>
+                                    <th class="text-center">Current Leads</th>
+                                    <th class="text-end">Total Deal Value</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for stg in stage_metrics %}
+                                <tr>
+                                    <td>
+                                        <span class="d-inline-block rounded-circle me-1.5" style="width: 10px; height: 10px; background-color: {{ stg.color }};"></span>
+                                        <span class="fw-semibold text-dark">{{ stg.name }}</span>
+                                        {% if stg.is_won %}<span class="badge bg-success-subtle text-success ms-1 small">Won</span>{% endif %}
+                                        {% if stg.is_lost %}<span class="badge bg-danger-subtle text-danger ms-1 small">Lost</span>{% endif %}
+                                    </td>
+                                    <td class="text-center fw-bold">{{ stg.count }}</td>
+                                    <td class="text-end fw-semibold">₹{{ stg.value|floatformat:0 }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="3" class="text-center text-muted py-3">No stage distribution.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── DELETED LEADS AUDIT FOOTER BANNER ── -->
+    <div class="alert alert-secondary d-flex flex-wrap align-items-center justify-content-between p-3 rounded-3 shadow-xs">
+        <div class="d-flex align-items-center gap-2">
+            <i class="fa-solid fa-box-archive fa-lg text-secondary"></i>
+            <div>
+                <strong class="text-dark">Deleted Leads Archive:</strong>
+                <span class="text-muted small ms-1">
+                    {{ deleted_leads_count }} deleted inquiries are safely archived and strictly excluded from active counts and revenue metrics.
+                </span>
+            </div>
+        </div>
+        <a href="{% url 'crm_settings' %}?tab=archive" class="btn btn-sm btn-outline-secondary fw-semibold">
+            <i class="fa-solid fa-clock-rotate-left me-1"></i>View Deleted Leads Archive
+        </a>
+    </div>
+</div>
+
+<!-- ═══════════ CUSTOM DATE RANGE MODAL ═══════════ -->
+<div class="modal fade" id="customPeriodModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <form method="get" action="{% url 'crm_reports' %}" class="modal-content border-0 shadow">
+            <input type="hidden" name="period" value="custom">
+            <div class="modal-header py-2.5 px-3 border-bottom">
+                <h6 class="modal-title fw-bold text-dark">
+                    <i class="fa-regular fa-calendar-days text-primary me-2"></i>Select Custom Period
+                </h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3">
+                <div class="mb-2.5">
+                    <label class="form-label small fw-bold text-dark mb-1">Date From</label>
+                    <input type="date" name="date_from" value="{{ start_date|date:'Y-m-d' }}" class="form-control form-control-sm" required>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small fw-bold text-dark mb-1">Date To</label>
+                    <input type="date" name="date_to" value="{{ end_date|date:'Y-m-d' }}" class="form-control form-control-sm" required>
+                </div>
+            </div>
+            <div class="modal-footer py-2 px-3 border-top bg-light">
+                <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-primary fw-bold">Apply Filter</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

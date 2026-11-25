@@ -1,0 +1,358 @@
+{% extends 'job_tickets/base.html' %}
+{% load static %}
+
+{% block title %}{% if lead %}Edit Lead #{{ lead.lead_code }}{% else %}New Sales Inquiry{% endif %} | Sales CRM{% endblock %}
+
+{% block auto_page_title %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 px-4" style="max-width: 1000px;">
+    <!-- Breadcrumb -->
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <nav aria-label="breadcrumb">
+            <ol class="breadcrumb mb-0 small">
+                <li class="breadcrumb-item"><a href="{% url 'crm_pipeline' %}" class="text-decoration-none">Sales CRM</a></li>
+                {% if lead %}
+                <li class="breadcrumb-item"><a href="{% url 'crm_lead_detail' lead.id %}" class="text-decoration-none">#{{ lead.lead_code }}</a></li>
+                <li class="breadcrumb-item active" aria-current="page">Edit</li>
+                {% else %}
+                <li class="breadcrumb-item active" aria-current="page">New Lead</li>
+                {% endif %}
+            </ol>
+        </nav>
+        <a href="{% if lead %}{% url 'crm_lead_detail' lead.id %}{% else %}{% url 'crm_pipeline' %}{% endif %}" class="btn btn-sm btn-outline-secondary">
+            Cancel
+        </a>
+    </div>
+
+    <!-- Main Card -->
+    <div class="card shadow-sm border-0 rounded-3">
+        <div class="card-header bg-white border-bottom py-3 px-4">
+            <h5 class="fw-bold mb-0 text-dark">
+                {% if lead %}
+                    Edit Sales Lead #{{ lead.lead_code }}
+                {% else %}
+                    New Sales Inquiry
+                {% endif %}
+            </h5>
+            <span class="text-muted small">Record customer requirements and sales pipeline inquiry</span>
+        </div>
+
+        <form method="post" enctype="multipart/form-data">
+            {% csrf_token %}
+            <input type="hidden" name="client_id" id="client_id" value="{% if lead %}{{ lead.client_id|default:'' }}{% elif pre_client %}{{ pre_client.id }}{% endif %}">
+
+            <div class="card-body p-4">
+                <!-- Section 1: Customer Details -->
+                <div class="p-3 bg-light rounded-3 border mb-4">
+                    <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5" style="letter-spacing: 0.04em; font-size: 0.74rem;">
+                        Customer Details
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-5">
+                            <label class="form-label small fw-bold text-dark mb-1">Phone Number <span class="text-danger">*</span></label>
+                            <input type="text" name="customer_phone" id="phone-input" class="form-control form-control-sm" value="{% if lead %}{{ lead.customer_phone }}{% elif pre_client %}{{ pre_client.phone }}{% endif %}" placeholder="Phone Number" required autocomplete="off">
+                            <div id="client-lookup-feedback" class="small mt-1 text-muted" style="font-size: 0.78rem;">
+                                {% if pre_client %}
+                                    <span class="text-success fw-bold">Linked Client: {{ pre_client.name }}</span>
+                                {% else %}
+                                    Type phone to search existing customer
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <div class="col-md-7">
+                            <label class="form-label small fw-bold text-dark mb-1">Customer / Organization Name <span class="text-danger">*</span></label>
+                            <input type="text" name="customer_name" id="name-input" class="form-control form-control-sm" value="{% if lead %}{{ lead.customer_name }}{% elif pre_client %}{{ pre_client.name }}{% endif %}" placeholder="Customer / Organization Name" required>
+                        </div>
+
+                        <div class="col-md-6">
+                            <label class="form-label small text-muted mb-1">Site Location / Address</label>
+                            <input type="text" name="site_location" id="location-input" class="form-control form-control-sm" value="{% if lead %}{{ lead.site_location }}{% elif pre_client %}{{ pre_client.address|default:'' }}{% endif %}" placeholder="Site Location / Address">
+                        </div>
+
+                        <div class="col-md-6">
+                            <label class="form-label small text-muted mb-1">Email Address</label>
+                            <input type="email" name="customer_email" id="email-input" class="form-control form-control-sm" value="{% if lead %}{{ lead.customer_email }}{% elif pre_client %}{{ pre_client.email|default:'' }}{% endif %}" placeholder="Email Address">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section 2: Category & Title -->
+                <div class="row g-3 mb-4">
+                    <div class="col-md-5">
+                        <label class="form-label small fw-bold text-dark mb-1">Product Category <span class="text-muted fw-normal">(Optional)</span></label>
+                        <select name="category" id="category-select" class="form-select form-select-sm" onchange="renderCategorySpecs(this.value)">
+                            <option value="" {% if not lead or not lead.category %}selected{% endif %}>-- None / General Inquiry --</option>
+                            {% for cat in categories %}
+                            <option value="{{ cat.code }}" {% if lead and lead.category == cat.code %}selected{% endif %}>{{ cat.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-7">
+                        <label class="form-label small fw-bold text-dark mb-1">Inquiry Title / Description</label>
+                        <input type="text" name="title" class="form-control form-control-sm" value="{{ lead.title }}" placeholder="Inquiry Title / Description">
+                    </div>
+                </div>
+
+                <!-- Section 3: Dynamic Category Specifications -->
+                <div id="dynamic-specs-container" class="p-3 bg-white rounded-3 border mb-4" style="display: none;">
+                    <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5 d-flex justify-content-between align-items-center" style="letter-spacing: 0.04em; font-size: 0.74rem;">
+                        <span id="dynamic-specs-title">SPECIFICATIONS</span>
+                        <span class="badge bg-light text-muted border font-monospace" style="font-size: 0.7rem;" id="dynamic-specs-catname"></span>
+                    </div>
+                    <div class="row g-2" id="dynamic-specs-fields"></div>
+                </div>
+
+                <!-- CCTV Only: Camera Angle Photos Uploader -->
+                <div id="cctv-angles-container" class="p-3 bg-white rounded-3 border mb-4" style="display: none;">
+                    <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5 d-flex justify-content-between align-items-center" style="letter-spacing: 0.04em; font-size: 0.74rem;">
+                        <span><i class="fa-solid fa-video text-primary me-1"></i>Camera Angles & Site Photos (Optional)</span>
+                        <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 rounded-pill" onclick="addCameraAngleRow()">
+                            <i class="fa-solid fa-plus me-1"></i>Add Another Angle
+                        </button>
+                    </div>
+                    <div id="camera-angles-list" class="d-flex flex-column gap-2">
+                        <div class="camera-angle-input-row border rounded-2 p-2 bg-light">
+                            <div class="row g-2 align-items-center">
+                                <div class="col-md-5">
+                                    <input type="text" name="camera_angle_labels" class="form-control form-control-sm" placeholder="Camera 1: Main Entrance">
+                                </div>
+                                <div class="col-md-7">
+                                    <input type="file" name="camera_angle_photos" class="form-control form-control-sm" accept="image/*">
+                                </div>
+                                <div class="col-12 mt-1">
+                                    <input type="text" name="camera_angle_notes" class="form-control form-control-sm" placeholder="Coverage / Lens Notes (Optional)">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section 4: Deal Value, Priority, Follow-up & Stage -->
+                <div class="row g-3 mb-4">
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Deal Value (₹)</label>
+                        <input type="number" step="0.01" name="deal_value" value="{{ lead.deal_value|default:'0.00' }}" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Priority</label>
+                        <select name="priority" class="form-select form-select-sm">
+                            <option value="hot" {% if lead.priority == 'hot' %}selected{% endif %}>High Priority</option>
+                            <option value="warm" {% if lead.priority == 'warm' or not lead %}selected{% endif %}>Medium Priority</option>
+                            <option value="cold" {% if lead.priority == 'cold' %}selected{% endif %}>Low Priority</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Next Follow-up Date</label>
+                        <input type="date" name="next_follow_up" value="{{ lead.next_follow_up|date:'Y-m-d' }}" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-bold text-dark mb-1">Pipeline Stage</label>
+                        <select name="stage" class="form-select form-select-sm">
+                            {% for stg in stages %}
+                            <option value="{{ stg.code }}" {% if lead.stage == stg.code %}selected{% endif %}>{{ stg.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Section 5: Quotation File -->
+                <div class="p-3 bg-light rounded-3 border">
+                    <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5" style="letter-spacing: 0.04em; font-size: 0.74rem;">
+                        Quotation Attachment
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold text-dark mb-1">Quotation Document (PDF / Image)</label>
+                            <input type="file" name="quotation_file" class="form-control form-control-sm" accept=".pdf,.png,.jpg,.jpeg">
+                            {% if lead.quotation_file %}
+                                <div class="small text-muted mt-1">Current file: <a href="{{ lead.quotation_file.url }}" target="_blank">View attached file</a></div>
+                            {% endif %}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small text-muted mb-1">Quotation / Bill Number</label>
+                            <input type="text" name="quotation_number" value="{{ lead.quotation_number }}" class="form-control form-control-sm" placeholder="Quotation / Bill Number">
+                        </div>
+                        <div class="col-12 mt-2">
+                            <label class="form-label small text-muted mb-1">Quotation Notes / Terms</label>
+                            <textarea name="quotation_notes" class="form-control form-control-sm" rows="2" placeholder="Quotation Notes / Terms">{{ lead.quotation_notes }}</textarea>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card-footer bg-light border-top py-3 px-4 d-flex align-items-center justify-content-between">
+                <a href="{% if lead %}{% url 'crm_lead_detail' lead.id %}{% else %}{% url 'crm_pipeline' %}{% endif %}" class="btn btn-light border">
+                    Cancel
+                </a>
+                <button type="submit" class="btn btn-primary fw-bold px-4 shadow-sm">
+                    Save Sales Lead
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{ lead.requirements_data|default:'{}'|json_script:"leadReqDataJson" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+    const categoriesMap = {{ categories_json|safe }};
+    let existingSpecs = {};
+    try {
+        const rawSpecs = document.getElementById('leadReqDataJson')?.textContent;
+        if (rawSpecs) existingSpecs = JSON.parse(rawSpecs);
+    } catch (e) {
+        existingSpecs = {};
+    }
+
+    window.renderCategorySpecs = function(catCode) {
+        const container = document.getElementById('dynamic-specs-container');
+        const fieldsBox = document.getElementById('dynamic-specs-fields');
+        const titleEl = document.getElementById('dynamic-specs-title');
+        const badgeEl = document.getElementById('dynamic-specs-catname');
+        const cctvAnglesContainer = document.getElementById('cctv-angles-container');
+        if (cctvAnglesContainer) {
+            cctvAnglesContainer.style.display = (catCode === 'cctv') ? 'block' : 'none';
+        }
+        if (!container || !fieldsBox) return;
+
+        if (!catCode) {
+            container.style.display = 'none';
+            fieldsBox.innerHTML = '';
+            return;
+        }
+
+        const catData = categoriesMap[catCode];
+        if (!catData || !catData.fields || catData.fields.length === 0) {
+            container.style.display = 'none';
+            fieldsBox.innerHTML = '';
+            return;
+        }
+
+        titleEl.textContent = `${catData.name.toUpperCase()} SPECIFICATIONS`;
+        badgeEl.textContent = catData.name;
+        fieldsBox.innerHTML = '';
+
+        catData.fields.forEach(field => {
+            const col = document.createElement('div');
+            const fType = field.type || 'text';
+            const fKey = field.key;
+            const fLabel = field.label || fKey;
+            const currentVal = (existingSpecs && existingSpecs[fKey] !== undefined) ? existingSpecs[fKey] : (field.default !== undefined ? field.default : '');
+
+            if (fType === 'boolean') {
+                col.className = 'col-md-6 mt-2 d-flex align-items-center';
+                const isChecked = currentVal === true || currentVal === 'true' || currentVal === '1' || currentVal === 1;
+                col.innerHTML = `
+                    <div class="form-check form-switch pt-2">
+                        <input class="form-check-input" type="checkbox" name="spec_${fKey}" id="f_spec_${fKey}" value="1" ${isChecked ? 'checked' : ''}>
+                        <label class="form-check-label small fw-semibold text-dark" for="f_spec_${fKey}">${fLabel}</label>
+                    </div>
+                `;
+            } else if (fType === 'select') {
+                col.className = 'col-md-4';
+                const opts = Array.isArray(field.options) ? field.options : [];
+                let optHtml = opts.map(opt => `<option value="${opt}" ${String(opt) === String(currentVal) ? 'selected' : ''}>${opt}</option>`).join('');
+                col.innerHTML = `
+                    <label class="form-label small text-muted mb-1">${fLabel}</label>
+                    <select name="spec_${fKey}" class="form-select form-select-sm">
+                        ${optHtml}
+                    </select>
+                `;
+            } else if (fType === 'number') {
+                col.className = 'col-md-3';
+                col.innerHTML = `
+                    <label class="form-label small text-muted mb-1">${fLabel}</label>
+                    <input type="number" name="spec_${fKey}" class="form-control form-control-sm" value="${currentVal}">
+                `;
+            } else {
+                col.className = 'col-md-4';
+                col.innerHTML = `
+                    <label class="form-label small text-muted mb-1">${fLabel}</label>
+                    <input type="text" name="spec_${fKey}" class="form-control form-control-sm" value="${currentVal}">
+                `;
+            }
+            fieldsBox.appendChild(col);
+        });
+
+        container.style.display = 'block';
+    };
+
+    window.addCameraAngleRow = function() {
+        const list = document.getElementById('camera-angles-list');
+        if (!list) return;
+        const count = list.querySelectorAll('.camera-angle-input-row').length + 1;
+        const row = document.createElement('div');
+        row.className = 'camera-angle-input-row border rounded-2 p-2 bg-light position-relative';
+        row.innerHTML = `
+            <button type="button" class="btn-close position-absolute top-0 end-0 m-1" style="font-size: 0.65rem;" onclick="this.closest('.camera-angle-input-row').remove()"></button>
+            <div class="row g-2 align-items-center pe-3">
+                <div class="col-md-5">
+                    <input type="text" name="camera_angle_labels" class="form-control form-control-sm" placeholder="Camera ${count}: Label">
+                </div>
+                <div class="col-md-7">
+                    <input type="file" name="camera_angle_photos" class="form-control form-control-sm" accept="image/*">
+                </div>
+                <div class="col-12 mt-1">
+                    <input type="text" name="camera_angle_notes" class="form-control form-control-sm" placeholder="Coverage / Lens Notes (Optional)">
+                </div>
+            </div>
+        `;
+        list.appendChild(row);
+    };
+
+    const catSelect = document.getElementById('category-select');
+    if (catSelect && catSelect.value) {
+        renderCategorySpecs(catSelect.value);
+    }
+
+    const phoneInput = document.getElementById('phone-input');
+    const nameInput = document.getElementById('name-input');
+    const locationInput = document.getElementById('location-input');
+    const emailInput = document.getElementById('email-input');
+    const clientIdHidden = document.getElementById('client_id');
+    const feedbackEl = document.getElementById('client-lookup-feedback');
+
+    let lookupTimeout = null;
+    if (phoneInput) {
+        phoneInput.addEventListener('input', function() {
+            clearTimeout(lookupTimeout);
+            const val = this.value.trim();
+            if (val.length < 5) {
+                feedbackEl.innerHTML = 'Type phone to search existing customer';
+                clientIdHidden.value = '';
+                return;
+            }
+
+            feedbackEl.innerHTML = '<span class="text-primary"><i class="fa-solid fa-spinner fa-spin me-1"></i>Searching client database...</span>';
+
+            lookupTimeout = setTimeout(() => {
+                fetch(`/staff/crm/api/client-lookup/?phone=${encodeURIComponent(val)}`, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.found && data.client) {
+                        feedbackEl.innerHTML = `<span class="text-success fw-bold"><i class="fa-solid fa-check-circle me-1"></i>Client Found: ${data.client.name}</span>`;
+                        clientIdHidden.value = data.client.id;
+                        if (!nameInput.value) nameInput.value = data.client.name;
+                        if (data.client.address && !locationInput.value) locationInput.value = data.client.address;
+                        if (data.client.email && !emailInput.value) emailInput.value = data.client.email;
+                    } else {
+                        feedbackEl.innerHTML = '<span class="text-muted"><i class="fa-solid fa-user-plus me-1"></i>New customer (will be automatically added)</span>';
+                        clientIdHidden.value = '';
+                    }
+                })
+                .catch(() => {
+                    feedbackEl.innerHTML = 'Client lookup ready';
+                });
+            }, 350);
+        });
+    }
+})();
+</script>
+{% endblock %}

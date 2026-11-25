@@ -58,3 +58,4 @@ wcwidth==0.6.0
 whitenoise==6.11.0
 zope.interface==8.2
 qrcode==8.2
+firebase-admin

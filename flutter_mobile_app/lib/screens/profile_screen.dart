@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_update_service.dart';
 import '../services/auth_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_surface_card.dart';
@@ -62,7 +63,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final displayName = fullName.isNotEmpty ? fullName : (username.isNotEmpty ? username : 'Technician');
     final initials = _getInitials(fullName, username);
 
-    return SafeArea(
+    final canPop = Navigator.of(context).canPop();
+    final content = SafeArea(
       child: RefreshIndicator(
         onRefresh: _fetchProfile,
         color: AppColors.primary,
@@ -70,25 +72,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Profile',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.ink900,
-                      ),
-                ),
-                if (_isLoading)
-                  const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+            if (!canPop)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Profile',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.ink900,
+                        ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
+                  if (_isLoading)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                    ),
+                ],
+              ),
+            if (!canPop) const SizedBox(height: 16),
 
             // User Identity Header Card
             AppSurfaceCard(
@@ -206,6 +209,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+
+            // App Updates Card
+            _buildAppUpdatesCard(context),
             const SizedBox(height: 20),
 
             // Logout Action
@@ -256,7 +263,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    'Corezyn • Every Service. One Desk • v1.0.4',
+                    'Corezyn • Every Service. One Desk • v${AppUpdateService.currentVersionName} (Build ${AppUpdateService.currentVersionCode})',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: Colors.grey.shade500,
@@ -269,6 +276,203 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ],
         ),
       ),
+    );
+
+    if (canPop) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Profile', style: TextStyle(fontWeight: FontWeight.w700)),
+          centerTitle: false,
+        ),
+        body: content,
+      );
+    }
+    return content;
+  }
+
+  Widget _buildAppUpdatesCard(BuildContext context) {
+    return AnimatedBuilder(
+      animation: AppUpdateService.instance,
+      builder: (context, _) {
+        final update = AppUpdateService.instance;
+        return AppSurfaceCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withAlpha(30),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.system_update_rounded,
+                      size: 18,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    'Application Updates',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.grey.shade800,
+                    ),
+                  ),
+                  const Spacer(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: Text(
+                      'v${AppUpdateService.currentVersionName} (${AppUpdateService.currentVersionCode})',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (update.updateReady) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.green.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.green.shade200),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle_rounded, color: Colors.green.shade700, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'v${update.latestVersionName} Ready to Apply',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.green.shade900,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Ready to install. Tap below to update.',
+                              style: TextStyle(
+                                color: Colors.green.shade800,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      update.installApk();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green.shade600,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.install_mobile_rounded, size: 18),
+                    label: Text(
+                      '1-Tap Apply Update (v${update.latestVersionName})',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                    ),
+                  ),
+                ),
+              ] else if (update.isDownloading) ...[
+                Text(
+                  'Downloading update...',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: update.downloadProgress > 0 ? update.downloadProgress : null,
+                  backgroundColor: Colors.grey.shade200,
+                  color: AppColors.primary,
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${(update.downloadProgress * 100).toInt()}% downloaded',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                ),
+              ] else if (update.isChecking) ...[
+                Row(
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Checking for updates...',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Background silent OTA update is active.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        update.checkForUpdate(silent: false, context: context);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        side: BorderSide(color: AppColors.primary.withAlpha(128)),
+                      ),
+                      icon: const Icon(Icons.refresh_rounded, size: 15, color: AppColors.primary),
+                      label: const Text(
+                        'Check Now',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 

@@ -853,7 +853,7 @@ def inventory_sales_print_view(request, invoice_number):
 
 @login_required
 def client_dashboard(request):
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -984,7 +984,7 @@ def client_dashboard(request):
 @login_required
 @require_POST
 def edit_client(request, client_id):
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -1035,7 +1035,7 @@ def edit_client(request, client_id):
 
 @login_required
 def client_detail(request, client_id):
-    denied = _staff_access_required(request, "staff_dashboard")
+    denied = _staff_access_required(request, "client_management")
     if denied:
         return denied
 
@@ -1091,6 +1091,15 @@ def client_detail(request, client_id):
     clean_10 = clean_digits[-10:] if len(clean_digits) >= 10 else clean_digits
     whatsapp_url = f"https://wa.me/91{clean_10}" if len(clean_10) == 10 else None
 
+    # Query Sales CRM leads linked by client_id or customer_phone
+    from job_tickets.models_crm import SalesLead
+    crm_leads = list(
+        SalesLead.objects.filter(
+            Q(client=client) | Q(customer_phone__in=variants),
+            is_deleted=False
+        ).distinct().order_by('-created_at')
+    )
+
     context = {
         'client': client,
         'jobs': job_rows,
@@ -1104,6 +1113,7 @@ def client_detail(request, client_id):
         'inventory_bills': inventory_bills,
         'whatsapp_url': whatsapp_url,
         'clean_10_digit': clean_10,
+        'crm_leads': crm_leads,
     }
     return render(request, 'job_tickets/client_detail.html', context)
 

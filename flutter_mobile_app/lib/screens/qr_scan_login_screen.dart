@@ -3,6 +3,8 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../services/auth_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/app_exceptions.dart';
+import '../widgets/app_snackbar.dart';
 
 class QrScanLoginScreen extends StatefulWidget {
   const QrScanLoginScreen({
@@ -54,18 +56,12 @@ class _QrScanLoginScreenState extends State<QrScanLoginScreen> {
       widget.onLoginSuccess();
     } catch (e) {
       if (!mounted) return;
+      final msg = AppException.getDisplayMessage(e);
       setState(() {
         _isProcessing = false;
-        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+        _errorMessage = msg;
       });
-      // Show snackbar
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_errorMessage ?? 'QR Login failed. Please try again.'),
-          backgroundColor: const Color(0xFFEF4444),
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      AppSnackbar.showError(context, e);
     }
   }
 

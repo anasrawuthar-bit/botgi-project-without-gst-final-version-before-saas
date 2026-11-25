@@ -1,0 +1,151 @@
+import socket
+import ssl
+import smtplib
+from django.core.mail import EmailMessage
+from django.core.mail.backends.smtp import EmailBackend
+from django.utils import timezone
+
+
+def get_smtp_backend(smtp_settings):
+    """Creates a dynamic Django SMTP email backend from model settings with smart TLS/SSL auto-guard."""
+    host = (smtp_settings.host or '').strip()
+    try:
+        port = int(smtp_settings.port)
+    except (ValueError, TypeError):
+        port = 587
+
+    use_tls = bool(smtp_settings.use_tls)
+    use_ssl = bool(smtp_settings.use_ssl)
+
+    # Auto-adjust SSL/TLS based on standard ports if misconfigured or both are False
+    if port == 465 and not use_ssl:
+        use_ssl = True
+        use_tls = False
+    elif port == 587 and not use_tls and not use_ssl:
+        use_tls = True
+        use_ssl = False
+    elif use_tls and use_ssl:
+        # Django EmailBackend forbids both being True
+        if port == 465:
+            use_tls = False
+            use_ssl = True
+        else:
+            use_ssl = False
+            use_tls = True
+
+    return EmailBackend(
+        host=host,
+        port=port,
+        username=smtp_settings.username.strip() if smtp_settings.username else None,
+        password=smtp_settings.password.strip() if smtp_settings.password else None,
+        use_tls=use_tls,
+        use_ssl=use_ssl,
+        timeout=10,
+        fail_silently=False,
+    )
+
+
+def test_smtp_connection(smtp_settings, recipient_email):
+    """
+    Sends a live test verification email to confirm socket handshake,
+    credentials authentication, and outbound delivery.
+    """
+    try:
+        backend = get_smtp_backend(smtp_settings)
+        from_addr = (
+            (smtp_settings.from_email or '').strip()
+            or (smtp_settings.username or '').strip()
+            or 'noreply@yourdomain.com'
+        )
+
+        subject = "ZynDesk SMTP Configuration Test - Successful Handshake"
+        body = (
+            f"Hello,\n\n"
+            f"This is an automated test email confirming that your SMTP server connection on ZynDesk is active, "
+            f"verified, and ready for outbound system communications.\n\n"
+            f"Host: {smtp_settings.host}:{smtp_settings.port}\n"
+            f"Protocol: {'SSL' if smtp_settings.use_ssl or smtp_settings.port == 465 else ('TLS' if smtp_settings.use_tls or smtp_settings.port == 587 else 'Standard')}\n"
+            f"Tested At: {timezone.now().strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n"
+            f"Security verification OTPs, automated daily business summaries, and service alerts can now be delivered through this channel.\n\n"
+            f"— CoreZyn ZynDesk Notification Engine"
+        )
+
+        message = EmailMessage(
+            subject=subject,
+            body=body,
+            from_email=from_addr,
+            to=[recipient_email],
+            connection=backend,
+        )
+        message.send(fail_silently=False)
+
+        smtp_settings.is_verified = True
+        smtp_settings.last_tested_at = timezone.now()
+        smtp_settings.save(update_fields=['is_verified', 'last_tested_at'])
+        return True, f"Test email sent successfully to {recipient_email}."
+    except smtplib.SMTPAuthenticationError as e:
+        smtp_settings.is_verified = False
+        smtp_settings.save(update_fields=['is_verified'])
+        err_msg = e.smtp_error.decode('utf-8', errors='ignore') if isinstance(e.smtp_error, bytes) else str(e.smtp_error)
+        return False, f"Authentication Failed (535): Invalid username or password for '{smtp_settings.username}'. Please check your mailbox password in your mail provider (Hostinger/Gmail) and try again. ({err_msg})"
+    except (socket.timeout, TimeoutError):
+        smtp_settings.is_verified = False
+        smtp_settings.save(update_fields=['is_verified'])
+        return False, f"Connection Timed Out: Could not reach {smtp_settings.host}:{smtp_settings.port} within 10 seconds. Check if host/port or SSL/TLS settings are correct."
+    except smtplib.SMTPServerDisconnected as e:
+        smtp_settings.is_verified = False
+        smtp_settings.save(update_fields=['is_verified'])
+        return False, f"Server Disconnected: {smtp_settings.host} closed the connection unexpectedly. Ensure Port {smtp_settings.port} matches your SSL/TLS settings. ({str(e)})"
+    except ssl.SSLError as e:
+        smtp_settings.is_verified = False
+        smtp_settings.save(update_fields=['is_verified'])
+        return False, f"SSL/TLS Security Error: {str(e)}. Please check whether Port {smtp_settings.port} expects SSL (465) or TLS (587)."
+    except socket.gaierror:
+        smtp_settings.is_verified = False
+        smtp_settings.save(update_fields=['is_verified'])
+        return False, f"DNS Lookup Failed: Host '{smtp_settings.host}' could not be resolved. Please verify the SMTP host server name."
+    except smtplib.SMTPException as e:
+        smtp_settings.is_verified = False
+        smtp_settings.save(update_fields=['is_verified'])
+        return False, f"SMTP Error: {str(e)}"
+    except Exception as e:
+        smtp_settings.is_verified = False
+        smtp_settings.save(update_fields=['is_verified'])
+        return False, f"SMTP Connection Failed: {str(e)}"
+
+
+def send_security_otp_email(smtp_settings, recipient_email, otp_code, action_label="Factory Reset"):
+    """
+    Delivers a cryptographically generated 6-digit security OTP.
+    Strictly fails if SMTP is not verified or delivery encounters an error.
+    """
+    if not smtp_settings.is_verified:
+        raise ValueError("SMTP email is not verified. An active, tested SMTP configuration is mandatory.")
+
+    backend = get_smtp_backend(smtp_settings)
+    from_addr = smtp_settings.from_email.strip() or smtp_settings.username.strip() or 'noreply@yourdomain.com'
+
+    subject = f"CRITICAL: ZynDesk Security OTP for {action_label}"
+    body = (
+        f"IMPORTANT SECURITY NOTICE\n"
+        f"=========================\n\n"
+        f"A critical administrative operation has been requested on ZynDesk:\n"
+        f"Operation: {action_label}\n"
+        f"Timestamp: {timezone.now().strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n"
+        f"Your 6-Digit One-Time Security Code is:\n\n"
+        f"    >>  {otp_code}  <<\n\n"
+        f"This code will expire in 10 minutes.\n"
+        f"It is strictly required to authorize the requested operation.\n\n"
+        f"If you did NOT request this, someone may have accessed your unlocked session. "
+        f"Please change your password immediately.\n\n"
+        f"— CoreZyn ZynDesk Security System"
+    )
+
+    message = EmailMessage(
+        subject=subject,
+        body=body,
+        from_email=from_addr,
+        to=[recipient_email],
+        connection=backend,
+    )
+    message.send(fail_silently=False)
