@@ -70,12 +70,13 @@
 
 /* ── Clean Ergonomic Team Workplace Chat & Task Center ─────────────── */
 .chat-page-wrapper {
-    margin: 0.5rem 0.85rem 1.5rem 0.85rem;
+    margin: 0.25rem 0.75rem 0.35rem 0.75rem;
 }
 
 .chat-container {
-    height: calc(100vh - 145px);
-    min-height: 620px;
+    height: calc(100vh - 108px);
+    height: calc(100dvh - 108px);
+    min-height: 380px;
     background: #ffffff;
     border-radius: 16px;
     border: 1px solid #e2e8f0;
@@ -475,6 +476,23 @@ html.init-task-view #chatSidebar {
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
+}
+/* Compact width for photo & document bubbles */
+.chat-bubble.bubble-media-compact {
+    max-width: min(270px, 75%);
+    padding: 0.55rem 0.65rem;
+}
+.chat-photo-thumb {
+    display: block;
+    width: 100%;
+    max-height: 190px;
+    object-fit: cover;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+.chat-photo-thumb:hover {
+    opacity: 0.92;
 }
 .chat-bubble.bubble-task-card {
     align-self: center;
@@ -3174,39 +3192,42 @@ function renderMessageBubble(msg, container) {
     }
 
     if (msg.media) {
+        div.classList.add('bubble-media-compact');
         const m = msg.media;
-        if (msg.message_type === 'photo' && m.media_url) {
+        const safeUrl = escapeJs(m.media_url || '');
+        const safeName = escapeJs(m.file_name || 'Attachment');
+        const fn = (m.file_name || '').toLowerCase();
+        const isImg = msg.message_type === 'photo' || /\.(jpg|jpeg|png|gif|webp)$/i.test(fn);
+
+        if (isImg && m.media_url) {
             bodyHtml += `
-                <div class="mt-2">
-                    <a href="${m.media_url}" target="_blank">
-                        <img src="${m.media_url}" class="img-thumbnail rounded" style="max-height: 200px; max-width: 100%;" alt="Photo">
-                    </a>
+                <div class="mt-1">
+                    <img src="${m.media_url}" class="chat-photo-thumb" alt="${escapeHtml(m.file_name) || 'Photo'}" onclick="event.stopPropagation(); openChatMediaPreview('${safeUrl}', '${safeName}', 'image')">
                 </div>
             `;
         } else if (m.media_url) {
-            const fn = (m.file_name || '').toLowerCase();
             let iconClass = 'fa-solid fa-file-lines text-secondary';
+            let previewKind = 'file';
             if (fn.endsWith('.pdf')) {
                 iconClass = 'fa-solid fa-file-pdf text-danger';
-            } else if (fn.match(/\.(jpg|jpeg|png|gif|webp)$/)) {
-                iconClass = 'fa-solid fa-file-image text-primary';
+                previewKind = 'pdf';
             } else if (fn.match(/\.(doc|docx)$/)) {
                 iconClass = 'fa-solid fa-file-word text-info';
             } else if (fn.match(/\.(xls|xlsx|csv)$/)) {
                 iconClass = 'fa-solid fa-file-excel text-success';
             }
             bodyHtml += `
-                <div class="chat-doc-card">
+                <div class="chat-doc-card" onclick="event.stopPropagation(); openChatMediaPreview('${safeUrl}', '${safeName}', '${previewKind}')" style="cursor: pointer;">
                     <i class="${iconClass} fs-4 flex-shrink-0"></i>
                     <div class="chat-doc-meta">
                         <span class="text-truncate d-block fw-bold">${escapeHtml(m.file_name) || 'Document'}</span>
                         <small class="text-muted">${(m.file_size / 1024).toFixed(1)} KB</small>
                     </div>
                     <div class="chat-doc-actions">
-                        <a href="${m.media_url}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary px-2 py-1 fw-semibold" title="Preview document">
+                        <button type="button" onclick="event.stopPropagation(); openChatMediaPreview('${safeUrl}', '${safeName}', '${previewKind}')" class="btn btn-sm btn-outline-secondary px-2 py-1 fw-semibold" title="Preview document">
                             <i class="fa-regular fa-eye"></i>
-                        </a>
-                        <a href="${m.media_url}" download="${escapeHtml(m.file_name) || 'download'}" class="btn btn-sm btn-primary px-2 py-1 fw-semibold" title="Download file">
+                        </button>
+                        <a href="${m.media_url}" download="${escapeHtml(m.file_name) || 'download'}" onclick="event.stopPropagation();" class="btn btn-sm btn-primary px-2 py-1 fw-semibold" title="Download file">
                             <i class="fa-solid fa-download"></i>
                         </a>
                     </div>
@@ -4164,6 +4185,78 @@ function confirmDeleteChatMessage(msgId, canDeleteEveryone) {
         if (!confirm('Remove this message for you?')) return;
         doDeleteChatMessage(msgId, 'me');
     }
+}
+
+// ── In-Page Chat Media Preview Modal ──────────────────────────────────────────
+function openChatMediaPreview(url, fileName, kind) {
+    let modalEl = document.getElementById('chatMediaPreviewModal');
+    if (!modalEl) {
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = `
+            <div class="modal fade" id="chatMediaPreviewModal" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-lg modal-dialog-centered">
+                    <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+                        <div class="modal-header border-bottom py-2.5 px-3.5">
+                            <h6 class="modal-title fw-bold text-truncate mb-0" id="chatMediaPreviewTitle">Preview</h6>
+                            <div class="d-flex align-items-center gap-2 ms-auto">
+                                <a id="chatMediaPreviewDownload" href="#" download class="btn btn-sm btn-primary fw-semibold">
+                                    <i class="fa-solid fa-download me-1"></i>Download
+                                </a>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                            </div>
+                        </div>
+                        <div class="modal-body p-0 bg-dark bg-opacity-10 d-flex align-items-center justify-content-center" id="chatMediaPreviewBody" style="min-height: 260px; max-height: 78vh; overflow: auto;"></div>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(wrapper.firstElementChild);
+        modalEl = document.getElementById('chatMediaPreviewModal');
+    }
+
+    const titleEl = document.getElementById('chatMediaPreviewTitle');
+    const dlEl = document.getElementById('chatMediaPreviewDownload');
+    const bodyEl = document.getElementById('chatMediaPreviewBody');
+
+    titleEl.textContent = fileName || 'Preview';
+    dlEl.href = url;
+    dlEl.setAttribute('download', fileName || 'download');
+    bodyEl.innerHTML = '';
+
+    if (kind === 'image') {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = fileName || 'Photo';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = '76vh';
+        img.style.objectFit = 'contain';
+        bodyEl.appendChild(img);
+    } else if (kind === 'pdf') {
+        const frame = document.createElement('iframe');
+        frame.src = url;
+        frame.style.width = '100%';
+        frame.style.height = '75vh';
+        frame.style.border = 'none';
+        bodyEl.appendChild(frame);
+    } else {
+        const box = document.createElement('div');
+        box.className = 'text-center p-5 bg-white w-100';
+        const icon = document.createElement('i');
+        icon.className = 'fa-solid fa-file-lines text-primary mb-3';
+        icon.style.fontSize = '3rem';
+        const nameP = document.createElement('div');
+        nameP.className = 'fw-bold text-dark mb-2';
+        nameP.textContent = fileName || 'Attached File';
+        const hintP = document.createElement('div');
+        hintP.className = 'small text-muted mb-3';
+        hintP.textContent = 'Click Download to save or open this file on your device.';
+        box.appendChild(icon);
+        box.appendChild(nameP);
+        box.appendChild(hintP);
+        bodyEl.appendChild(box);
+    }
+
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
 }
 
 function doDeleteChatMessage(msgId, scope) {

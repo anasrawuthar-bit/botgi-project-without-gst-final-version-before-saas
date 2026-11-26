@@ -264,25 +264,29 @@ class PushMessagingService {
         }
       });
 
-      await FirebaseMessaging.instance.register();
-
-      // Always ensure token is fetched and uploaded even if onRegistered didn't fire
-      if (!uploaded) {
-        try {
-          // ignore: deprecated_member_use
-          final token = await FirebaseMessaging.instance.getToken();
-          if (token != null && token.isNotEmpty && authService.isAuthenticated) {
-            await _persistAndUploadToken(authService, token);
-          } else if (_cachedFcmToken != null && _cachedFcmToken!.isNotEmpty) {
-            await _persistAndUploadToken(authService, _cachedFcmToken!);
-          } else {
-            _lastSyncStatus = 'FCM getToken() returned empty';
-          }
-        } catch (e) {
-          _lastSyncError = e.toString();
-          _lastSyncStatus = 'FCM getToken failed';
-          debugPrint('FCM getToken fallback warning: $e');
+      // Standard Android FCM token fetch first (most reliable across Play Services versions)
+      try {
+        // ignore: deprecated_member_use
+        final token = await FirebaseMessaging.instance.getToken();
+        if (token != null && token.isNotEmpty && authService.isAuthenticated) {
+          uploaded = true;
+          await _persistAndUploadToken(authService, token);
         }
+      } catch (e) {
+        _lastSyncError = e.toString();
+        _lastSyncStatus = 'FCM getToken failed';
+        debugPrint('FCM getToken warning: $e');
+      }
+
+      // Also call register() in its own try/catch so a register() failure never blocks getToken()
+      try {
+        await FirebaseMessaging.instance.register();
+      } catch (e) {
+        debugPrint('FCM register() warning: $e');
+      }
+
+      if (!uploaded && _cachedFcmToken != null && _cachedFcmToken!.isNotEmpty) {
+        await _persistAndUploadToken(authService, _cachedFcmToken!);
       }
     } catch (e) {
       _lastSyncError = e.toString();

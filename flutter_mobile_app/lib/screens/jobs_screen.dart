@@ -22,12 +22,14 @@ class JobsScreen extends StatefulWidget {
     required this.jobsService,
     this.initialScope,
     this.initialPreset,
+    this.navEpoch = 0,
   });
 
   final AuthService authService;
   final JobsService jobsService;
   final String? initialScope;
   final String? initialPreset;
+  final int navEpoch;
 
   @override
   State<JobsScreen> createState() => _JobsScreenState();
@@ -82,11 +84,18 @@ class _JobsScreenState extends State<JobsScreen> with AutomaticKeepAliveClientMi
   @override
   void didUpdateWidget(JobsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((widget.initialScope != null && widget.initialScope != _scope) ||
-        (widget.initialPreset != null && widget.initialPreset != _preset)) {
+    final navTriggered = widget.navEpoch != oldWidget.navEpoch;
+    final scopeChanged = widget.initialScope != oldWidget.initialScope &&
+        widget.initialScope != null &&
+        widget.initialScope != _scope;
+    final presetChanged = widget.initialPreset != oldWidget.initialPreset &&
+        widget.initialPreset != null &&
+        widget.initialPreset != _preset;
+
+    if (navTriggered || scopeChanged || presetChanged) {
       applyExternalFilters(
-        scope: widget.initialScope,
-        preset: widget.initialPreset,
+        scope: (navTriggered || scopeChanged) ? widget.initialScope : null,
+        preset: (navTriggered || presetChanged) ? widget.initialPreset : null,
       );
     }
   }

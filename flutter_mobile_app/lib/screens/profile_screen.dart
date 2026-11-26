@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../services/app_update_service.dart';
 import '../services/auth_service.dart';
-import '../services/notification_service.dart';
-import '../services/push_messaging_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_surface_card.dart';
 
@@ -237,8 +235,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 32),
 
             // App Branding Footer
-            _buildPushDiagnosticsCard(),
-            const SizedBox(height: 16),
             Center(
               child: Column(
                 children: [
@@ -477,96 +473,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         );
       },
-    );
-  }
-
-  Widget _buildPushDiagnosticsCard() {
-    final push = PushMessagingService.instance;
-    final tokenPreview = (push.cachedFcmToken != null && push.cachedFcmToken!.length > 14)
-        ? '${push.cachedFcmToken!.substring(0, 14)}...'
-        : (push.cachedFcmToken ?? 'None');
-
-    return AppSurfaceCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.notifications_active_outlined, size: 18, color: AppColors.primary),
-              const SizedBox(width: 8),
-              const Text(
-                'Push Notifications',
-                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.ink900),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: push.lastSyncStatus == 'Registered on server'
-                      ? Colors.green.shade50
-                      : Colors.orange.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  push.lastSyncStatus,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: push.lastSyncStatus == 'Registered on server'
-                        ? Colors.green.shade700
-                        : Colors.orange.shade800,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Firebase: ${push.isFirebaseReady ? "Ready" : "Failed"} • Token: $tokenPreview',
-            style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
-          ),
-          if (push.lastSyncError != null && push.lastSyncError!.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(
-              push.lastSyncError!,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: Colors.red.shade700),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    await push.syncTokenWithBackend(widget.authService);
-                    if (mounted) setState(() {});
-                  },
-                  icon: const Icon(Icons.sync_rounded, size: 16),
-                  label: const Text('Sync Token', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    await NotificationService.instance.showPushNotification(
-                      channelId: NotificationService.jobChannelId,
-                      title: 'ZynDesk Test Notification',
-                      body: 'Notification sound & tray delivery are working!',
-                      data: const {'type': 'job_assigned'},
-                    );
-                  },
-                  icon: const Icon(Icons.notifications_rounded, size: 16),
-                  label: const Text('Test Alert', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 

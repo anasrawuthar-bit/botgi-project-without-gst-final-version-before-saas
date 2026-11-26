@@ -3,10 +3,10 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/chat_model.dart';
 import '../models/task_model.dart';
@@ -463,35 +463,119 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     captionCtrl.dispose();
   }
 
+  static const MethodChannel _docViewerChannel =
+      MethodChannel('com.corezyn.zyndesk/doc_viewer');
+
+  Future<File?> _downloadMediaToTemp(String url, String fileName) async {
+    final uri = Uri.parse(url);
+    final response = await widget.authService.apiClient
+        .get(uri, headers: widget.authService.authHeaders());
+    if (response.statusCode != 200) return null;
+    final tempDir = await getTemporaryDirectory();
+    final safeName = fileName.isNotEmpty
+        ? fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+        : 'file_${DateTime.now().millisecondsSinceEpoch}';
+    final file = File('${tempDir.path}/$safeName');
+    await file.writeAsBytes(response.bodyBytes);
+    return file;
+  }
+
   /// Opens a document/image in-app instead of launching browser.
   Future<void> _openDocumentInApp(ChatMessageModel msg) async {
     final media = msg.media!;
     final url = media.mediaUrl;
-    final fileName = media.fileName.toLowerCase();
+    final rawName = media.fileName.isNotEmpty ? media.fileName : 'Attachment';
+    final fileName = rawName.toLowerCase();
 
-    // Images: show in full-screen viewer
     if (RegExp(r'\.(jpg|jpeg|png|gif|webp)$').hasMatch(fileName)) {
-      _showPhotoPreview(url);
+      _showPhotoPreview(url, fileName: rawName);
       return;
     }
 
-    // For PDF and other docs: download to temp and open with system chooser
-    // (system chooser = uses installed PDF viewer, not browser)
     try {
-      AppSnackbar.showInfo(context, 'Opening file...');
-      final uri = Uri.parse(url);
-      final response = await widget.authService.apiClient.get(uri, headers: widget.authService.authHeaders());
-      if (response.statusCode == 200) {
-        final tempDir = await getTemporaryDirectory();
-        final filePath = '${tempDir.path}/${media.fileName.isNotEmpty ? media.fileName : 'file'}';
-        await File(filePath).writeAsBytes(response.bodyBytes);
-        final fileUri = Uri.file(filePath);
-        if (await canLaunchUrl(fileUri)) {
-          await launchUrl(fileUri, mode: LaunchMode.externalApplication);
-        }
-      } else {
-        if (mounted) AppSnackbar.showError(context, 'Could not download file.');
+      AppSnackbar.showInfo(context, 'Loading document...');
+      final file = await _downloadMediaToTemp(url, rawName);
+      if (!mounted) return;
+      if (file == null) {
+        AppSnackbar.showError(context, 'Could not download file.');
+        return;
       }
+
+      if (fileName.endsWith('.pdf')) {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => _InAppPdfViewerScreen(
+              filePath: file.path,
+              fileName: rawName,
+              channel: _docViewerChannel,
+            ),
+          ),
+        );
+        return;
+      }
+
+      // Non-PDF document: show clean in-app preview sheet with Open & Share
+      await showModalBottomSheet(
+        context: context,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2563EB).withValues(alpha: 0.10),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.description_rounded, color: Color(0xFF2563EB), size: 32),
+                ),
+                const SizedBox(height: 12),
+                Text(rawName, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                if (media.fileSizeFormatted.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(media.fileSizeFormatted, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                ],
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await _docViewerChannel.invokeMethod('shareFile', {
+                            'filePath': file.path,
+                            'title': 'Share $rawName',
+                          });
+                        },
+                        icon: const Icon(Icons.share_rounded, size: 18),
+                        label: const Text('Share'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await _docViewerChannel.invokeMethod('openWithSystemApp', {
+                            'filePath': file.path,
+                          });
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: const Text('Open'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     } catch (e) {
       if (mounted) AppSnackbar.showError(context, 'Could not open file: $e');
     }
@@ -832,28 +916,85 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     }
   }
 
-  void _showPhotoPreview(String url) {
+  void _showPhotoPreview(String url, {String? fileName}) {
+    final name = (fileName != null && fileName.isNotEmpty)
+        ? fileName
+        : 'zyndesk_${DateTime.now().millisecondsSinceEpoch}.jpg';
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(12),
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         child: Stack(
           alignment: Alignment.topRight,
           children: [
-            InteractiveViewer(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  url,
-                  headers: widget.authService.authHeaders(),
-                  fit: BoxFit.contain,
+            Center(
+              child: InteractiveViewer(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(
+                    url,
+                    headers: widget.authService.authHeaders(),
+                    fit: BoxFit.contain,
+                  ),
                 ),
               ),
             ),
-            IconButton.filled(
-              icon: const Icon(Icons.close),
-              onPressed: () => Navigator.of(ctx).pop(),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton.filled(
+                    style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                    tooltip: 'Save to Gallery',
+                    icon: const Icon(Icons.download_rounded, color: Colors.white),
+                    onPressed: () async {
+                      try {
+                        final f = await _downloadMediaToTemp(url, name);
+                        if (f == null) {
+                          if (mounted) AppSnackbar.showError(context, 'Failed to download image.');
+                          return;
+                        }
+                        await _docViewerChannel.invokeMethod('saveImageToGallery', {
+                          'filePath': f.path,
+                          'fileName': name,
+                        });
+                        if (mounted) AppSnackbar.showSuccess(context, 'Saved to Gallery.');
+                      } catch (e) {
+                        if (mounted) AppSnackbar.showError(context, 'Could not save: $e');
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filled(
+                    style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                    tooltip: 'Share',
+                    icon: const Icon(Icons.share_rounded, color: Colors.white),
+                    onPressed: () async {
+                      try {
+                        final f = await _downloadMediaToTemp(url, name);
+                        if (f == null) return;
+                        await _docViewerChannel.invokeMethod('shareFile', {
+                          'filePath': f.path,
+                          'mimeType': 'image/*',
+                          'title': 'Share Photo',
+                        });
+                      } catch (e) {
+                        if (mounted) AppSnackbar.showError(context, 'Could not share: $e');
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filled(
+                    style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1219,7 +1360,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.78,
+          maxWidth: MediaQuery.of(context).size.width * 0.66,
         ),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
@@ -1471,7 +1612,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.75,
+          maxWidth: MediaQuery.of(context).size.width * 0.62,
         ),
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
@@ -1497,14 +1638,14 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
               ),
             ],
             InkWell(
-              onTap: () => _showPhotoPreview(media.mediaUrl),
+              onTap: () => _showPhotoPreview(media.mediaUrl, fileName: media.fileName),
               borderRadius: BorderRadius.circular(12),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: Image.network(
                   media.mediaUrl,
                   headers: authHeaders,
-                  height: 180,
+                  height: 165,
                   width: double.infinity,
                   fit: BoxFit.cover,
                   errorBuilder: (context, error, stackTrace) => Container(
@@ -1576,7 +1717,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.78,
+          maxWidth: MediaQuery.of(context).size.width * 0.66,
         ),
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
@@ -1799,6 +1940,154 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _InAppPdfViewerScreen extends StatefulWidget {
+  const _InAppPdfViewerScreen({
+    required this.filePath,
+    required this.fileName,
+    required this.channel,
+  });
+
+  final String filePath;
+  final String fileName;
+  final MethodChannel channel;
+
+  @override
+  State<_InAppPdfViewerScreen> createState() => _InAppPdfViewerScreenState();
+}
+
+class _InAppPdfViewerScreenState extends State<_InAppPdfViewerScreen> {
+  int _pageCount = 0;
+  int _currentPage = 0;
+  bool _loading = true;
+  String? _error;
+  final Map<int, Uint8List> _pageCache = <int, Uint8List>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _initPdf();
+  }
+
+  Future<void> _initPdf() async {
+    try {
+      final count = await widget.channel.invokeMethod<int>('getPdfPageCount', {
+            'filePath': widget.filePath,
+          }) ??
+          0;
+      if (!mounted) return;
+      setState(() {
+        _pageCount = count;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Unable to render PDF in-app: $e';
+        });
+      }
+    }
+  }
+
+  Future<Uint8List?> _renderPage(int index) async {
+    if (_pageCache.containsKey(index)) return _pageCache[index];
+    final bytes = await widget.channel.invokeMethod<Uint8List>('renderPdfPage', {
+      'filePath': widget.filePath,
+      'pageIndex': index,
+      'width': 1200,
+    });
+    if (bytes != null) {
+      _pageCache[index] = bytes;
+    }
+    return bytes;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.fileName, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+            if (_pageCount > 0)
+              Text('Page ${_currentPage + 1} of $_pageCount', style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Share',
+            icon: const Icon(Icons.share_rounded),
+            onPressed: () async {
+              await widget.channel.invokeMethod('shareFile', {
+                'filePath': widget.filePath,
+                'mimeType': 'application/pdf',
+                'title': 'Share ${widget.fileName}',
+              });
+            },
+          ),
+          IconButton(
+            tooltip: 'Open with external app',
+            icon: const Icon(Icons.open_in_new_rounded),
+            onPressed: () async {
+              await widget.channel.invokeMethod('openWithSystemApp', {
+                'filePath': widget.filePath,
+                'mimeType': 'application/pdf',
+              });
+            },
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.picture_as_pdf_rounded, size: 48, color: Colors.red),
+                        const SizedBox(height: 12),
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => widget.channel.invokeMethod('openWithSystemApp', {
+                            'filePath': widget.filePath,
+                            'mimeType': 'application/pdf',
+                          }),
+                          icon: const Icon(Icons.open_in_new_rounded),
+                          label: const Text('Open with PDF Viewer'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : PageView.builder(
+                  itemCount: _pageCount,
+                  onPageChanged: (i) => setState(() => _currentPage = i),
+                  itemBuilder: (context, index) {
+                    return FutureBuilder<Uint8List?>(
+                      future: _renderPage(index),
+                      builder: (context, snap) {
+                        if (!snap.hasData) {
+                          return const Center(child: CircularProgressIndicator());
+                        }
+                        return InteractiveViewer(
+                          minScale: 0.8,
+                          maxScale: 4.0,
+                          child: Center(
+                            child: Image.memory(snap.data!, fit: BoxFit.contain),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
     );
   }
 }

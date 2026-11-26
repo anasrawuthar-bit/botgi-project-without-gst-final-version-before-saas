@@ -50,7 +50,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final Set<String> _knownJobCodes = <String>{};
   int _activeTaskCount = 0;
   int _unreadChatCount = 0;
-  bool _hasLoadedChatUnreadOnce = false;
 
   @override
   void initState() {
@@ -96,7 +95,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      NotificationService.instance.clearAllNotifications();
+      NotificationService.instance.clearDeliveredNotifications();
     }
   }
 
@@ -118,7 +117,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<void> _initNotifications() async {
     await NotificationService.instance.init();
-    await NotificationService.instance.clearAllNotifications();
+    await NotificationService.instance.clearDeliveredNotifications();
     PushMessagingService.instance.attachSession(
       widget.authService,
       onForegroundEventRefresh: () {
@@ -371,32 +370,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     try {
       final count = await widget.chatService.fetchUnreadCount();
       if (!mounted) return;
-      final prev = _unreadChatCount;
-      final hadLoaded = _hasLoadedChatUnreadOnce;
-      _hasLoadedChatUnreadOnce = true;
-      setState(() {
-        _unreadChatCount = count;
-      });
-      // Fallback local notification if unread chat messages increased while user is not inside chat
-      if (hadLoaded && count > prev && NotificationService.instance.activeChatChannelId == null) {
-        NotificationService.instance.showPushNotification(
-          channelId: NotificationService.chatChannelId,
-          title: 'New Team Chat Message',
-          body: 'You have $count unread message${count == 1 ? '' : 's'}.',
-          data: const {'type': 'chat_message'},
-          badgeCount: _totalBadgeCount(),
-        );
+      if (_unreadChatCount != count) {
+        setState(() {
+          _unreadChatCount = count;
+        });
       }
     } catch (_) {}
   }
 
   String _jobsInitialScope = 'active';
   String _jobsInitialPreset = 'all';
+  int _jobsNavEpoch = 0;
 
   void _navigateToJobs({String? scope, String? preset}) {
     setState(() {
       _jobsInitialScope = scope ?? 'all';
       _jobsInitialPreset = preset ?? 'all';
+      _jobsNavEpoch++;
       _currentIndex = 1;
     });
   }
@@ -429,6 +419,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         jobsService: widget.jobsService,
         initialScope: _jobsInitialScope,
         initialPreset: _jobsInitialPreset,
+        navEpoch: _jobsNavEpoch,
       ),
       TeamChatScreen(
         chatService: widget.chatService,

@@ -325,6 +325,12 @@ def dispatch_task_push(task, *, event_type='task_assigned', actor=None):
         else:
             body = f"Priority: {task.get_priority_display()} • Tap to open directive."
 
+        if push_type == 'task_alarm':
+            from job_tickets.models import Task
+            Task.objects.filter(id=task.id, alarm_push_sent_at__isnull=True).update(
+                alarm_push_sent_at=timezone.now()
+            )
+
         send_push_to_users(
             recipient_ids,
             title=title,

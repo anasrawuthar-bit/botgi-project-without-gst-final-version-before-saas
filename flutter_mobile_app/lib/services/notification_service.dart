@@ -190,6 +190,7 @@ class NotificationService {
           importance: Importance.max,
           playSound: true,
           sound: RawResourceAndroidNotificationSound('task_alarm'),
+          audioAttributesUsage: AudioAttributesUsage.alarm,
           enableVibration: true,
           showBadge: true,
         ),
@@ -233,6 +234,23 @@ class NotificationService {
   Future<void> clearAllNotifications() async {
     try {
       await _notificationsPlugin.cancelAll();
+    } catch (_) {}
+  }
+
+  /// Cancel only currently delivered notifications in the shade without removing
+  /// pending scheduled alarms (`zonedSchedule`).
+  Future<void> clearDeliveredNotifications() async {
+    try {
+      final androidPlugin = _notificationsPlugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin != null) {
+        final active = await androidPlugin.getActiveNotifications();
+        for (final item in active) {
+          if (item.id != null) {
+            await _notificationsPlugin.cancel(id: item.id!);
+          }
+        }
+      }
     } catch (_) {}
   }
 
@@ -328,6 +346,9 @@ class NotificationService {
       channelDescription: 'Melodic alarm ringtone & vibration alerts for scheduled directives and open pool tasks',
       importance: Importance.max,
       priority: Priority.max,
+      category: AndroidNotificationCategory.alarm,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+      fullScreenIntent: true,
       playSound: true,
       sound: const RawResourceAndroidNotificationSound('task_alarm'),
       enableVibration: true,
@@ -537,15 +558,27 @@ class NotificationService {
       final prefix = isOpenPool ? '🔔 [OPEN POOL ALARM]' : '🔔 [TASK ALARM]';
       final body = cleanDesc.isNotEmpty ? cleanDesc : 'Scheduled alarm directive time reached.';
 
-      await _notificationsPlugin.zonedSchedule(
-        id: taskId + 90000,
-        title: '$prefix $title',
-        body: body,
-        scheduledDate: tzTime,
-        notificationDetails: notificationDetails,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        payload: jsonEncode({'type': 'task_alarm', 'task_id': taskId.toString()}),
-      );
+      try {
+        await _notificationsPlugin.zonedSchedule(
+          id: taskId + 90000,
+          title: '$prefix $title',
+          body: body,
+          scheduledDate: tzTime,
+          notificationDetails: notificationDetails,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          payload: jsonEncode({'type': 'task_alarm', 'task_id': taskId.toString()}),
+        );
+      } catch (_) {
+        await _notificationsPlugin.zonedSchedule(
+          id: taskId + 90000,
+          title: '$prefix $title',
+          body: body,
+          scheduledDate: tzTime,
+          notificationDetails: notificationDetails,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: jsonEncode({'type': 'task_alarm', 'task_id': taskId.toString()}),
+        );
+      }
     } catch (_) {
       // Exact background scheduling fallback handled by active in-app timers
     }

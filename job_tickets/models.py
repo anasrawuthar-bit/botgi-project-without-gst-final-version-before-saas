@@ -1677,6 +1677,12 @@ class Task(models.Model):
         blank=True,
         help_text='Specific time to trigger the alarm (defaults to due_date or immediate if blank).',
     )
+    alarm_push_sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text='Timestamp when the due alarm FCM push notification was dispatched.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
