@@ -157,6 +157,48 @@
                     </div>
                 </div>
 
+                <!-- Section 4b: Lead Source & Referral Type -->
+                <div class="p-3 bg-light rounded-3 border mb-4">
+                    <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5" style="letter-spacing: 0.04em; font-size: 0.74rem;">
+                        Lead Source &amp; Referral
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold text-dark mb-1">Lead Source</label>
+                            <select name="lead_source" id="leadSourceSelect" class="form-select form-select-sm">
+                                {% for val, label in lead_source_choices %}
+                                <option value="{{ val }}" {% if lead.lead_source == val or not lead and val == 'walk_in' %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold text-dark mb-1">Referral Type</label>
+                            <select name="referral_type" id="referralTypeSelect" class="form-select form-select-sm" onchange="syncReferralFields()">
+                                {% for val, label in referral_type_choices %}
+                                <option value="{{ val }}" {% if lead.referral_type == val or not lead and val == 'none' %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4 {% if lead.referral_type != 'staff' %}d-none{% endif %}" id="referralStaffWrap">
+                            <label class="form-label small fw-bold text-dark mb-1">Referred By (Staff)</label>
+                            <select name="referred_by_user" class="form-select form-select-sm">
+                                <option value="">-- Select Staff --</option>
+                                {% for su in referral_staff_users %}
+                                <option value="{{ su.id }}" {% if lead.referred_by_user_id == su.id %}selected{% endif %}>{{ su.get_full_name|default:su.username }} (@{{ su.username }})</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4 {% if lead.referral_type != 'external' %}d-none{% endif %}" id="referralExternalNameWrap">
+                            <label class="form-label small fw-bold text-dark mb-1">External Referrer Name</label>
+                            <input type="text" name="referral_name" value="{{ lead.referral_name|default:'' }}" class="form-control form-control-sm" placeholder="Person / Partner Name">
+                        </div>
+                        <div class="col-md-4 {% if lead.referral_type != 'external' %}d-none{% endif %}" id="referralExternalPhoneWrap">
+                            <label class="form-label small fw-bold text-dark mb-1">External Referrer Phone</label>
+                            <input type="text" name="referral_phone" value="{{ lead.referral_phone|default:'' }}" class="form-control form-control-sm" placeholder="Phone Number">
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Section 5: Quotation File -->
                 <div class="p-3 bg-light rounded-3 border">
                     <div class="fw-bold small text-dark text-uppercase border-bottom pb-1 mb-2.5" style="letter-spacing: 0.04em; font-size: 0.74rem;">
@@ -199,6 +241,12 @@
 
 {% block extra_js %}
 <script>
+function syncReferralFields() {
+    const val = document.getElementById('referralTypeSelect')?.value || 'none';
+    document.getElementById('referralStaffWrap')?.classList.toggle('d-none', val !== 'staff');
+    document.getElementById('referralExternalNameWrap')?.classList.toggle('d-none', val !== 'external');
+    document.getElementById('referralExternalPhoneWrap')?.classList.toggle('d-none', val !== 'external');
+}
 (() => {
     const categoriesMap = {{ categories_json|safe }};
     let existingSpecs = {};

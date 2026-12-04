@@ -88,8 +88,8 @@ def crm_reports_view(request):
     - Category breakdown
     - Stage funnel distribution
     """
-    if not _staff_check(request):
-        return HttpResponseForbidden("Access denied. Staff privilege required.")
+    if not _staff_check(request) or not user_has_staff_access(request.user, "crm_reports"):
+        return HttpResponseForbidden("Access denied. CRM Reports permission required.")
 
     company = CompanyProfile.get_profile()
     today = timezone.localdate()
@@ -283,6 +283,38 @@ def crm_reports_view(request):
             'value': stg_val,
         })
 
+    # Source & Referral metrics for the period
+    source_metrics = []
+    for src_code, src_label in SalesLead.LeadSource.choices:
+        src_qs = period_leads.filter(lead_source=src_code)
+        src_count = src_qs.count()
+        src_won = won_leads_period.filter(lead_source=src_code).count()
+        src_val = src_qs.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+        if src_count > 0 or src_won > 0:
+            source_metrics.append({
+                'code': src_code,
+                'label': src_label,
+                'count': src_count,
+                'won_count': src_won,
+                'value': src_val,
+            })
+
+    staff_referral_metrics = []
+    for staff in staff_users:
+        ref_qs = period_leads.filter(referral_type=SalesLead.ReferralType.STAFF, referred_by_user=staff)
+        ref_count = ref_qs.count()
+        if ref_count > 0:
+            staff_referral_metrics.append({
+                'name': staff.get_full_name() or staff.username,
+                'count': ref_count,
+                'won_count': won_leads_period.filter(referral_type=SalesLead.ReferralType.STAFF, referred_by_user=staff).count(),
+                'value': ref_qs.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00'),
+            })
+    external_referral_leads = list(
+        period_leads.filter(referral_type=SalesLead.ReferralType.EXTERNAL)
+        .order_by('-created_at')[:25]
+    )
+
     context = {
         'company': company,
         'today': today,
@@ -305,6 +337,9 @@ def crm_reports_view(request):
         'totals': totals,
         'category_metrics': category_metrics,
         'stage_metrics': stage_metrics,
+        'source_metrics': source_metrics,
+        'staff_referral_metrics': staff_referral_metrics,
+        'external_referral_leads': external_referral_leads,
     }
     return render(request, 'job_tickets/crm/reports.html', context)
 
@@ -340,8 +375,12 @@ def crm_pipeline_view(request):
     if not closed_stages:
         closed_stages = ['won', 'lost']
 
+    can_view_all_leads = user_has_staff_access(request.user, "crm_view_all")
+
     # Query params
     selected_staff = request.GET.get('staff', 'my').strip()
+    if not can_view_all_leads and selected_staff not in ('my', 'transfers'):
+        selected_staff = 'my'
     selected_category = request.GET.get('category', 'all').strip()
     selected_stage = request.GET.get('stage', 'all').strip()
     selected_follow_up = request.GET.get('follow_up', 'all').strip()
@@ -354,10 +393,10 @@ def crm_pipeline_view(request):
     leads_qs = SalesLead.objects.filter(company=company, is_deleted=False).select_related('client', 'assigned_to', 'created_by', 'transfer_to', 'transfer_requested_by').prefetch_related('payments')
     deleted_leads_count = SalesLead.objects.filter(company=company, is_deleted=True).count()
 
-    # All active staff users for filter dropdown
+    # Only list staff users who actually have active leads assigned
     all_staff_members = list(User.objects.filter(
-        Q(assigned_sales_leads__company=company) |
-        Q(is_staff=True, is_active=True)
+        assigned_sales_leads__company=company,
+        assigned_sales_leads__is_deleted=False,
     ).distinct().order_by('first_name', 'username'))
 
     # Pending transfer count for current logged-in user
@@ -469,6 +508,7 @@ def crm_pipeline_view(request):
         'view_mode': view_mode,
         'selected_staff': selected_staff,
         'all_staff_members': all_staff_members,
+        'can_view_all_leads': can_view_all_leads,
         'pending_transfers_count': pending_transfers_count,
         'selected_category': selected_category,
         'selected_stage': selected_stage,
@@ -638,6 +678,27 @@ def crm_lead_create_view(request):
             else:
                 title = f"{customer_name} - General Inquiry"
 
+        valid_sources = {c[0] for c in SalesLead.LeadSource.choices}
+        lead_source = request.POST.get('lead_source', SalesLead.LeadSource.WALK_IN).strip()
+        if lead_source not in valid_sources:
+            lead_source = SalesLead.LeadSource.WALK_IN
+
+        valid_ref_types = {c[0] for c in SalesLead.ReferralType.choices}
+        referral_type = request.POST.get('referral_type', SalesLead.ReferralType.NONE).strip()
+        if referral_type not in valid_ref_types:
+            referral_type = SalesLead.ReferralType.NONE
+
+        referred_by_user_id = None
+        referral_name = ''
+        referral_phone = ''
+        if referral_type == SalesLead.ReferralType.STAFF:
+            raw_ref_uid = request.POST.get('referred_by_user', '').strip()
+            if raw_ref_uid.isdigit():
+                referred_by_user_id = int(raw_ref_uid)
+        elif referral_type == SalesLead.ReferralType.EXTERNAL:
+            referral_name = request.POST.get('referral_name', '').strip()[:150]
+            referral_phone = request.POST.get('referral_phone', '').strip()[:20]
+
         lead = SalesLead.objects.create(
             company=company,
             title=title,
@@ -654,6 +715,11 @@ def crm_lead_create_view(request):
             requirements_data=req_data,
             quotation_number=quotation_number,
             quotation_notes=quotation_notes,
+            lead_source=lead_source,
+            referral_type=referral_type,
+            referred_by_user_id=referred_by_user_id,
+            referral_name=referral_name,
+            referral_phone=referral_phone,
             created_by=request.user,
             assigned_to=request.user,
         )
@@ -714,6 +780,9 @@ def crm_lead_create_view(request):
         }),
         'stages': stages_qs,
         'priorities': SalesLead.Priority.choices,
+        'lead_source_choices': SalesLead.LeadSource.choices,
+        'referral_type_choices': SalesLead.ReferralType.choices,
+        'referral_staff_users': User.objects.filter(is_active=True, is_staff=True).order_by('first_name', 'username'),
         'pre_client': pre_client,
     }
     return render(request, 'job_tickets/crm/lead_form.html', context)
@@ -855,6 +924,30 @@ def crm_lead_update_view(request, lead_id):
         lead.external_invoice_number = request.POST.get('external_invoice_number', lead.external_invoice_number).strip()
         lead.lost_reason = request.POST.get('lost_reason', lead.lost_reason).strip()
 
+        valid_sources = {c[0] for c in SalesLead.LeadSource.choices}
+        posted_source = request.POST.get('lead_source', lead.lead_source).strip()
+        if posted_source in valid_sources:
+            lead.lead_source = posted_source
+
+        valid_ref_types = {c[0] for c in SalesLead.ReferralType.choices}
+        posted_ref_type = request.POST.get('referral_type', lead.referral_type).strip()
+        if posted_ref_type in valid_ref_types:
+            lead.referral_type = posted_ref_type
+
+        if lead.referral_type == SalesLead.ReferralType.STAFF:
+            raw_ref_uid = request.POST.get('referred_by_user', '').strip()
+            lead.referred_by_user_id = int(raw_ref_uid) if raw_ref_uid.isdigit() else None
+            lead.referral_name = ''
+            lead.referral_phone = ''
+        elif lead.referral_type == SalesLead.ReferralType.EXTERNAL:
+            lead.referred_by_user = None
+            lead.referral_name = request.POST.get('referral_name', '').strip()[:150]
+            lead.referral_phone = request.POST.get('referral_phone', '').strip()[:20]
+        else:
+            lead.referred_by_user = None
+            lead.referral_name = ''
+            lead.referral_phone = ''
+
         # Auto-sync customer details to client directory
         client = lead.client
         if not client and lead.customer_phone:
@@ -987,6 +1080,9 @@ def crm_lead_update_view(request, lead_id):
         }),
         'stages': stages_qs,
         'priorities': SalesLead.Priority.choices,
+        'lead_source_choices': SalesLead.LeadSource.choices,
+        'referral_type_choices': SalesLead.ReferralType.choices,
+        'referral_staff_users': User.objects.filter(is_active=True, is_staff=True).order_by('first_name', 'username'),
     }
     return render(request, 'job_tickets/crm/lead_form.html', context)
 
@@ -1496,8 +1592,8 @@ def crm_lead_delete_view(request, lead_id):
     """
     Soft-delete a Sales Lead with mandatory deletion reason and activity log tracking.
     """
-    if not _staff_check(request):
-        return HttpResponseForbidden("Access denied.")
+    if not _staff_check(request) or not user_has_staff_access(request.user, "crm_delete"):
+        return HttpResponseForbidden("Access denied. CRM Delete permission required.")
 
     lead = get_object_or_404(SalesLead, id=lead_id)
     if not lead.can_user_edit(request.user):
@@ -1535,8 +1631,8 @@ def crm_lead_restore_view(request, lead_id):
     """
     Restore a soft-deleted lead back to active pipeline.
     """
-    if not _staff_check(request):
-        return HttpResponseForbidden("Access denied.")
+    if not _staff_check(request) or not user_has_staff_access(request.user, "crm_delete"):
+        return HttpResponseForbidden("Access denied. CRM Delete permission required.")
 
     lead = get_object_or_404(SalesLead, id=lead_id)
     if not lead.can_user_edit(request.user):
@@ -1587,8 +1683,8 @@ def crm_settings_view(request):
     - Tab 1: Product Categories Management
     - Tab 2: Sales Pipeline Stages Management
     """
-    if not _staff_check(request):
-        return HttpResponseForbidden("Access denied. Staff privilege required.")
+    if not _staff_check(request) or not user_has_staff_access(request.user, "crm_settings"):
+        return HttpResponseForbidden("Access denied. CRM Settings permission required.")
 
     company = CompanyProfile.get_profile()
     get_or_create_default_crm_categories(company)

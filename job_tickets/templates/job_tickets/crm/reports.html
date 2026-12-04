@@ -491,6 +491,74 @@
         </div>
     </div>
 
+    <!-- ═══════════ LEAD SOURCE & REFERRAL BREAKDOWN ═══════════ -->
+    <div class="row g-3 mb-4">
+        <div class="col-lg-6">
+            <div class="card border shadow-xs rounded-3 h-100">
+                <div class="card-header bg-light py-2.5 px-3 border-bottom">
+                    <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-bullhorn text-primary me-1.5"></i>Lead Source Breakdown</h6>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 small">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">Source</th>
+                                <th class="text-end">Leads</th>
+                                <th class="text-end">Won</th>
+                                <th class="text-end pe-3">Pipeline Value</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for sm in source_metrics %}
+                            <tr>
+                                <td class="ps-3 fw-semibold text-dark">{{ sm.label }}</td>
+                                <td class="text-end">{{ sm.count }}</td>
+                                <td class="text-end text-success fw-semibold">{{ sm.won_count }}</td>
+                                <td class="text-end pe-3 fw-bold">₹{{ sm.value|floatformat:2 }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="4" class="text-center text-muted py-3">No leads recorded in this period.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="card border shadow-xs rounded-3 h-100">
+                <div class="card-header bg-light py-2.5 px-3 border-bottom">
+                    <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-handshake text-success me-1.5"></i>Referral Breakdown (Staff &amp; External)</h6>
+                </div>
+                <div class="card-body p-3">
+                    {% if staff_referral_metrics %}
+                    <div class="small fw-bold text-muted text-uppercase mb-1.5">Internal Staff Referrals</div>
+                    <ul class="list-group list-group-flush mb-3">
+                        {% for sr in staff_referral_metrics %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5 small">
+                            <span class="fw-semibold text-dark">{{ sr.name }}</span>
+                            <span><strong>{{ sr.count }}</strong> lead{{ sr.count|pluralize }} &bull; <span class="text-success">{{ sr.won_count }} won</span> &bull; ₹{{ sr.value|floatformat:2 }}</span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% endif %}
+                    <div class="small fw-bold text-muted text-uppercase mb-1.5">External / Non-Staff Referrals ({{ external_referral_leads|length }})</div>
+                    {% if external_referral_leads %}
+                    <ul class="list-group list-group-flush">
+                        {% for el in external_referral_leads %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5 small">
+                            <span><strong>{{ el.referral_name|default:"External" }}</strong>{% if el.referral_phone %} ({{ el.referral_phone }}){% endif %} &rarr; <a href="{% url 'crm_lead_detail' el.id %}">{{ el.lead_code }}</a></span>
+                            <span class="fw-semibold">₹{{ el.deal_value|floatformat:2 }}</span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}
+                    <div class="text-muted small">No external referrals recorded in this period.</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- ── DELETED LEADS AUDIT FOOTER BANNER ── -->
     <div class="alert alert-secondary d-flex flex-wrap align-items-center justify-content-between p-3 rounded-3 shadow-xs">
         <div class="d-flex align-items-center gap-2">

@@ -14,6 +14,10 @@ ACCESS_GROUPS = {
     "vendor_management": "Access: Vendor Management",
     "whatsapp_desk": "Access: WhatsApp Desk",
     "crm": "Access: Sales CRM Pipeline",
+    "crm_view_all": "Access: CRM View All Staff Leads",
+    "crm_reports": "Access: CRM Reports & Analytics",
+    "crm_settings": "Access: CRM Settings & Archive",
+    "crm_delete": "Access: CRM Delete & Restore Leads",
     "expense_management": "Access: Expense Management",
     "account_management": "Access: Bank & Financial Accounts",
     "team_management": "Access: Team Management",
@@ -33,7 +37,11 @@ ACCESS_OPTIONS = [
     {"key": "client_management", "label": "Clients & Contacts Directory", "section": "general"},
     {"key": "vendor_management", "label": "Vendor Management", "section": "general"},
     {"key": "whatsapp_desk", "label": "WhatsApp Desk", "section": "general"},
-    {"key": "crm", "label": "Sales CRM Pipeline", "section": "general"},
+    {"key": "crm", "label": "Sales CRM Pipeline", "section": "crm"},
+    {"key": "crm_view_all", "label": "View All Staff Leads", "section": "crm"},
+    {"key": "crm_reports", "label": "CRM Reports & Analytics", "section": "crm"},
+    {"key": "crm_settings", "label": "CRM Settings & Archive", "section": "crm"},
+    {"key": "crm_delete", "label": "Delete & Restore Leads", "section": "crm"},
     {"key": "expense_management", "label": "Expense Management", "section": "general"},
     {"key": "account_management", "label": "Bank & Financial Accounts", "section": "general"},
     {"key": "team_management", "label": "Staff & Technician Management", "section": "general"},
@@ -52,6 +60,7 @@ REPORT_SECTION_KEYS = {
     "reports_financial",
 }
 REPORT_KEYS = {"reports_dashboard"} | REPORT_SECTION_KEYS
+CRM_SECTION_KEYS = {"crm_view_all", "crm_reports", "crm_settings", "crm_delete"}
 
 
 def ensure_access_groups():
@@ -63,6 +72,8 @@ def normalize_access_keys(access_keys):
     keys = set(access_keys or [])
     if keys & REPORT_SECTION_KEYS:
         keys.add("reports_dashboard")
+    if keys & CRM_SECTION_KEYS:
+        keys.add("crm")
     return keys
 
 
@@ -166,6 +177,9 @@ def get_staff_access(user, group_names=None):
 
     if access["reports_technician"] or access["reports_vendor"] or access["reports_financial"]:
         access["reports_dashboard"] = True
+
+    if any(access.get(k) for k in CRM_SECTION_KEYS):
+        access["crm"] = True
 
     access["reports_overview"] = access["reports_dashboard"]
     return access

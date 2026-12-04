@@ -2016,7 +2016,7 @@ let pollInterval = null;
 let selectedFile = null;
 
 const currentUsername = "{{ request.user.username|escapejs }}";
-const workspaceTeamMembers = [
+window.workspaceTeamMembers = [
     {% for tm in team_members %}
     {
         id: {{ tm.id }},
@@ -2601,13 +2601,16 @@ function syncUnreadAndChannels() {
             }
 
             // Update DM badges
+            let dmUnreadTotal = 0;
             if (data.dm_channels) {
                 data.dm_channels.forEach(dm => {
+                    const dmCount = (currentChannelId === dm.id) ? 0 : (dm.unread_count || 0);
+                    dmUnreadTotal += dmCount;
                     if (dm.other_user_id) {
                         const badge = document.getElementById('dm-user-badge-' + dm.other_user_id);
                         if (badge) {
-                            if (dm.unread_count > 0 && currentChannelId !== dm.id) {
-                                badge.textContent = dm.unread_count;
+                            if (dmCount > 0) {
+                                badge.textContent = dmCount;
                                 badge.classList.remove('d-none');
                             } else {
                                 badge.classList.add('d-none');
@@ -2616,6 +2619,21 @@ function syncUnreadAndChannels() {
                     }
                 });
             }
+
+            // Update left main sidebar badges (base.html)
+            const groupUnreadCount = (currentChannelId === {{ group_channel.id }}) ? 0 : (data.unread_chat_count || 0);
+            const totalSidebarUnread = groupUnreadCount + dmUnreadTotal;
+            ['sidebar-staff-chat-badge', 'sidebar-tech-chat-badge'].forEach(function (bid) {
+                const sBadge = document.getElementById(bid);
+                if (!sBadge) return;
+                if (totalSidebarUnread > 0) {
+                    sBadge.textContent = totalSidebarUnread;
+                    sBadge.classList.remove('d-none');
+                } else {
+                    sBadge.textContent = '0';
+                    sBadge.classList.add('d-none');
+                }
+            });
 
             // Sync Active Alarms
             latestActiveAlarms = data.active_alarms || [];
@@ -2865,6 +2883,10 @@ function initMentionAutocomplete() {
     const box = document.getElementById('mentionAutocompleteBox');
     const list = document.getElementById('mentionAutocompleteList');
     if (!input || !box || !list) return;
+
+    input.addEventListener('input', function() {
+        handleMentionInput(this);
+    });
 
     input.addEventListener('keyup', function(e) {
         if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(e.key)) {

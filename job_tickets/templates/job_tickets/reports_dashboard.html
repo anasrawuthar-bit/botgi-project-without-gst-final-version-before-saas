@@ -4,847 +4,902 @@
 {% block content %}
 <div class="section-container" id="reports-dashboard-page">
     <style>
+        #reports-dashboard-page {
+            font-variant-numeric: tabular-nums;
+        }
+        #reports-dashboard-page .reports-header-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            margin-bottom: 0.85rem;
+        }
         #reports-dashboard-page .reports-nav-tabs {
-            border-bottom: 1px solid var(--border-color, #e2e8f0);
-            gap: 0.25rem;
-            background: #ffffff;
-            border-radius: 8px 8px 0 0;
-            padding: 0 0.5rem;
+            display: flex;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            gap: 0.35rem;
+            background: #f1f5f9;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 0.3rem;
+            margin-bottom: 1rem;
         }
         #reports-dashboard-page .reports-nav-tabs .nav-link {
             border: none;
-            border-bottom: 2px solid transparent;
-            color: var(--text-secondary, #64748b);
+            color: #475569;
             font-weight: 500;
-            font-size: 0.875rem;
-            padding: 0.75rem 1rem;
-            border-radius: 0;
+            font-size: 0.84rem;
+            padding: 0.5rem 0.9rem;
+            border-radius: 7px;
             transition: all 0.15s ease;
             background: transparent;
             text-decoration: none;
             display: inline-flex;
             align-items: center;
-            gap: 0.4rem;
+            gap: 0.45rem;
+            white-space: nowrap;
         }
         #reports-dashboard-page .reports-nav-tabs .nav-link:hover {
-            color: var(--text-primary, #1e293b);
-            border-bottom-color: #cbd5e1;
+            color: #0f172a;
+            background: rgba(255, 255, 255, 0.65);
         }
         #reports-dashboard-page .reports-nav-tabs .nav-link.active {
-            color: var(--primary, #0d6efd);
-            border-bottom-color: var(--primary, #0d6efd);
+            color: #0d6efd;
+            background: #ffffff;
             font-weight: 600;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
         }
-        .workload-stat-item {
-            border: 1px solid var(--border-color, #e2e8f0);
+        #reports-dashboard-page .kpi-tile {
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            background: #ffffff;
+            padding: 0.85rem 1rem;
+            height: 100%;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        }
+        #reports-dashboard-page .workload-stat-item {
+            border: 1px solid #e2e8f0;
             border-radius: 8px;
             background: #ffffff;
-            padding: 0.75rem 0.5rem;
+            padding: 0.65rem 0.5rem;
             text-align: center;
             text-decoration: none;
-            transition: border-color 0.15s ease, background-color 0.15s ease;
+            transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
             display: block;
         }
-        .workload-stat-item:hover {
-            border-color: var(--primary, #0d6efd);
+        #reports-dashboard-page .workload-stat-item:hover {
+            border-color: #0d6efd;
             background: #f8fafc;
+            transform: translateY(-1px);
+        }
+        #reports-dashboard-page .reports-scroll-table {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        #reports-dashboard-page .reports-scroll-table thead th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            background: #f8fafc;
+            box-shadow: inset 0 -1px 0 #dee2e6;
+        }
+        #reports-dashboard-page .table > :not(caption) > * > * {
+            padding-top: 0.55rem;
+            padding-bottom: 0.55rem;
+        }
+        #reports-dashboard-page .compact-filter-bar {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 0.65rem 0.85rem;
+            margin-bottom: 0.9rem;
         }
     </style>
 
-    <!-- Unified Header -->
-    <div class="unified-page-header">
+    <!-- Compact Header -->
+    <div class="reports-header-bar">
         <div>
-            <div class="page-title-wrap mb-1">
-                <h1 class="page-main-title">
+            <div class="d-flex align-items-center gap-2">
+                <h1 class="h4 fw-bold text-dark mb-0">
                     <i class="fa-solid fa-chart-line text-primary me-2"></i>Company Reports &amp; Analytics
                 </h1>
                 <span class="badge bg-light text-secondary border">Executive Desk</span>
             </div>
-            <p class="page-subtitle">Track live daily activity, review business financials, and compare technician performance metrics.</p>
+            <p class="small text-muted mb-0 mt-0.5">Live daily counters, workload backlog, financials, daybook reconciliation, and team performance.</p>
         </div>
     </div>
 
-    {% if staff_access.reports_overview %}
-    <!-- ============================================================== -->
-    <!-- 1. LIVE EXECUTIVE OVERVIEW (TODAY'S ACTIVITY & WORKLOAD)       -->
-    <!-- ============================================================== -->
-    <div class="mb-4">
-        <!-- Today's Activity -->
-        <section aria-labelledby="daily-heading" class="mb-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
-                <div class="d-flex align-items-center gap-2">
-                    <h2 id="daily-heading" class="h6 fw-bold text-dark mb-0 text-uppercase" style="letter-spacing: 0.04em;">
-                        <i class="fa-regular fa-clock text-primary me-1.5"></i>Today's activity
-                    </h2>
-                    <span class="badge bg-light text-secondary border small">{{ today_date_str }}</span>
-                </div>
-                <span class="small text-muted">Live counters for today</span>
-            </div>
-            
-            <div class="row g-3">
-                <!-- Received -->
-                <div class="col-sm-6 col-xl-3">
-                    <div class="card h-100 shadow-sm border">
-                        <div class="card-body p-3.5 d-flex flex-column justify-content-between">
-                            <div>
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.75rem;">Jobs Received</span>
-                                    <span class="badge bg-info-subtle text-info border border-info-subtle">Intake</span>
-                                </div>
-                                <a class="h2 fw-bold text-decoration-none text-dark d-block my-2" href="{% url 'daily_jobs_report' today_date_str 'in' %}">
-                                    {{ todays_jobs_in }}
-                                </a>
-                            </div>
-                            <div class="small text-muted pt-2 border-top mt-2">
-                                <i class="fa-solid fa-arrow-down-long text-info me-1"></i>New device tickets logged today
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Completed -->
-                <div class="col-sm-6 col-xl-3">
-                    <div class="card h-100 shadow-sm border">
-                        <div class="card-body p-3.5 d-flex flex-column justify-content-between">
-                            <div>
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.75rem;">Jobs Completed</span>
-                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Completed</span>
-                                </div>
-                                <a class="h2 fw-bold text-decoration-none text-dark d-block my-2" href="{% url 'daily_jobs_report' today_date_str 'completed' %}">
-                                    {{ todays_jobs_completed }}
-                                </a>
-                            </div>
-                            <div class="pt-2 border-top mt-2">
-                                <div class="d-flex justify-content-between align-items-center small text-muted">
-                                    <span>Total Billed:</span>
-                                    <strong class="text-success fs-6">&#8377;{{ todays_completed_total|floatformat:2 }}</strong>
-                                </div>
-                                <div class="d-flex justify-content-between align-items-center text-muted mt-1" style="font-size: 0.78rem;">
-                                    <span>Parts: &#8377;{{ todays_completed_spare|floatformat:2 }}</span>
-                                    <span>Service Charge: &#8377;{{ todays_completed_service|floatformat:2 }}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Closed -->
-                <div class="col-sm-6 col-xl-3">
-                    <div class="card h-100 shadow-sm border">
-                        <div class="card-body p-3.5 d-flex flex-column justify-content-between">
-                            <div>
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.75rem;">Jobs Closed</span>
-                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Delivered</span>
-                                </div>
-                                <a class="h2 fw-bold text-decoration-none text-dark d-block my-2" href="{% url 'daily_jobs_report' today_date_str 'out' %}">
-                                    {{ todays_jobs_out }}
-                                </a>
-                            </div>
-                            <div class="pt-2 border-top mt-2">
-                                <div class="d-flex justify-content-between align-items-center small text-muted">
-                                    <span>Total Settled:</span>
-                                    <strong class="text-primary fs-6">&#8377;{{ todays_closed_total|floatformat:2 }}</strong>
-                                </div>
-                                <div class="d-flex justify-content-between align-items-center text-muted mt-1" style="font-size: 0.78rem;">
-                                    <span>Parts: &#8377;{{ todays_closed_spare|floatformat:2 }}</span>
-                                    <span>Service Charge: &#8377;{{ todays_closed_service|floatformat:2 }}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Stock Sales -->
-                <div class="col-sm-6 col-xl-3">
-                    <div class="card h-100 shadow-sm border">
-                        <div class="card-body p-3.5 d-flex flex-column justify-content-between">
-                            <div>
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.75rem;">
-                                        Stock Sales
-                                        <button type="button" class="btn btn-link p-0 ms-1 text-muted border-0 text-decoration-none shadow-none align-baseline header-info-btn" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus click" title="Direct over-the-counter retail inventory product sales made today outside repair tickets." aria-label="About Stock Sales">
-                                            <i class="fa-solid fa-circle-info text-success opacity-75"></i>
-                                        </button>
-                                    </span>
-                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Retail / OTC</span>
-                                </div>
-                                <a class="h2 fw-bold text-decoration-none text-dark d-block my-2" href="{% url 'inventory_sales_dashboard' %}?date_filter=custom&amp;start_date={{ today_date_str }}&amp;end_date={{ today_date_str }}">
-                                    {{ todays_stock_sales_count }}
-                                </a>
-                            </div>
-                            <div class="pt-2 border-top mt-2">
-                                <div class="d-flex justify-content-between align-items-center small text-muted">
-                                    <span>Total Sales:</span>
-                                    <strong class="text-success fs-6">&#8377;{{ todays_stock_total|floatformat:2 }}</strong>
-                                </div>
-                                <div class="d-flex justify-content-between align-items-center text-muted mt-1" style="font-size: 0.78rem;">
-                                    <span>Qty: {{ todays_stock_units }} unit{{ todays_stock_units|pluralize }}</span>
-                                    <span>Profit: &#8377;{{ todays_stock_profit|floatformat:2 }}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Current Workload Backlog -->
-        <section aria-labelledby="workload-heading" class="mb-4">
-            <div class="card shadow-sm border">
-                <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
-                    <div class="d-flex align-items-center gap-2">
-                        <h2 id="workload-heading" class="h6 fw-bold text-dark mb-0 text-uppercase" style="letter-spacing: 0.04em;">
-                            <i class="fa-solid fa-layer-group text-primary me-1.5"></i>Live Workload Backlog
-                        </h2>
-                        <span class="text-muted small">&bull; Status distribution across all dates</span>
-                    </div>
-                    <a class="btn btn-outline-secondary btn-sm py-1 px-2.5 shadow-sm" href="{% url 'print_active_workload_report' %}">
-                        <i class="fa-solid fa-print me-1"></i>Print Workload
-                    </a>
-                </div>
-                <div class="card-body p-3">
-                    <div class="row g-2">
-                        <div class="col-6 col-md-4 col-lg-2">
-                            <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_archive_view' %}">
-                                <span class="small text-muted d-block">All Jobs</span>
-                                <strong class="fs-5 text-dark d-block mt-1">{{ all_jobs_count }}</strong>
-                            </a>
-                        </div>
-                        <div class="col-6 col-md-4 col-lg-2">
-                            <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Pending' %}">
-                                <span class="small text-muted d-block">Pending</span>
-                                <strong class="fs-5 text-warning d-block mt-1">{{ pending_count }}</strong>
-                            </a>
-                        </div>
-                        <div class="col-6 col-md-4 col-lg-2">
-                            <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Active' %}">
-                                <span class="small text-muted d-block">In Progress</span>
-                                <strong class="fs-5 text-info d-block mt-1">{{ in_progress_count }}</strong>
-                            </a>
-                        </div>
-                        <div class="col-6 col-md-4 col-lg-2">
-                            <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'CompletedReady' %}">
-                                <span class="small text-muted d-block">Ready / Pickup</span>
-                                <strong class="fs-5 text-success d-block mt-1">{{ completed_awaiting_billing_count }}</strong>
-                            </a>
-                        </div>
-                        <div class="col-6 col-md-4 col-lg-2">
-                            <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Returned' %}">
-                                <span class="small text-muted d-block">Returned</span>
-                                <strong class="fs-5 text-danger d-block mt-1">{{ returned_count }}</strong>
-                            </a>
-                        </div>
-                        <div class="col-6 col-md-4 col-lg-2">
-                            <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Closed' %}">
-                                <span class="small text-muted d-block">Closed</span>
-                                <strong class="fs-5 text-secondary d-block mt-1">{{ closed_count }}</strong>
-                            </a>
-                        </div>
-                    </div>
-                    <div class="small text-muted mt-2 pt-2 border-top" style="font-size: 0.78rem;">
-                        <i class="fa-solid fa-circle-info me-1"></i>Returned jobs that were subsequently closed also appear in the closed count.
-                    </div>
-                </div>
-            </div>
-        </section>
-    </div>
+    {% if staff_access.reports_overview or staff_access.reports_financial or staff_access.reports_technician or staff_access.reports_vendor %}
+    <!-- Unified 5-Tab Workspace Navigation -->
+    <nav class="nav reports-nav-tabs" aria-label="Report sections">
+        {% if staff_access.reports_overview %}
+        <a class="nav-link {% if active_tab == 'overview' %}active{% endif %}" {% if active_tab == 'overview' %}aria-current="page"{% endif %} href="?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}&amp;tab=overview">
+            <i class="fa-solid fa-gauge-high"></i>Overview &amp; Workload
+        </a>
+        {% endif %}
+        {% if staff_access.reports_financial %}
+        <a class="nav-link {% if active_tab == 'financial' %}active{% endif %}" {% if active_tab == 'financial' %}aria-current="page"{% endif %} href="?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}&amp;tab=financial">
+            <i class="fa-solid fa-coins"></i>Financial Summary
+        </a>
+        <a class="nav-link {% if active_tab == 'daybook' %}active{% endif %}" {% if active_tab == 'daybook' %}aria-current="page"{% endif %} href="?daybook_date={{ daybook_date_str }}&amp;tab=daybook">
+            <i class="fa-solid fa-book-open"></i>Daily Daybook
+        </a>
+        {% endif %}
+        {% if staff_access.reports_technician %}
+        <a class="nav-link {% if active_tab == 'technician' %}active{% endif %}" {% if active_tab == 'technician' %}aria-current="page"{% endif %} href="?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}&amp;tab=technician">
+            <i class="fa-solid fa-user-gear"></i>Technicians
+        </a>
+        {% endif %}
+        {% if staff_access.reports_vendor %}
+        <a class="nav-link {% if active_tab == 'vendor' %}active{% endif %}" {% if active_tab == 'vendor' %}aria-current="page"{% endif %} href="?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}&amp;tab=vendor">
+            <i class="fa-solid fa-truck-ramp-box"></i>Vendors
+        </a>
+        {% endif %}
+    </nav>
     {% endif %}
 
-    {% if staff_access.reports_financial or staff_access.reports_technician or staff_access.reports_vendor %}
     <!-- ============================================================== -->
-    <!-- 2. PERIOD-BASED REPORTS (FINANCIAL, TECHNICIANS, VENDORS)       -->
+    <!-- TAB 1: OVERVIEW & WORKLOAD (TODAY'S ACTIVITY + BACKLOG)        -->
     <!-- ============================================================== -->
-    <div class="mt-4 pt-3 border-top">
-        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
-            <div>
-                <h2 class="h6 fw-bold text-dark mb-0 text-uppercase" style="letter-spacing: 0.04em;">
-                    <i class="fa-solid fa-calendar-days text-primary me-1.5"></i>Period Performance &amp; Detailed Analytics
+    {% if active_tab == 'overview' and staff_access.reports_overview %}
+    <section aria-labelledby="daily-heading" class="mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+            <div class="d-flex align-items-center gap-2">
+                <h2 id="daily-heading" class="small fw-bold text-dark mb-0 text-uppercase" style="letter-spacing: 0.04em;">
+                    <i class="fa-regular fa-clock text-primary me-1.5"></i>Today's Activity
                 </h2>
-                <span class="small text-muted">Select a report section and period range to analyze historical financial and staff performance.</span>
+                <span class="badge bg-light text-secondary border small">{{ today_date_str }}</span>
             </div>
+            <span class="small text-muted">Live counters for today</span>
         </div>
 
-        <!-- Navigation Tabs -->
-        <nav class="nav reports-nav-tabs mb-3" aria-label="Report sections">
-            {% if staff_access.reports_financial %}
-            <a class="nav-link {% if active_tab == 'financial' %}active{% endif %}" {% if active_tab == 'financial' %}aria-current="page"{% endif %} href="?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}&amp;tab=financial">
-                <i class="fa-solid fa-coins"></i>Financial Summary
-            </a>
-            <a class="nav-link {% if active_tab == 'daybook' %}active{% endif %}" {% if active_tab == 'daybook' %}aria-current="page"{% endif %} href="?daybook_date={{ daybook_date_str }}&amp;tab=daybook">
-                <i class="fa-solid fa-book-open"></i>Daily Daybook &amp; Reconciliation
-            </a>
-            {% endif %}
-            {% if staff_access.reports_technician %}
-            <a class="nav-link {% if active_tab == 'technician' %}active{% endif %}" {% if active_tab == 'technician' %}aria-current="page"{% endif %} href="?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}&amp;tab=technician">
-                <i class="fa-solid fa-user-gear"></i>Technicians
-            </a>
-            {% endif %}
-            {% if staff_access.reports_vendor %}
-            <a class="nav-link {% if active_tab == 'vendor' %}active{% endif %}" {% if active_tab == 'vendor' %}aria-current="page"{% endif %} href="?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}&amp;tab=vendor">
-                <i class="fa-solid fa-truck-ramp-box"></i>Vendors
-            </a>
-            {% endif %}
-        </nav>
-
-        {% if active_tab == 'daybook' %}
-        <!-- Daybook Date Selector Form -->
-        <div class="card shadow-sm border mb-4">
-            <div class="card-body p-3">
-                <form method="get" class="row g-2.5 align-items-end mb-2" data-async-form data-async-target="#reports-dashboard-page">
-                    <input type="hidden" name="tab" value="daybook">
-                    <div class="col-sm-8 col-lg-5">
-                        <label for="daybook-date-input" class="form-label small fw-semibold text-muted mb-1">Select Daybook Date</label>
-                        <input id="daybook-date-input" type="date" name="daybook_date" value="{{ daybook_date_str }}" class="form-control form-control-sm" required>
-                    </div>
-                    <div class="col-sm-4 col-lg-3">
-                        <button class="btn btn-primary btn-sm w-100" type="submit">
-                            <i class="fa-solid fa-calendar-check me-1"></i>Inspect Daybook
-                        </button>
-                    </div>
-                </form>
-                <div class="d-flex flex-wrap gap-2 align-items-center pt-2 border-top">
-                    <a class="btn btn-sm btn-outline-secondary py-0.5 px-2" href="?daybook_date={{ today_date_str }}&amp;tab=daybook">Today</a>
-                    <span class="small text-muted ms-auto">Viewing Daybook for: <strong class="text-dark">{{ daybook_data.target_date_str }}</strong> {% if daybook_data.is_today %}<span class="badge bg-success ms-1">Today</span>{% endif %}</span>
-                </div>
-            </div>
-        </div>
-        {% else %}
-        <!-- The Period Filter Form (Rendered for Financial, Technicians, Vendors) -->
-        <div class="card shadow-sm border mb-4">
-            <div class="card-body p-3">
-                <form method="get" class="row g-2.5 align-items-end mb-2.5" data-async-form data-async-target="#reports-dashboard-page">
-                    <input type="hidden" name="tab" value="{{ active_tab }}">
-                    <div class="col-sm-5 col-lg-4">
-                        <label for="report-start" class="form-label small fw-semibold text-muted mb-1">Period Start</label>
-                        <input id="report-start" type="date" name="start_date" value="{{ current_report_start }}" class="form-control form-control-sm" required>
-                    </div>
-                    <div class="col-sm-5 col-lg-4">
-                        <label for="report-end" class="form-label small fw-semibold text-muted mb-1">Period End</label>
-                        <input id="report-end" type="date" name="end_date" value="{{ current_report_end }}" class="form-control form-control-sm" required>
-                    </div>
-                    <div class="col-sm-2 col-lg-4">
-                        <button class="btn btn-primary btn-sm w-100" type="submit">
-                            <i class="fa-solid fa-filter me-1"></i>Apply Period
-                        </button>
-                    </div>
-                </form>
-                <div class="d-flex flex-wrap gap-2 align-items-center pt-2 border-top">
-                    <span class="text-muted small fw-medium me-1">Presets:</span>
-                    <div class="btn-group btn-group-sm" role="group">
-                        <a class="btn btn-outline-secondary py-0.5 px-2.5{% if preset == 'this_month' %} active fw-semibold{% endif %}" href="?preset=this_month&amp;tab={{ active_tab }}">This month</a>
-                        <a class="btn btn-outline-secondary py-0.5 px-2.5{% if preset == 'last_month' or preset == 'previous_month' %} active fw-semibold{% endif %}" href="?preset=last_month&amp;tab={{ active_tab }}">Previous month</a>
-                        <a class="btn btn-outline-secondary py-0.5 px-2.5{% if preset == 'last_7_days' %} active fw-semibold{% endif %}" href="?preset=last_7_days&amp;tab={{ active_tab }}">Last 7 days</a>
-                    </div>
-                    <span class="small text-muted ms-auto">Active period: <strong class="text-dark">{{ current_report_start }}</strong> &ndash; <strong class="text-dark">{{ current_report_end }}</strong></span>
-                </div>
-            </div>
-        </div>
-        {% endif %}
-
-        <!-- Tab 1: Financial Summary -->
-        {% if active_tab == 'financial' and staff_access.reports_financial %}
-        <section>
-            <div class="card shadow-sm border mb-4">
-                <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div class="row g-2.5">
+            <!-- Received -->
+            <div class="col-sm-6 col-xl-3">
+                <div class="kpi-tile border-start border-3 border-info d-flex flex-column justify-content-between">
                     <div>
-                        <strong class="text-dark small text-uppercase fw-bold">
-                            <i class="fa-solid fa-coins text-warning me-1.5"></i>Revenue &amp; Margin Summary
-                        </strong>
-                        <span class="text-muted small ms-2">{{ current_report_start }} &ndash; {{ current_report_end }} &bull; {{ financial_summary.jobs_closed_count }} closed job{{ financial_summary.jobs_closed_count|pluralize }}</span>
-                    </div>
-                    <div class="d-flex gap-2">
-                        <a class="btn btn-outline-primary btn-sm" href="{% url 'print_monthly_summary_report' %}?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}">
-                            <i class="fa-solid fa-eye me-1"></i>View Summary
-                        </a>
-                        <a class="btn btn-outline-secondary btn-sm" href="{% url 'export_monthly_summary_csv' %}?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}">
-                            <i class="fa-solid fa-file-csv me-1"></i>Export CSV
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Jobs Received</span>
+                            <span class="badge bg-info-subtle text-info border border-info-subtle">Intake</span>
+                        </div>
+                        <a class="h3 fw-bold text-decoration-none text-dark d-block my-1" href="{% url 'daily_jobs_report' today_date_str 'in' %}">
+                            {{ todays_jobs_in }}
                         </a>
                     </div>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th scope="col" class="ps-3">Category</th>
-                                <th scope="col" class="text-end">Revenue</th>
-                                <th scope="col" class="text-end">Recorded Cost</th>
-                                <th scope="col" class="text-end pe-3">Gross Margin</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for block in financial_summary.closed_financial_blocks %}
-                            <tr>
-                                <th scope="row" class="ps-3 fw-medium {% if block.is_discount %}text-secondary fw-normal{% else %}text-dark{% endif %}">
-                                    {{ block.label }}
-                                </th>
-                                <td class="text-end {% if block.is_discount and block.revenue_abs %}text-danger fw-semibold{% elif not block.revenue %}text-muted{% else %}text-dark{% endif %}">
-                                    {% if block.is_discount and block.revenue_abs %}
-                                        - &#8377;{{ block.revenue_abs|floatformat:2 }}
-                                    {% elif block.revenue %}
-                                        &#8377;{{ block.revenue|floatformat:2 }}
-                                    {% else %}
-                                        &mdash;
-                                    {% endif %}
-                                </td>
-                                <td class="text-end text-muted">
-                                    {% if block.is_discount or not block.expense %}
-                                        &mdash;
-                                    {% else %}
-                                        &#8377;{{ block.expense|floatformat:2 }}
-                                    {% endif %}
-                                </td>
-                                <td class="text-end pe-3 {% if block.is_discount and block.profit_abs %}text-danger fw-semibold{% elif not block.profit %}text-muted{% elif block.profit >= 0 %}text-success fw-semibold{% else %}text-danger fw-semibold{% endif %}">
-                                    {% if block.is_discount and block.profit_abs %}
-                                        - &#8377;{{ block.profit_abs|floatformat:2 }}
-                                    {% elif block.profit %}
-                                        &#8377;{{ block.profit|floatformat:2 }}
-                                    {% else %}
-                                        &mdash;
-                                    {% endif %}
-                                </td>
-                            </tr>
-                            {% endfor %}
-                            <tr>
-                                <th scope="row" class="ps-3 fw-medium text-dark">
-                                    Operating Expenses
-                                </th>
-                                <td class="text-end text-muted">&mdash;</td>
-                                <td class="text-end text-muted">&#8377;{{ financial_summary.period_overhead_expenses|default:"0.00"|floatformat:2 }}</td>
-                                <td class="text-end pe-3 {% if financial_summary.period_overhead_expenses > 0 %}text-danger fw-semibold{% else %}text-muted{% endif %}">
-                                    {% if financial_summary.period_overhead_expenses > 0 %}- &#8377;{{ financial_summary.period_overhead_expenses|floatformat:2 }}{% else %}&#8377;0.00{% endif %}
-                                </td>
-                            </tr>
-                        </tbody>
-                        <tfoot class="table-light fw-bold border-top border-2">
-                            <tr>
-                                <th scope="row" class="ps-3">
-                                    Totals
-                                    <span class="badge bg-success ms-1" style="font-size: 0.72rem;">{{ financial_summary.overall_margin|floatformat:1 }}% Margin</span>
-                                </th>
-                                <td class="text-end text-dark">&#8377;{{ financial_summary.overall_revenue|floatformat:2 }}</td>
-                                <td class="text-end text-danger">&#8377;{{ financial_summary.period_total_expenses|default:financial_summary.overall_expense|floatformat:2 }}</td>
-                                <td class="text-end pe-3 fs-6 {% if financial_summary.period_net_profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ financial_summary.period_net_profit|floatformat:2 }}</td>
-                            </tr>
-                        </tfoot>
-                    </table>
+                    <div class="small text-muted pt-1.5 border-top mt-1.5" style="font-size: 0.76rem;">
+                        <i class="fa-solid fa-arrow-down-long text-info me-1"></i>New device tickets logged today
+                    </div>
                 </div>
             </div>
-        </section>
-        {% endif %}
 
-        <!-- Tab: Daily Daybook & Reconciliation -->
-        {% if active_tab == 'daybook' and staff_access.reports_financial %}
-        <section aria-labelledby="daybook-heading">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-                <div>
-                    <h2 class="h5 fw-bold text-dark mb-1" id="daybook-heading">Daily Daybook &amp; Reconciliation</h2>
-                    <p class="small text-muted mb-0">
-                        Date: <strong>{{ daybook_data.target_date_str }}</strong>
-                        {% if daybook_data.is_today %}<span class="badge bg-success ms-1">Today</span>{% endif %}
-                        &middot; {{ daybook_data.transactions_count }} transaction{{ daybook_data.transactions_count|pluralize }} recorded
-                    </p>
+            <!-- Completed -->
+            <div class="col-sm-6 col-xl-3">
+                <div class="kpi-tile border-start border-3 border-success d-flex flex-column justify-content-between">
+                    <div>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Jobs Completed</span>
+                            <span class="badge bg-success-subtle text-success border border-success-subtle">Completed</span>
+                        </div>
+                        <a class="h3 fw-bold text-decoration-none text-dark d-block my-1" href="{% url 'daily_jobs_report' today_date_str 'completed' %}">
+                            {{ todays_jobs_completed }}
+                        </a>
+                    </div>
+                    <div class="pt-1.5 border-top mt-1.5">
+                        <div class="d-flex justify-content-between align-items-center small text-muted">
+                            <span>Billed:</span>
+                            <strong class="text-success">&#8377;{{ todays_completed_total|floatformat:2 }}</strong>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center text-muted mt-0.5" style="font-size: 0.74rem;">
+                            <span>Parts: &#8377;{{ todays_completed_spare|floatformat:2 }}</span>
+                            <span>Service: &#8377;{{ todays_completed_service|floatformat:2 }}</span>
+                        </div>
+                    </div>
                 </div>
-                <div class="d-flex gap-2 flex-wrap">
-                    <button type="button" class="btn btn-outline-success btn-sm shadow-sm" id="reports-send-daybook-wa-btn" data-date="{{ daybook_data.target_date_str }}">
-                        <i class="fa-brands fa-whatsapp me-1"></i>WhatsApp Summary
-                    </button>
-                    <button type="button" class="btn btn-outline-primary btn-sm shadow-sm" id="reports-send-daybook-email-btn" data-date="{{ daybook_data.target_date_str }}">
-                        <i class="fa-solid fa-envelope me-1"></i>Email Summary
-                    </button>
-                    <a class="btn btn-outline-primary btn-sm shadow-sm" href="{% url 'print_daily_daybook_report' %}?date={{ daybook_data.target_date_str }}">
-                        <i class="fa-solid fa-print me-1"></i>Print Daybook
+            </div>
+
+            <!-- Closed -->
+            <div class="col-sm-6 col-xl-3">
+                <div class="kpi-tile border-start border-3 border-primary d-flex flex-column justify-content-between">
+                    <div>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Jobs Closed</span>
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Delivered</span>
+                        </div>
+                        <a class="h3 fw-bold text-decoration-none text-dark d-block my-1" href="{% url 'daily_jobs_report' today_date_str 'out' %}">
+                            {{ todays_jobs_out }}
+                        </a>
+                    </div>
+                    <div class="pt-1.5 border-top mt-1.5">
+                        <div class="d-flex justify-content-between align-items-center small text-muted">
+                            <span>Settled:</span>
+                            <strong class="text-primary">&#8377;{{ todays_closed_total|floatformat:2 }}</strong>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center text-muted mt-0.5" style="font-size: 0.74rem;">
+                            <span>Parts: &#8377;{{ todays_closed_spare|floatformat:2 }}</span>
+                            <span>Service: &#8377;{{ todays_closed_service|floatformat:2 }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Stock Sales -->
+            <div class="col-sm-6 col-xl-3">
+                <div class="kpi-tile border-start border-3 border-warning d-flex flex-column justify-content-between">
+                    <div>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">
+                                Stock Sales
+                                <button type="button" class="btn btn-link p-0 ms-1 text-muted border-0 text-decoration-none shadow-none align-baseline header-info-btn" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus click" title="Direct over-the-counter retail inventory product sales made today outside repair tickets." aria-label="About Stock Sales">
+                                    <i class="fa-solid fa-circle-info text-success opacity-75"></i>
+                                </button>
+                            </span>
+                            <span class="badge bg-success-subtle text-success border border-success-subtle">Retail / OTC</span>
+                        </div>
+                        <a class="h3 fw-bold text-decoration-none text-dark d-block my-1" href="{% url 'inventory_sales_dashboard' %}?date_filter=custom&amp;start_date={{ today_date_str }}&amp;end_date={{ today_date_str }}">
+                            {{ todays_stock_sales_count }}
+                        </a>
+                    </div>
+                    <div class="pt-1.5 border-top mt-1.5">
+                        <div class="d-flex justify-content-between align-items-center small text-muted">
+                            <span>Sales:</span>
+                            <strong class="text-success">&#8377;{{ todays_stock_total|floatformat:2 }}</strong>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center text-muted mt-0.5" style="font-size: 0.74rem;">
+                            <span>Qty: {{ todays_stock_units }} unit{{ todays_stock_units|pluralize }}</span>
+                            <span>Profit: &#8377;{{ todays_stock_profit|floatformat:2 }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Current Workload Backlog -->
+    <section aria-labelledby="workload-heading">
+        <div class="card shadow-sm border">
+            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <h2 id="workload-heading" class="small fw-bold text-dark mb-0 text-uppercase" style="letter-spacing: 0.04em;">
+                        <i class="fa-solid fa-layer-group text-primary me-1.5"></i>Live Workload Backlog
+                    </h2>
+                    <span class="text-muted small">&bull; All dates</span>
+                </div>
+                <a class="btn btn-outline-secondary btn-sm py-1 px-2.5" href="{% url 'print_active_workload_report' %}">
+                    <i class="fa-solid fa-print me-1"></i>Print Workload
+                </a>
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-2">
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_archive_view' %}">
+                            <span class="small text-muted d-block">All Jobs</span>
+                            <strong class="fs-5 text-dark d-block mt-0.5">{{ all_jobs_count }}</strong>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Pending' %}">
+                            <span class="small text-muted d-block">Pending</span>
+                            <strong class="fs-5 text-warning d-block mt-0.5">{{ pending_count }}</strong>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Active' %}">
+                            <span class="small text-muted d-block">In Progress</span>
+                            <strong class="fs-5 text-info d-block mt-0.5">{{ in_progress_count }}</strong>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'CompletedReady' %}">
+                            <span class="small text-muted d-block">Ready / Pickup</span>
+                            <strong class="fs-5 text-success d-block mt-0.5">{{ completed_awaiting_billing_count }}</strong>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Returned' %}">
+                            <span class="small text-muted d-block">Returned</span>
+                            <strong class="fs-5 text-danger d-block mt-0.5">{{ returned_count }}</strong>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <a class="workload-stat-item text-decoration-none" href="{% url 'staff_job_filtered_archive_view' 'Closed' %}">
+                            <span class="small text-muted d-block">Closed</span>
+                            <strong class="fs-5 text-secondary d-block mt-0.5">{{ closed_count }}</strong>
+                        </a>
+                    </div>
+                </div>
+                <div class="small text-muted mt-2 pt-2 border-top" style="font-size: 0.76rem;">
+                    <i class="fa-solid fa-circle-info me-1"></i>Returned jobs that were subsequently closed also appear in the closed count.
+                </div>
+            </div>
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- ============================================================== -->
+    <!-- PERIOD FILTER BAR (FINANCIAL / DAYBOOK / TECHNICIAN / VENDOR)  -->
+    <!-- ============================================================== -->
+    {% if active_tab != 'overview' and active_tab %}
+        {% if active_tab == 'daybook' and staff_access.reports_financial %}
+        <div class="compact-filter-bar shadow-2xs">
+            <form method="get" class="d-flex flex-wrap align-items-center gap-2" data-async-form data-async-target="#reports-dashboard-page">
+                <input type="hidden" name="tab" value="daybook">
+                <label for="daybook-date-input" class="small fw-semibold text-muted mb-0">Daybook Date:</label>
+                <input id="daybook-date-input" type="date" name="daybook_date" value="{{ daybook_date_str }}" class="form-control form-control-sm" style="width: auto;" required>
+                <button class="btn btn-primary btn-sm px-3" type="submit">
+                    <i class="fa-solid fa-calendar-check me-1"></i>Inspect
+                </button>
+                <a class="btn btn-sm btn-outline-secondary" href="?daybook_date={{ today_date_str }}&amp;tab=daybook">Today</a>
+                <span class="small text-muted ms-auto">
+                    Viewing: <strong class="text-dark">{{ daybook_data.target_date_str }}</strong>
+                    {% if daybook_data.is_today %}<span class="badge bg-success ms-1">Today</span>{% endif %}
+                </span>
+            </form>
+        </div>
+        {% elif staff_access.reports_financial or staff_access.reports_technician or staff_access.reports_vendor %}
+        <div class="compact-filter-bar shadow-2xs">
+            <form method="get" class="d-flex flex-wrap align-items-center gap-2" data-async-form data-async-target="#reports-dashboard-page">
+                <input type="hidden" name="tab" value="{{ active_tab }}">
+                <label for="report-start" class="small fw-semibold text-muted mb-0">From</label>
+                <input id="report-start" type="date" name="start_date" value="{{ current_report_start }}" class="form-control form-control-sm" style="width: auto;" required>
+                <label for="report-end" class="small fw-semibold text-muted mb-0">To</label>
+                <input id="report-end" type="date" name="end_date" value="{{ current_report_end }}" class="form-control form-control-sm" style="width: auto;" required>
+                <button class="btn btn-primary btn-sm px-3" type="submit">
+                    <i class="fa-solid fa-filter me-1"></i>Apply
+                </button>
+                <div class="btn-group btn-group-sm" role="group">
+                    <a class="btn btn-outline-secondary{% if preset == 'this_month' %} active fw-semibold{% endif %}" href="?preset=this_month&amp;tab={{ active_tab }}">This month</a>
+                    <a class="btn btn-outline-secondary{% if preset == 'last_month' or preset == 'previous_month' %} active fw-semibold{% endif %}" href="?preset=last_month&amp;tab={{ active_tab }}">Last month</a>
+                    <a class="btn btn-outline-secondary{% if preset == 'last_7_days' %} active fw-semibold{% endif %}" href="?preset=last_7_days&amp;tab={{ active_tab }}">Last 7 days</a>
+                </div>
+                <span class="small text-muted ms-auto d-none d-xl-inline">
+                    <strong class="text-dark">{{ current_report_start }}</strong> &ndash; <strong class="text-dark">{{ current_report_end }}</strong>
+                </span>
+            </form>
+        </div>
+        {% endif %}
+    {% endif %}
+
+    <!-- ============================================================== -->
+    <!-- TAB 2: FINANCIAL SUMMARY                                       -->
+    <!-- ============================================================== -->
+    {% if active_tab == 'financial' and staff_access.reports_financial %}
+    <section>
+        <!-- Compact Financial KPI Strip -->
+        <div class="row g-2.5 mb-3">
+            <div class="col-md-4">
+                <div class="kpi-tile border-start border-3 border-primary">
+                    <div class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Total Revenue ({{ financial_summary.jobs_closed_count }} Closed)</div>
+                    <div class="h4 fw-bold text-dark mb-0 mt-1">&#8377;{{ financial_summary.overall_revenue|floatformat:2 }}</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="kpi-tile border-start border-3 border-danger">
+                    <div class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Total Cost &amp; Operating Expenses</div>
+                    <div class="h4 fw-bold text-danger mb-0 mt-1">&#8377;{{ financial_summary.period_total_expenses|default:financial_summary.overall_expense|floatformat:2 }}</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="kpi-tile border-start border-3 {% if financial_summary.period_net_profit >= 0 %}border-success{% else %}border-danger{% endif %}">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Net Profit</span>
+                        <span class="badge bg-success-subtle text-success border border-success-subtle">{{ financial_summary.overall_margin|floatformat:1 }}% Margin</span>
+                    </div>
+                    <div class="h4 fw-bold {% if financial_summary.period_net_profit >= 0 %}text-success{% else %}text-danger{% endif %} mb-0 mt-1">&#8377;{{ financial_summary.period_net_profit|floatformat:2 }}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card shadow-sm border">
+            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <strong class="text-dark small text-uppercase fw-bold">
+                        <i class="fa-solid fa-coins text-warning me-1.5"></i>Revenue &amp; Margin Summary
+                    </strong>
+                    <span class="text-muted small ms-2">{{ current_report_start }} &ndash; {{ current_report_end }}</span>
+                </div>
+                <div class="d-flex gap-2">
+                    <a class="btn btn-outline-primary btn-sm py-1 px-2.5" href="{% url 'print_monthly_summary_report' %}?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}">
+                        <i class="fa-solid fa-eye me-1"></i>View Summary
                     </a>
-                    <a class="btn btn-outline-secondary btn-sm shadow-sm" href="{% url 'export_daily_daybook_csv' %}?date={{ daybook_data.target_date_str }}">
+                    <a class="btn btn-outline-secondary btn-sm py-1 px-2.5" href="{% url 'export_monthly_summary_csv' %}?start_date={{ current_report_start }}&amp;end_date={{ current_report_end }}">
                         <i class="fa-solid fa-file-csv me-1"></i>Export CSV
                     </a>
                 </div>
             </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th scope="col" class="ps-3">Category</th>
+                            <th scope="col" class="text-end">Revenue</th>
+                            <th scope="col" class="text-end">Recorded Cost</th>
+                            <th scope="col" class="text-end pe-3">Gross Margin</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for block in financial_summary.closed_financial_blocks %}
+                        <tr>
+                            <th scope="row" class="ps-3 fw-medium {% if block.is_discount %}text-secondary fw-normal{% else %}text-dark{% endif %}">
+                                {{ block.label }}
+                            </th>
+                            <td class="text-end {% if block.is_discount and block.revenue_abs %}text-danger fw-semibold{% elif not block.revenue %}text-muted{% else %}text-dark{% endif %}">
+                                {% if block.is_discount and block.revenue_abs %}
+                                    - &#8377;{{ block.revenue_abs|floatformat:2 }}
+                                {% elif block.revenue %}
+                                    &#8377;{{ block.revenue|floatformat:2 }}
+                                {% else %}
+                                    &mdash;
+                                {% endif %}
+                            </td>
+                            <td class="text-end text-muted">
+                                {% if block.is_discount or not block.expense %}
+                                    &mdash;
+                                {% else %}
+                                    &#8377;{{ block.expense|floatformat:2 }}
+                                {% endif %}
+                            </td>
+                            <td class="text-end pe-3 {% if block.is_discount and block.profit_abs %}text-danger fw-semibold{% elif not block.profit %}text-muted{% elif block.profit >= 0 %}text-success fw-semibold{% else %}text-danger fw-semibold{% endif %}">
+                                {% if block.is_discount and block.profit_abs %}
+                                    - &#8377;{{ block.profit_abs|floatformat:2 }}
+                                {% elif block.profit %}
+                                    &#8377;{{ block.profit|floatformat:2 }}
+                                {% else %}
+                                    &mdash;
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                        <tr>
+                            <th scope="row" class="ps-3 fw-medium text-dark">
+                                Operating Expenses
+                            </th>
+                            <td class="text-end text-muted">&mdash;</td>
+                            <td class="text-end text-muted">&#8377;{{ financial_summary.period_overhead_expenses|default:"0.00"|floatformat:2 }}</td>
+                            <td class="text-end pe-3 {% if financial_summary.period_overhead_expenses > 0 %}text-danger fw-semibold{% else %}text-muted{% endif %}">
+                                {% if financial_summary.period_overhead_expenses > 0 %}- &#8377;{{ financial_summary.period_overhead_expenses|floatformat:2 }}{% else %}&#8377;0.00{% endif %}
+                            </td>
+                        </tr>
+                    </tbody>
+                    <tfoot class="table-light fw-bold border-top border-2">
+                        <tr>
+                            <th scope="row" class="ps-3">
+                                Totals
+                                <span class="badge bg-success ms-1" style="font-size: 0.72rem;">{{ financial_summary.overall_margin|floatformat:1 }}% Margin</span>
+                            </th>
+                            <td class="text-end text-dark">&#8377;{{ financial_summary.overall_revenue|floatformat:2 }}</td>
+                            <td class="text-end text-danger">&#8377;{{ financial_summary.period_total_expenses|default:financial_summary.overall_expense|floatformat:2 }}</td>
+                            <td class="text-end pe-3 fs-6 {% if financial_summary.period_net_profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ financial_summary.period_net_profit|floatformat:2 }}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+    </section>
+    {% endif %}
 
-            <!-- Two Reconciliation Panels -->
-            <div class="row g-3 mb-4">
-                <!-- Panel 1: Cash Drawer Reconciliation -->
-                <div class="col-lg-6">
-                    <div class="card shadow-sm border h-100">
-                        <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center">
-                            <div class="d-flex align-items-center gap-2">
-                                <div class="rounded-circle bg-success-subtle text-success d-flex align-items-center justify-content-center" style="width: 28px; height: 28px;">
-                                    <i class="fa-solid fa-money-bill-wave small"></i>
-                                </div>
-                                <strong class="text-dark small fw-bold">Physical Cash Drawer</strong>
-                            </div>
-                            <span class="badge bg-light text-secondary border">{{ daybook_data.default_cash.name|default:"Cash in Hand" }}</span>
+    <!-- ============================================================== -->
+    <!-- TAB 3: DAILY DAYBOOK & RECONCILIATION                          -->
+    <!-- ============================================================== -->
+    {% if active_tab == 'daybook' and staff_access.reports_financial %}
+    <section aria-labelledby="daybook-heading">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h2 class="h6 fw-bold text-dark mb-0 text-uppercase" id="daybook-heading" style="letter-spacing: 0.04em;">
+                    Daily Daybook &amp; Reconciliation
+                </h2>
+                <p class="small text-muted mb-0">
+                    Date: <strong>{{ daybook_data.target_date_str }}</strong>
+                    &middot; {{ daybook_data.transactions_count }} transaction{{ daybook_data.transactions_count|pluralize }}
+                </p>
+            </div>
+            <div class="d-flex gap-1.5 flex-wrap">
+                <button type="button" class="btn btn-outline-success btn-sm" id="reports-send-daybook-wa-btn" data-date="{{ daybook_data.target_date_str }}">
+                    <i class="fa-brands fa-whatsapp me-1"></i>WhatsApp
+                </button>
+                <button type="button" class="btn btn-outline-primary btn-sm" id="reports-send-daybook-email-btn" data-date="{{ daybook_data.target_date_str }}">
+                    <i class="fa-solid fa-envelope me-1"></i>Email
+                </button>
+                <a class="btn btn-outline-primary btn-sm" href="{% url 'print_daily_daybook_report' %}?date={{ daybook_data.target_date_str }}">
+                    <i class="fa-solid fa-print me-1"></i>Print
+                </a>
+                <a class="btn btn-outline-secondary btn-sm" href="{% url 'export_daily_daybook_csv' %}?date={{ daybook_data.target_date_str }}">
+                    <i class="fa-solid fa-file-csv me-1"></i>CSV
+                </a>
+            </div>
+        </div>
+
+        <!-- Two Reconciliation Panels Side by Side -->
+        <div class="row g-3 mb-3">
+            <!-- Panel 1: Cash Drawer Reconciliation -->
+            <div class="col-lg-6">
+                <div class="card shadow-sm border h-100">
+                    <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="rounded-circle bg-success-subtle text-success d-inline-flex align-items-center justify-content-center" style="width: 26px; height: 26px;">
+                                <i class="fa-solid fa-money-bill-wave small"></i>
+                            </span>
+                            <strong class="text-dark small fw-bold">Physical Cash Drawer</strong>
                         </div>
-                        <div class="card-body p-3">
-                            <ul class="list-group list-group-flush mb-3">
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="text-muted small">Opening Cash Balance (Start of Day)</span>
-                                    <strong class="text-dark">&#8377;{{ daybook_data.opening_cash|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-plus text-success me-1.5"></i>Today's Cash Receipts (Jobs &amp; Sales)</span>
-                                    <strong class="text-success">+&#8377;{{ daybook_data.cash_inflows|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-minus text-danger me-1.5"></i>Today's Cash Expenses / Outflows</span>
-                                    <strong class="text-danger">-&#8377;{{ daybook_data.cash_outflows|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-arrow-right text-info me-1.5"></i>Contra: Deposited into Bank</span>
-                                    <strong class="text-info">-&#8377;{{ daybook_data.cash_to_bank|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-arrow-left text-primary me-1.5"></i>Contra: Withdrawn from Bank</span>
-                                    <strong class="text-primary">+&#8377;{{ daybook_data.bank_to_cash|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2.5 pt-3 border-top border-2">
-                                    <span class="fw-bold text-dark">Expected Physical Cash in Drawer</span>
-                                    <span class="h4 mb-0 fw-bold text-success">&#8377;{{ daybook_data.expected_drawer_cash|floatformat:2 }}</span>
-                                </li>
-                            </ul>
-                            <div class="p-2.5 rounded bg-light border small text-muted">
-                                <i class="fa-solid fa-circle-info text-secondary me-1"></i>At closing, physical cash in drawer should match <strong>&#8377;{{ daybook_data.expected_drawer_cash|floatformat:2 }}</strong>.
-                            </div>
-                        </div>
+                        <span class="badge bg-light text-secondary border">{{ daybook_data.default_cash.name|default:"Cash in Hand" }}</span>
                     </div>
-                </div>
-
-                <!-- Panel 2: Bank & Digital Wallet Movement -->
-                <div class="col-lg-6">
-                    <div class="card shadow-sm border h-100">
-                        <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center">
-                            <div class="d-flex align-items-center gap-2">
-                                <div class="rounded-circle bg-primary-subtle text-primary d-flex align-items-center justify-content-center" style="width: 28px; height: 28px;">
-                                    <i class="fa-solid fa-building-columns small"></i>
-                                </div>
-                                <strong class="text-dark small fw-bold">Bank &amp; Digital Accounts</strong>
-                            </div>
-                            <span class="badge bg-light text-secondary border">{{ daybook_data.default_bank.name|default:"Federal Bank / UPI" }}</span>
-                        </div>
-                        <div class="card-body p-3">
-                            <ul class="list-group list-group-flush mb-3">
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-plus text-success me-1.5"></i>UPI / Bank Collections Today</span>
-                                    <strong class="text-success">+&#8377;{{ daybook_data.bank_inflows|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-minus text-danger me-1.5"></i>Bank Payouts / Vendor Payments</span>
-                                    <strong class="text-danger">-&#8377;{{ daybook_data.bank_outflows|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-arrow-down text-info me-1.5"></i>Contra: Cash Deposits Received</span>
-                                    <strong class="text-info">+&#8377;{{ daybook_data.cash_to_bank|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2">
-                                    <span class="small"><i class="fa-solid fa-arrow-up text-warning me-1.5"></i>Contra: ATM / Cash Withdrawals Paid</span>
-                                    <strong class="text-warning">-&#8377;{{ daybook_data.bank_to_cash|floatformat:2 }}</strong>
-                                </li>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-2.5 pt-3 border-top border-2">
-                                    <span class="fw-bold text-dark">Today's Net Bank Change</span>
-                                    <span class="h4 mb-0 fw-bold {% if daybook_data.net_bank_flow >= 0 %}text-primary{% else %}text-danger{% endif %}">
-                                        {% if daybook_data.net_bank_flow >= 0 %}+{% endif %}&#8377;{{ daybook_data.net_bank_flow|floatformat:2 }}
-                                    </span>
-                                </li>
-                            </ul>
-                            <div class="p-2.5 rounded bg-light border small text-muted">
-                                <i class="fa-solid fa-shield-halved text-secondary me-1"></i>UPI &amp; Bank entries reconcile automatically with customer ticket billing and shop expenses.
-                            </div>
+                    <div class="card-body p-3">
+                        <ul class="list-group list-group-flush mb-2">
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="text-muted small">Opening Cash Balance</span>
+                                <strong class="text-dark small">&#8377;{{ daybook_data.opening_cash|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-plus text-success me-1.5"></i>Cash Receipts (Jobs &amp; Sales)</span>
+                                <strong class="text-success small">+&#8377;{{ daybook_data.cash_inflows|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-minus text-danger me-1.5"></i>Cash Expenses / Outflows</span>
+                                <strong class="text-danger small">-&#8377;{{ daybook_data.cash_outflows|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-arrow-right text-info me-1.5"></i>Contra: Deposited into Bank</span>
+                                <strong class="text-info small">-&#8377;{{ daybook_data.cash_to_bank|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-arrow-left text-primary me-1.5"></i>Contra: Withdrawn from Bank</span>
+                                <strong class="text-primary small">+&#8377;{{ daybook_data.bank_to_cash|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 pt-2 pb-1 border-top border-2">
+                                <span class="fw-bold text-dark small">Expected Physical Cash in Drawer</span>
+                                <span class="h5 mb-0 fw-bold text-success">&#8377;{{ daybook_data.expected_drawer_cash|floatformat:2 }}</span>
+                            </li>
+                        </ul>
+                        <div class="px-2.5 py-1.5 rounded bg-light border text-muted" style="font-size: 0.76rem;">
+                            <i class="fa-solid fa-circle-info text-secondary me-1"></i>At closing, physical cash in drawer should match <strong>&#8377;{{ daybook_data.expected_drawer_cash|floatformat:2 }}</strong>.
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- Multi-Account Balances Table -->
-            <div class="card shadow-sm border mb-4">
-                <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
-                    <strong class="text-dark small text-uppercase fw-bold">
-                        <i class="fa-solid fa-wallet text-secondary me-1.5"></i>Accounts Liquidity Summary ({{ daybook_data.target_date_str }})
-                    </strong>
-                    <a href="{% url 'company_profile_settings' %}?tab=bank-details" class="btn btn-outline-secondary btn-sm py-0.5 px-2.5 shadow-sm">
-                        <i class="fa-solid fa-gear me-1"></i>Manage Accounts
-                    </a>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th class="ps-3">Account</th>
-                                <th>Type</th>
-                                <th class="text-end">Receipts Today</th>
-                                <th class="text-end">Payments Today</th>
-                                <th class="text-end">Transfers Net</th>
-                                <th class="text-end">Net Movement</th>
-                                <th class="text-end pe-3 fw-bold">Current Live Balance</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for row in daybook_data.account_rows %}
-                            <tr>
-                                <td class="ps-3">
-                                    <span class="fw-semibold text-dark">{{ row.name }}</span>
-                                    {% if row.is_default_cash %}<span class="badge bg-success-subtle text-success border border-success-subtle ms-1">Default Cash</span>{% endif %}
-                                    {% if row.is_default_bank %}<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Default Bank</span>{% endif %}
-                                </td>
-                                <td><span class="badge bg-light text-secondary border">{{ row.type_display }}</span></td>
-                                <td class="text-end text-success">+&#8377;{{ row.inflows|floatformat:2 }}</td>
-                                <td class="text-end text-danger">-&#8377;{{ row.outflows|floatformat:2 }}</td>
-                                <td class="text-end text-info">&#8377;{{ row.transfers_in|add:row.transfers_out|floatformat:2 }}</td>
-                                <td class="text-end fw-semibold {% if row.net_movement >= 0 %}text-success{% else %}text-danger{% endif %}">
-                                    {% if row.net_movement >= 0 %}+{% endif %}&#8377;{{ row.net_movement|floatformat:2 }}
-                                </td>
-                                <td class="text-end pe-3 fw-bold text-dark fs-6">&#8377;{{ row.current_balance|floatformat:2 }}</td>
-                            </tr>
-                            {% empty %}
-                            <tr>
-                                <td colspan="7" class="text-center text-muted py-3">No active financial accounts found.</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                        <tfoot class="table-light fw-bold border-top border-2">
-                            <tr>
-                                <td colspan="2" class="ps-3">Firm Total</td>
-                                <td class="text-end text-success">+&#8377;{{ daybook_data.total_receipts|floatformat:2 }}</td>
-                                <td class="text-end text-danger">-&#8377;{{ daybook_data.total_payments|floatformat:2 }}</td>
-                                <td class="text-end text-info">&#8377;{{ daybook_data.total_contra|floatformat:2 }}</td>
-                                <td class="text-end {% if daybook_data.net_liquidity_change >= 0 %}text-success{% else %}text-danger{% endif %}">
-                                    {% if daybook_data.net_liquidity_change >= 0 %}+{% endif %}&#8377;{{ daybook_data.net_liquidity_change|floatformat:2 }}
-                                </td>
-                                <td class="text-end pe-3 text-dark fs-6">&#8377;{{ daybook_data.total_liquid_balance|floatformat:2 }}</td>
-                            </tr>
-                        </tfoot>
-                    </table>
+            <!-- Panel 2: Bank & Digital Wallet Movement -->
+            <div class="col-lg-6">
+                <div class="card shadow-sm border h-100">
+                    <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="rounded-circle bg-primary-subtle text-primary d-inline-flex align-items-center justify-content-center" style="width: 26px; height: 26px;">
+                                <i class="fa-solid fa-building-columns small"></i>
+                            </span>
+                            <strong class="text-dark small fw-bold">Bank &amp; Digital Accounts</strong>
+                        </div>
+                        <span class="badge bg-light text-secondary border">{{ daybook_data.default_bank.name|default:"Federal Bank / UPI" }}</span>
+                    </div>
+                    <div class="card-body p-3">
+                        <ul class="list-group list-group-flush mb-2">
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-plus text-success me-1.5"></i>UPI / Bank Collections Today</span>
+                                <strong class="text-success small">+&#8377;{{ daybook_data.bank_inflows|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-minus text-danger me-1.5"></i>Bank Payouts / Vendor Payments</span>
+                                <strong class="text-danger small">-&#8377;{{ daybook_data.bank_outflows|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-arrow-down text-info me-1.5"></i>Contra: Cash Deposits Received</span>
+                                <strong class="text-info small">+&#8377;{{ daybook_data.cash_to_bank|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-1.5">
+                                <span class="small"><i class="fa-solid fa-arrow-up text-warning me-1.5"></i>Contra: ATM / Cash Withdrawals Paid</span>
+                                <strong class="text-warning small">-&#8377;{{ daybook_data.bank_to_cash|floatformat:2 }}</strong>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 pt-2 pb-1 border-top border-2">
+                                <span class="fw-bold text-dark small">Today's Net Bank Change</span>
+                                <span class="h5 mb-0 fw-bold {% if daybook_data.net_bank_flow >= 0 %}text-primary{% else %}text-danger{% endif %}">
+                                    {% if daybook_data.net_bank_flow >= 0 %}+{% endif %}&#8377;{{ daybook_data.net_bank_flow|floatformat:2 }}
+                                </span>
+                            </li>
+                        </ul>
+                        <div class="px-2.5 py-1.5 rounded bg-light border text-muted" style="font-size: 0.76rem;">
+                            <i class="fa-solid fa-shield-halved text-secondary me-1"></i>UPI &amp; Bank entries reconcile automatically with customer ticket billing and shop expenses.
+                        </div>
+                    </div>
                 </div>
             </div>
+        </div>
 
-            <!-- Chronological Audit Ledger of Transactions -->
-            <div class="card shadow-sm border mb-4">
-                <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center">
+        <!-- Multi-Account Balances Table -->
+        <div class="card shadow-sm border mb-3">
+            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <strong class="text-dark small text-uppercase fw-bold">
+                    <i class="fa-solid fa-wallet text-secondary me-1.5"></i>Accounts Liquidity Summary ({{ daybook_data.target_date_str }})
+                </strong>
+                <a href="{% url 'company_profile_settings' %}?tab=bank-details" class="btn btn-outline-secondary btn-sm py-0.5 px-2.5">
+                    <i class="fa-solid fa-gear me-1"></i>Manage Accounts
+                </a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-3">Account</th>
+                            <th>Type</th>
+                            <th class="text-end">Receipts Today</th>
+                            <th class="text-end">Payments Today</th>
+                            <th class="text-end">Transfers Net</th>
+                            <th class="text-end">Net Movement</th>
+                            <th class="text-end pe-3 fw-bold">Current Live Balance</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in daybook_data.account_rows %}
+                        <tr>
+                            <td class="ps-3">
+                                <span class="fw-semibold text-dark">{{ row.name }}</span>
+                                {% if row.is_default_cash %}<span class="badge bg-success-subtle text-success border border-success-subtle ms-1">Default Cash</span>{% endif %}
+                                {% if row.is_default_bank %}<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Default Bank</span>{% endif %}
+                            </td>
+                            <td><span class="badge bg-light text-secondary border">{{ row.type_display }}</span></td>
+                            <td class="text-end text-success">+&#8377;{{ row.inflows|floatformat:2 }}</td>
+                            <td class="text-end text-danger">-&#8377;{{ row.outflows|floatformat:2 }}</td>
+                            <td class="text-end text-info">&#8377;{{ row.transfers_in|add:row.transfers_out|floatformat:2 }}</td>
+                            <td class="text-end fw-semibold {% if row.net_movement >= 0 %}text-success{% else %}text-danger{% endif %}">
+                                {% if row.net_movement >= 0 %}+{% endif %}&#8377;{{ row.net_movement|floatformat:2 }}
+                            </td>
+                            <td class="text-end pe-3 fw-bold text-dark">&#8377;{{ row.current_balance|floatformat:2 }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="7" class="text-center text-muted py-3">No active financial accounts found.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot class="table-light fw-bold border-top border-2">
+                        <tr>
+                            <td colspan="2" class="ps-3">Firm Total</td>
+                            <td class="text-end text-success">+&#8377;{{ daybook_data.total_receipts|floatformat:2 }}</td>
+                            <td class="text-end text-danger">-&#8377;{{ daybook_data.total_payments|floatformat:2 }}</td>
+                            <td class="text-end text-info">&#8377;{{ daybook_data.total_contra|floatformat:2 }}</td>
+                            <td class="text-end {% if daybook_data.net_liquidity_change >= 0 %}text-success{% else %}text-danger{% endif %}">
+                                {% if daybook_data.net_liquidity_change >= 0 %}+{% endif %}&#8377;{{ daybook_data.net_liquidity_change|floatformat:2 }}
+                            </td>
+                            <td class="text-end pe-3 text-dark">&#8377;{{ daybook_data.total_liquid_balance|floatformat:2 }}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+
+        <!-- Chronological Audit Ledger of Transactions -->
+        <div class="card shadow-sm border">
+            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div class="d-flex align-items-center gap-2">
                     <strong class="text-dark small text-uppercase fw-bold">
                         <i class="fa-solid fa-list-check text-primary me-1.5"></i>Daybook Transactions Audit Log
                     </strong>
                     <span class="badge bg-light text-secondary border">{{ daybook_data.transactions_count }} entry</span>
                 </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th class="ps-3">Time</th>
-                                <th>Account</th>
-                                <th>Type</th>
-                                <th>Description / Reference</th>
-                                <th>Linked Source</th>
-                                <th>Staff</th>
-                                <th class="text-end">Amount</th>
-                                <th class="text-end pe-3">Balance After</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for txn in daybook_data.transactions %}
-                            <tr>
-                                <td class="ps-3 small text-muted">{{ txn.created_at|date:"H:i" }}</td>
-                                <td><span class="fw-semibold text-dark">{{ txn.account.name }}</span></td>
-                                <td>
-                                    {% if txn.transaction_type == 'inflow' %}
-                                    <span class="badge bg-success-subtle text-success border border-success-subtle"><i class="fa-solid fa-arrow-down me-1"></i>Inflow</span>
-                                    {% elif txn.transaction_type == 'outflow' %}
-                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle"><i class="fa-solid fa-arrow-up me-1"></i>Outflow</span>
-                                    {% elif txn.transaction_type == 'transfer_in' %}
-                                    <span class="badge bg-info-subtle text-info border border-info-subtle"><i class="fa-solid fa-arrow-right-arrow-left me-1"></i>Transfer In</span>
-                                    {% elif txn.transaction_type == 'transfer_out' %}
-                                    <span class="badge bg-warning-subtle text-warning border border-warning-subtle"><i class="fa-solid fa-arrow-right-arrow-left me-1"></i>Transfer Out</span>
-                                    {% endif %}
-                                </td>
-                                <td>
-                                    <span class="text-dark">{{ txn.description }}</span>
-                                    {% if txn.reference_no %}<small class="text-muted d-block">Ref: {{ txn.reference_no }}</small>{% endif %}
-                                </td>
-                                <td>
-                                    {% if txn.job_ticket %}
-                                    <a href="{% url 'staff_job_detail' txn.job_ticket.job_code %}" class="badge bg-primary text-decoration-none">
-                                        <i class="fa-solid fa-ticket me-1"></i>{{ txn.job_ticket.job_code }}
-                                    </a>
-                                    {% elif txn.expense %}
-                                    <a href="{% url 'expense_dashboard' %}" class="badge bg-danger text-decoration-none">
-                                        <i class="fa-solid fa-receipt me-1"></i>Exp #{{ txn.expense_id }}
-                                    </a>
-                                    {% elif txn.transfer_counterpart %}
-                                    <span class="badge bg-secondary">
-                                        <i class="fa-solid fa-arrows-left-right me-1"></i>{{ txn.transfer_counterpart.account.name }}
-                                    </span>
-                                    {% else %}
-                                    <span class="text-muted small">&mdash;</span>
-                                    {% endif %}
-                                </td>
-                                <td class="small text-muted">{{ txn.created_by.get_full_name|default:txn.created_by.username|default:"System" }}</td>
-                                <td class="text-end fw-bold {% if txn.transaction_type == 'inflow' or txn.transaction_type == 'transfer_in' %}text-success{% else %}text-danger{% endif %}">
-                                    {% if txn.transaction_type == 'inflow' or txn.transaction_type == 'transfer_in' %}+{% else %}-{% endif %}&#8377;{{ txn.amount|floatformat:2 }}
-                                </td>
-                                <td class="text-end pe-3 fw-semibold text-muted">&#8377;{{ txn.balance_after|floatformat:2 }}</td>
-                            </tr>
-                            {% empty %}
-                            <tr>
-                                <td colspan="8" class="text-center text-muted py-4">
-                                    <i class="fa-solid fa-inbox fa-2x mb-2 d-block text-secondary opacity-50"></i>
-                                    No financial transactions recorded on {{ daybook_data.target_date_str }}.
-                                </td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
+                <input type="search" class="form-control form-control-sm" style="max-width: 240px;" placeholder="Filter transactions..." data-report-table-filter="#daybook-txn-table">
             </div>
-        </section>
-        {% endif %}
+            <div class="table-responsive reports-scroll-table">
+                <table class="table table-hover align-middle mb-0" id="daybook-txn-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-3">Time</th>
+                            <th>Account</th>
+                            <th>Type</th>
+                            <th>Description / Reference</th>
+                            <th>Linked Source</th>
+                            <th>Staff</th>
+                            <th class="text-end">Amount</th>
+                            <th class="text-end pe-3">Balance After</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for txn in daybook_data.transactions %}
+                        <tr>
+                            <td class="ps-3 small text-muted">{{ txn.created_at|date:"H:i" }}</td>
+                            <td><span class="fw-semibold text-dark">{{ txn.account.name }}</span></td>
+                            <td>
+                                {% if txn.transaction_type == 'inflow' %}
+                                <span class="badge bg-success-subtle text-success border border-success-subtle"><i class="fa-solid fa-arrow-down me-1"></i>Inflow</span>
+                                {% elif txn.transaction_type == 'outflow' %}
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle"><i class="fa-solid fa-arrow-up me-1"></i>Outflow</span>
+                                {% elif txn.transaction_type == 'transfer_in' %}
+                                <span class="badge bg-info-subtle text-info border border-info-subtle"><i class="fa-solid fa-arrow-right-arrow-left me-1"></i>Transfer In</span>
+                                {% elif txn.transaction_type == 'transfer_out' %}
+                                <span class="badge bg-warning-subtle text-warning border border-warning-subtle"><i class="fa-solid fa-arrow-right-arrow-left me-1"></i>Transfer Out</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="text-dark">{{ txn.description }}</span>
+                                {% if txn.reference_no %}<small class="text-muted d-block">Ref: {{ txn.reference_no }}</small>{% endif %}
+                            </td>
+                            <td>
+                                {% if txn.job_ticket %}
+                                <a href="{% url 'staff_job_detail' txn.job_ticket.job_code %}" class="badge bg-primary text-decoration-none">
+                                    <i class="fa-solid fa-ticket me-1"></i>{{ txn.job_ticket.job_code }}
+                                </a>
+                                {% elif txn.expense %}
+                                <a href="{% url 'expense_dashboard' %}" class="badge bg-danger text-decoration-none">
+                                    <i class="fa-solid fa-receipt me-1"></i>Exp #{{ txn.expense_id }}
+                                </a>
+                                {% elif txn.transfer_counterpart %}
+                                <span class="badge bg-secondary">
+                                    <i class="fa-solid fa-arrows-left-right me-1"></i>{{ txn.transfer_counterpart.account.name }}
+                                </span>
+                                {% else %}
+                                <span class="text-muted small">&mdash;</span>
+                                {% endif %}
+                            </td>
+                            <td class="small text-muted">{{ txn.created_by.get_full_name|default:txn.created_by.username|default:"System" }}</td>
+                            <td class="text-end fw-bold {% if txn.transaction_type == 'inflow' or txn.transaction_type == 'transfer_in' %}text-success{% else %}text-danger{% endif %}">
+                                {% if txn.transaction_type == 'inflow' or txn.transaction_type == 'transfer_in' %}+{% else %}-{% endif %}&#8377;{{ txn.amount|floatformat:2 }}
+                            </td>
+                            <td class="text-end pe-3 fw-semibold text-muted">&#8377;{{ txn.balance_after|floatformat:2 }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="8" class="text-center text-muted py-4">
+                                <i class="fa-solid fa-inbox fa-2x mb-2 d-block text-secondary opacity-50"></i>
+                                No financial transactions recorded on {{ daybook_data.target_date_str }}.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+    {% endif %}
 
-        <!-- Tab 2: Technician Performance -->
-        {% if active_tab == 'technician' and staff_access.reports_technician %}
-        <section aria-labelledby="technician-heading">
-            <div class="card shadow-sm border mb-4">
-                <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
-                    <div>
-                        <strong class="text-dark small text-uppercase fw-bold" id="technician-heading">
-                            <i class="fa-solid fa-user-gear text-primary me-1.5"></i>Technician performance
-                        </strong>
-                        <span class="text-muted small ms-2">{{ tech_start_date }} &ndash; {{ tech_end_date }} &bull; Completed jobs &amp; billing contribution</span>
-                    </div>
+    <!-- ============================================================== -->
+    <!-- TAB 4: TECHNICIAN PERFORMANCE                                  -->
+    <!-- ============================================================== -->
+    {% if active_tab == 'technician' and staff_access.reports_technician %}
+    <section aria-labelledby="technician-heading">
+        <div class="card shadow-sm border">
+            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <strong class="text-dark small text-uppercase fw-bold" id="technician-heading">
+                        <i class="fa-solid fa-user-gear text-primary me-1.5"></i>Technician Performance
+                    </strong>
+                    <span class="text-muted small ms-2">{{ tech_start_date }} &ndash; {{ tech_end_date }}</span>
                 </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th scope="col" class="ps-3">Technician</th>
-                                <th scope="col" class="text-end">Jobs</th>
-                                <th scope="col" class="text-end text-nowrap">
-                                    Parts Sales
-                                    <button type="button" class="btn btn-link p-0 ms-1 text-muted border-0 text-decoration-none shadow-none align-baseline header-info-btn" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus click" title="Spare parts and components consumed and billed within repair job tickets." aria-label="About Parts Sales">
-                                        <i class="fa-solid fa-circle-info text-primary opacity-75"></i>
-                                    </button>
-                                </th>
-                                <th scope="col" class="text-end text-nowrap">
-                                    Stock Sales
-                                    <button type="button" class="btn btn-link p-0 ms-1 text-muted border-0 text-decoration-none shadow-none align-baseline header-info-btn" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus click" title="Direct over-the-counter retail inventory product sales made by this staff member outside repair tickets." aria-label="About Stock Sales">
-                                        <i class="fa-solid fa-circle-info text-primary opacity-75"></i>
-                                    </button>
-                                </th>
-                                <th scope="col" class="text-end">Service Sales</th>
-                                <th scope="col" class="text-end">Total Sales</th>
-                                <th scope="col" class="text-end pe-3">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for tech in monthly_tech_performance %}
-                            <tr>
-                                <th scope="row" class="ps-3 fw-medium text-dark">
-                                    {{ tech.user.get_full_name|default:tech.user.username }}
-                                    {% if not tech.user.is_active %}
-                                    <span class="badge bg-secondary-subtle text-secondary border small ms-1" style="font-size: 0.7rem;">Disabled</span>
-                                    {% endif %}
-                                    <span class="d-block small text-muted fw-normal">ID: {{ tech.unique_id }}</span>
-                                </th>
-                                <td class="text-end fw-semibold text-dark">{{ tech.jobs_done }}</td>
-                                <td class="text-end text-muted">&#8377;{{ tech.monthly_parts_sales|floatformat:2 }}</td>
-                                <td class="text-end text-muted">&#8377;{{ tech.monthly_stock_sales|floatformat:2 }}</td>
-                                <td class="text-end text-muted">&#8377;{{ tech.monthly_service_sales|floatformat:2 }}</td>
-                                <td class="text-end fw-bold text-dark">&#8377;{{ tech.monthly_total_sales|floatformat:2 }}</td>
-                                <td class="text-end pe-3">
-                                    <div class="d-flex justify-content-end gap-1.5">
-                                        <a class="btn btn-sm btn-outline-primary py-0.5 px-2" href="{% url 'technician_report_print' tech.id %}">
-                                            <i class="fa-solid fa-print me-1"></i>View
-                                        </a>
-                                        <a class="btn btn-sm btn-outline-secondary py-0.5 px-2" href="{% url 'technician_report_export_csv' tech.id %}">
-                                            <i class="fa-solid fa-file-csv me-1"></i>CSV
-                                        </a>
-                                    </div>
-                                </td>
-                            </tr>
-                            {% empty %}
-                            <tr>
-                                <td colspan="7" class="text-center text-muted py-4">No technicians available in this workspace.</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                        {% if monthly_tech_performance %}
-                        <tfoot class="table-light fw-bold border-top border-2">
-                            <tr>
-                                <th scope="row" class="ps-3">Total</th>
-                                <td class="text-end">{{ tech_total_jobs }}</td>
-                                <td class="text-end text-muted">&#8377;{{ tech_total_parts_sales|floatformat:2 }}</td>
-                                <td class="text-end text-muted">&#8377;{{ tech_total_stock_sales|floatformat:2 }}</td>
-                                <td class="text-end text-muted">&#8377;{{ tech_total_service_sales|floatformat:2 }}</td>
-                                <td class="text-end fw-bold text-dark">&#8377;{{ tech_total_combined_sales|floatformat:2 }}</td>
-                                <td class="pe-3"></td>
-                            </tr>
-                        </tfoot>
-                        {% endif %}
-                    </table>
-                </div>
+                <input type="search" class="form-control form-control-sm" style="max-width: 220px;" placeholder="Filter technicians..." data-report-table-filter="#technician-report-table">
             </div>
-        </section>
-        {% endif %}
-
-        <!-- Tab 3: Vendor Performance -->
-        {% if active_tab == 'vendor' and staff_access.reports_vendor %}
-        <section aria-labelledby="vendor-heading">
-            <div class="card shadow-sm border mb-4">
-                <div class="card-header bg-light py-2.5 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
-                    <div>
-                        <strong class="text-dark small text-uppercase fw-bold" id="vendor-heading">
-                            <i class="fa-solid fa-truck-ramp-box text-primary me-1.5"></i>Vendor performance
-                        </strong>
-                        <span class="text-muted small ms-2">{{ vendor_start_date }} &ndash; {{ vendor_end_date }} &bull; Returned vendor services</span>
-                    </div>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th scope="col" class="ps-3">Vendor</th>
-                                <th scope="col" class="text-end">Jobs Returned</th>
-                                <th scope="col" class="text-end">Vendor Cost</th>
-                                <th scope="col" class="text-end">Client Charges</th>
-                                <th scope="col" class="text-end">Margin</th>
-                                <th scope="col" class="text-end pe-3">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for vendor in vendor_performance %}
-                            <tr>
-                                <th scope="row" class="ps-3 fw-medium text-dark">{{ vendor.company_name }}</th>
-                                <td class="text-end fw-semibold text-dark">{{ vendor.total_jobs_given }}</td>
-                                <td class="text-end text-danger">&#8377;{{ vendor.total_vendor_cost|floatformat:2 }}</td>
-                                <td class="text-end text-success">&#8377;{{ vendor.total_client_charge|floatformat:2 }}</td>
-                                <td class="text-end fw-bold {% if vendor.profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ vendor.profit|floatformat:2 }}</td>
-                                <td class="text-end pe-3">
-                                    <a class="btn btn-sm btn-outline-primary py-0.5 px-2" href="{% url 'vendor_report_detail' vendor.id %}?start_date={{ vendor_start_date }}&amp;end_date={{ vendor_end_date }}">
-                                        <i class="fa-solid fa-eye me-1"></i>View Report
+            <div class="table-responsive reports-scroll-table">
+                <table class="table table-hover align-middle mb-0" id="technician-report-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th scope="col" class="ps-3">Technician</th>
+                            <th scope="col" class="text-end">Jobs</th>
+                            <th scope="col" class="text-end text-nowrap">
+                                Parts Sales
+                                <button type="button" class="btn btn-link p-0 ms-1 text-muted border-0 text-decoration-none shadow-none align-baseline header-info-btn" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus click" title="Spare parts and components consumed and billed within repair job tickets." aria-label="About Parts Sales">
+                                    <i class="fa-solid fa-circle-info text-primary opacity-75"></i>
+                                </button>
+                            </th>
+                            <th scope="col" class="text-end text-nowrap">
+                                Stock Sales
+                                <button type="button" class="btn btn-link p-0 ms-1 text-muted border-0 text-decoration-none shadow-none align-baseline header-info-btn" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus click" title="Direct over-the-counter retail inventory product sales made by this staff member outside repair tickets." aria-label="About Stock Sales">
+                                    <i class="fa-solid fa-circle-info text-primary opacity-75"></i>
+                                </button>
+                            </th>
+                            <th scope="col" class="text-end">Service Sales</th>
+                            <th scope="col" class="text-end">Total Sales</th>
+                            <th scope="col" class="text-end pe-3">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for tech in monthly_tech_performance %}
+                        <tr>
+                            <th scope="row" class="ps-3 fw-medium text-dark">
+                                {{ tech.user.get_full_name|default:tech.user.username }}
+                                {% if not tech.user.is_active %}
+                                <span class="badge bg-secondary-subtle text-secondary border small ms-1" style="font-size: 0.7rem;">Disabled</span>
+                                {% endif %}
+                                <span class="d-block small text-muted fw-normal">ID: {{ tech.unique_id }}</span>
+                            </th>
+                            <td class="text-end fw-semibold text-dark">{{ tech.jobs_done }}</td>
+                            <td class="text-end text-muted">&#8377;{{ tech.monthly_parts_sales|floatformat:2 }}</td>
+                            <td class="text-end text-muted">&#8377;{{ tech.monthly_stock_sales|floatformat:2 }}</td>
+                            <td class="text-end text-muted">&#8377;{{ tech.monthly_service_sales|floatformat:2 }}</td>
+                            <td class="text-end fw-bold text-dark">&#8377;{{ tech.monthly_total_sales|floatformat:2 }}</td>
+                            <td class="text-end pe-3">
+                                <div class="d-flex justify-content-end gap-1.5">
+                                    <a class="btn btn-sm btn-outline-primary py-0.5 px-2" href="{% url 'technician_report_print' tech.id %}">
+                                        <i class="fa-solid fa-print me-1"></i>View
                                     </a>
-                                </td>
-                            </tr>
-                            {% empty %}
-                            <tr>
-                                <td colspan="6" class="text-center text-muted py-4">No vendors available in this workspace.</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                        {% if vendor_performance %}
-                        <tfoot class="table-light fw-bold border-top border-2">
-                            <tr>
-                                <th scope="row" class="ps-3">Total</th>
-                                <td class="text-end">{{ vendor_total_jobs }}</td>
-                                <td class="text-end text-danger">&#8377;{{ vendor_total_cost|floatformat:2 }}</td>
-                                <td class="text-end text-success">&#8377;{{ vendor_total_client_charge|floatformat:2 }}</td>
-                                <td class="text-end fw-bold {% if vendor_total_profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ vendor_total_profit|floatformat:2 }}</td>
-                                <td class="pe-3"></td>
-                            </tr>
-                        </tfoot>
-                        {% endif %}
-                    </table>
-                </div>
+                                    <a class="btn btn-sm btn-outline-secondary py-0.5 px-2" href="{% url 'technician_report_export_csv' tech.id %}">
+                                        <i class="fa-solid fa-file-csv me-1"></i>CSV
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="7" class="text-center text-muted py-4">No technicians available in this workspace.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if monthly_tech_performance %}
+                    <tfoot class="table-light fw-bold border-top border-2">
+                        <tr>
+                            <th scope="row" class="ps-3">Total</th>
+                            <td class="text-end">{{ tech_total_jobs }}</td>
+                            <td class="text-end text-muted">&#8377;{{ tech_total_parts_sales|floatformat:2 }}</td>
+                            <td class="text-end text-muted">&#8377;{{ tech_total_stock_sales|floatformat:2 }}</td>
+                            <td class="text-end text-muted">&#8377;{{ tech_total_service_sales|floatformat:2 }}</td>
+                            <td class="text-end fw-bold text-dark">&#8377;{{ tech_total_combined_sales|floatformat:2 }}</td>
+                            <td class="pe-3"></td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
             </div>
-        </section>
-        {% endif %}
-    </div>
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- ============================================================== -->
+    <!-- TAB 5: VENDOR PERFORMANCE                                      -->
+    <!-- ============================================================== -->
+    {% if active_tab == 'vendor' and staff_access.reports_vendor %}
+    <section aria-labelledby="vendor-heading">
+        <div class="card shadow-sm border">
+            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <strong class="text-dark small text-uppercase fw-bold" id="vendor-heading">
+                        <i class="fa-solid fa-truck-ramp-box text-primary me-1.5"></i>Vendor Performance
+                    </strong>
+                    <span class="text-muted small ms-2">{{ vendor_start_date }} &ndash; {{ vendor_end_date }} &bull; Returned vendor services</span>
+                </div>
+                <input type="search" class="form-control form-control-sm" style="max-width: 220px;" placeholder="Filter vendors..." data-report-table-filter="#vendor-report-table">
+            </div>
+            <div class="table-responsive reports-scroll-table">
+                <table class="table table-hover align-middle mb-0" id="vendor-report-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th scope="col" class="ps-3">Vendor</th>
+                            <th scope="col" class="text-end">Jobs Returned</th>
+                            <th scope="col" class="text-end">Vendor Cost</th>
+                            <th scope="col" class="text-end">Client Charges</th>
+                            <th scope="col" class="text-end">Margin</th>
+                            <th scope="col" class="text-end pe-3">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for vendor in vendor_performance %}
+                        <tr>
+                            <th scope="row" class="ps-3 fw-medium text-dark">{{ vendor.company_name }}</th>
+                            <td class="text-end fw-semibold text-dark">{{ vendor.total_jobs_given }}</td>
+                            <td class="text-end text-danger">&#8377;{{ vendor.total_vendor_cost|floatformat:2 }}</td>
+                            <td class="text-end text-success">&#8377;{{ vendor.total_client_charge|floatformat:2 }}</td>
+                            <td class="text-end fw-bold {% if vendor.profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ vendor.profit|floatformat:2 }}</td>
+                            <td class="text-end pe-3">
+                                <a class="btn btn-sm btn-outline-primary py-0.5 px-2" href="{% url 'vendor_report_detail' vendor.id %}?start_date={{ vendor_start_date }}&amp;end_date={{ vendor_end_date }}">
+                                    <i class="fa-solid fa-eye me-1"></i>View Report
+                                </a>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="6" class="text-center text-muted py-4">No vendors available in this workspace.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if vendor_performance %}
+                    <tfoot class="table-light fw-bold border-top border-2">
+                        <tr>
+                            <th scope="row" class="ps-3">Total</th>
+                            <td class="text-end">{{ vendor_total_jobs }}</td>
+                            <td class="text-end text-danger">&#8377;{{ vendor_total_cost|floatformat:2 }}</td>
+                            <td class="text-end text-success">&#8377;{{ vendor_total_client_charge|floatformat:2 }}</td>
+                            <td class="text-end fw-bold {% if vendor_total_profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ vendor_total_profit|floatformat:2 }}</td>
+                            <td class="pe-3"></td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+    </section>
     {% endif %}
 
     {% if not staff_access.reports_overview and not staff_access.reports_technician and not staff_access.reports_vendor and not staff_access.reports_financial %}
@@ -857,13 +912,28 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    // Inline table search filter (works on Daybook, Technicians, Vendors tables)
+    document.querySelectorAll('[data-report-table-filter]').forEach(function (input) {
+        const selector = input.getAttribute('data-report-table-filter');
+        const table = selector ? document.querySelector(selector) : null;
+        if (!table) return;
+        input.addEventListener('input', function () {
+            const q = (input.value || '').trim().toLowerCase();
+            table.querySelectorAll('tbody tr').forEach(function (row) {
+                if (row.querySelector('td[colspan]')) return;
+                const txt = (row.textContent || '').toLowerCase();
+                row.style.display = (!q || txt.indexOf(q) !== -1) ? '' : 'none';
+            });
+        });
+    });
+
     const waBtn = document.getElementById('reports-send-daybook-wa-btn');
     if (waBtn) {
         waBtn.addEventListener('click', async function () {
             const reportDate = waBtn.getAttribute('data-date') || '';
             const recipientOverride = prompt('Enter recipient WhatsApp phone number (leave empty to use default setting):', '');
-            if (recipientOverride === null) return; // User cancelled
-            
+            if (recipientOverride === null) return;
+
             waBtn.disabled = true;
             const originalHtml = waBtn.innerHTML;
             waBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Sending...';
@@ -900,8 +970,8 @@ document.addEventListener('DOMContentLoaded', function () {
         emailBtn.addEventListener('click', async function () {
             const reportDate = emailBtn.getAttribute('data-date') || '';
             const recipientOverride = prompt('Enter recipient email address (leave empty to use configured company email):', '');
-            if (recipientOverride === null) return; // User cancelled
-            
+            if (recipientOverride === null) return;
+
             emailBtn.disabled = true;
             const originalHtml = emailBtn.innerHTML;
             emailBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Sending...';

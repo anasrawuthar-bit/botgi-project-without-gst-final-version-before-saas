@@ -5,15 +5,16 @@ from datetime import date
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
 from ..forms import ExpenseForm
-from ..models import Expense, FinancialAccount, JobTicket
+from ..models import Expense, ExpenseCategory, FinancialAccount, JobTicket, get_or_create_default_expense_categories
 from .helpers import _staff_access_required, scope_to_workspace
 
 
@@ -46,8 +47,19 @@ def expense_dashboard(request):
         qs = qs.filter(job_ticket__isnull=True)
 
     # 3. Category Filter
+    all_categories = list(get_or_create_default_expense_categories(workspace))
+    usage_map = {
+        row['category']: row['cnt']
+        for row in scope_to_workspace(Expense.objects.all(), workspace)
+        .values('category')
+        .annotate(cnt=Count('id'))
+    }
+    for cat_obj in all_categories:
+        cat_obj.usage_count = usage_map.get(cat_obj.code, 0)
+
+    active_category_choices = [(c.code, c.name) for c in all_categories if c.is_active]
+    valid_categories = {c.code: c.name for c in all_categories}
     category = (request.GET.get('category') or '').strip()
-    valid_categories = dict(Expense.CATEGORY_CHOICES)
     if category in valid_categories:
         qs = qs.filter(category=category)
 
@@ -123,7 +135,8 @@ def expense_dashboard(request):
         'general_expenses_month': general_expenses_month,
         'cash_expenses_month': cash_expenses_month,
         'digital_expenses_month': digital_expenses_month,
-        'category_choices': Expense.CATEGORY_CHOICES,
+        'category_choices': active_category_choices,
+        'expense_categories': all_categories,
         'payment_mode_choices': Expense.PAYMENT_MODE_CHOICES,
         'selected_type': expense_type,
         'selected_category': category,
@@ -218,3 +231,91 @@ def expense_delete(request, expense_id):
     messages.success(request, f"Expense {number} ('{title}') deleted successfully. Account balance restored.")
     next_url = request.POST.get('next') or 'expense_dashboard'
     return redirect(next_url)
+
+
+@login_required
+@require_POST
+def expense_category_create(request):
+    denied = _staff_access_required(request, "expense_management")
+    if denied:
+        return denied
+
+    workspace = getattr(request, 'current_workspace', None)
+    get_or_create_default_expense_categories(workspace)
+    name = (request.POST.get('name') or '').strip()[:100]
+    if not name:
+        messages.error(request, "Category name is required.")
+        return redirect('expense_dashboard')
+
+    base_code = slugify(name).replace('-', '_')[:40] or 'category'
+    code = base_code
+    idx = 1
+    while ExpenseCategory.objects.filter(workspace=workspace, code=code).exists():
+        idx += 1
+        code = f"{base_code[:36]}_{idx}"
+
+    try:
+        order = int(request.POST.get('display_order') or 0)
+    except (TypeError, ValueError):
+        order = 0
+
+    ExpenseCategory.objects.create(
+        workspace=workspace,
+        code=code,
+        name=name,
+        display_order=max(0, order),
+        is_active=True,
+    )
+    messages.success(request, f"Expense category '{name}' added.")
+    return redirect('expense_dashboard')
+
+
+@login_required
+@require_POST
+def expense_category_update(request, category_id):
+    denied = _staff_access_required(request, "expense_management")
+    if denied:
+        return denied
+
+    workspace = getattr(request, 'current_workspace', None)
+    cat = get_object_or_404(ExpenseCategory, id=category_id, workspace=workspace)
+    name = (request.POST.get('name') or '').strip()[:100]
+    if not name:
+        messages.error(request, "Category name cannot be empty.")
+        return redirect('expense_dashboard')
+
+    try:
+        order = int(request.POST.get('display_order') or cat.display_order)
+    except (TypeError, ValueError):
+        order = cat.display_order
+
+    cat.name = name
+    cat.display_order = max(0, order)
+    cat.is_active = request.POST.get('is_active') in ('on', 'true', '1', 'yes')
+    cat.save(update_fields=['name', 'display_order', 'is_active'])
+    messages.success(request, f"Expense category '{cat.name}' updated.")
+    return redirect('expense_dashboard')
+
+
+@login_required
+@require_POST
+def expense_category_delete(request, category_id):
+    denied = _staff_access_required(request, "expense_management")
+    if denied:
+        return denied
+
+    workspace = getattr(request, 'current_workspace', None)
+    cat = get_object_or_404(ExpenseCategory, id=category_id, workspace=workspace)
+    used_count = scope_to_workspace(Expense.objects.all(), workspace).filter(category=cat.code).count()
+    if used_count > 0:
+        cat.is_active = False
+        cat.save(update_fields=['is_active'])
+        messages.warning(
+            request,
+            f"Category '{cat.name}' is used by {used_count} expense(s), so it was deactivated instead of deleted.",
+        )
+    else:
+        name = cat.name
+        cat.delete()
+        messages.success(request, f"Expense category '{name}' deleted.")
+    return redirect('expense_dashboard')

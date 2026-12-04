@@ -37,6 +37,15 @@ def company_profile(request):
                 last_read_id = mem.last_read_message_id if mem else 0
                 unread_chat_count = group_channel.messages.filter(id__gt=last_read_id).exclude(sender=user).count()
 
+            dm_channels = ChatChannel.objects.filter(
+                channel_type=ChatChannel.CHANNEL_TYPE_DIRECT,
+                members__user=user,
+            )
+            for dm in dm_channels:
+                dm_mem = ChannelMember.objects.filter(channel=dm, user=user).first()
+                dm_last_id = dm_mem.last_read_message_id if dm_mem else 0
+                unread_chat_count += dm.messages.filter(id__gt=dm_last_id).exclude(sender=user).count()
+
             task_qs = Task.objects.all()
             if current_workspace:
                 task_qs = task_qs.filter(workspace=current_workspace)
@@ -59,6 +68,19 @@ def company_profile(request):
         except Exception:
             staff_back_url = ''
 
+    staff_access = get_staff_access(user)
+    whatsapp_system_connected = False
+    whatsapp_desk_url = ''
+    if user and user.is_authenticated and getattr(user, 'is_staff', False):
+        try:
+            from .models import WhatsAppIntegrationSettings
+            wa_settings = WhatsAppIntegrationSettings.get_settings(current_workspace)
+            whatsapp_system_connected = bool(wa_settings and wa_settings.is_enabled)
+            if staff_access.get('whatsapp_desk'):
+                whatsapp_desk_url = reverse('whatsapp_inbox')
+        except Exception:
+            pass
+
     return {
         'app_name': getattr(settings, 'APP_NAME', 'ZynDesk'),
         'platform_company_name': getattr(settings, 'PLATFORM_COMPANY_NAME', 'CoreZyn'),
@@ -66,8 +88,10 @@ def company_profile(request):
         'current_workspace': current_workspace,
         'company': company,
         'platform': PlatformSettings.get_settings(),
-        'staff_access': get_staff_access(getattr(request, 'user', None)),
+        'staff_access': staff_access,
         'staff_back_url': staff_back_url,
+        'whatsapp_system_connected': whatsapp_system_connected,
+        'whatsapp_desk_url': whatsapp_desk_url,
         'unread_chat_count': unread_chat_count,
         'open_pool_task_count': open_pool_task_count,
         'my_tasks_count': my_tasks_count,

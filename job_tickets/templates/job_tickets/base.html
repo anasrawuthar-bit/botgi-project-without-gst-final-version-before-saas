@@ -1945,11 +1945,21 @@
         (function () {
             function isPhoneInput(el) {
                 if (!el || el.tagName !== 'INPUT') return false;
+                if (el.hasAttribute('data-no-phone-limit')) return false;
+                const name = (el.getAttribute('name') || '').toLowerCase();
+                const id = (el.id || '').toLowerCase();
+                if (
+                    name.includes('phone_number_id') ||
+                    id.includes('phone_number_id') ||
+                    name.includes('daily_report_phone') ||
+                    id.includes('daily_report_phone') ||
+                    id.includes('daily-report-target-phone')
+                ) {
+                    return false;
+                }
                 const type = (el.type || '').toLowerCase();
                 if (type === 'tel') return true;
                 if (el.classList.contains('phone-input')) return true;
-                const name = (el.getAttribute('name') || '').toLowerCase();
-                const id = (el.id || '').toLowerCase();
                 if (name === 'phone' || id === 'phone' || name.includes('phone') || id.includes('phone')) return true;
                 return false;
             }
@@ -2547,6 +2557,127 @@
             document.addEventListener('DOMContentLoaded', function () {
                 setTimeout(pollDueAlarms, 1200);
                 setInterval(pollDueAlarms, 15000);
+            });
+        })();
+    </script>
+    {% endif %}
+
+    {% if whatsapp_system_connected and user.is_authenticated and user.is_staff %}
+    <!-- System Connected WhatsApp Priority Modal -->
+    <div class="modal fade" id="systemWhatsappModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow-lg">
+                <div class="modal-header bg-success text-white py-2.5">
+                    <h6 class="modal-title fw-bold mb-0"><i class="fa-brands fa-whatsapp me-2"></i>Send via Connected System WhatsApp</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted mb-1">Recipient Phone</div>
+                    <input type="text" id="sysWaPhoneInput" class="form-control form-control-sm mb-2.5" readonly>
+                    <div class="small text-muted mb-1">Message</div>
+                    <textarea id="sysWaMessageInput" class="form-control form-control-sm" rows="4" placeholder="Type your message..."></textarea>
+                    <div id="sysWaFeedback" class="small mt-2 d-none"></div>
+                </div>
+                <div class="modal-footer bg-light py-2 d-flex flex-wrap justify-content-between gap-2">
+                    <a id="sysWaFallbackLink" href="#" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm" data-wa-bypass="1">
+                        <i class="fa-solid fa-arrow-up-right-from-square me-1"></i>WhatsApp Web Fallback
+                    </a>
+                    <div class="d-flex gap-2">
+                        {% if whatsapp_desk_url %}
+                        <a id="sysWaOpenDeskLink" href="{{ whatsapp_desk_url }}" class="btn btn-outline-success btn-sm">
+                            <i class="fa-regular fa-comments me-1"></i>Open in Desk
+                        </a>
+                        {% endif %}
+                        <button type="button" id="sysWaSendNowBtn" class="btn btn-success btn-sm fw-semibold">
+                            <i class="fa-solid fa-paper-plane me-1"></i>Send Now
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+        (function () {
+            function parseWaUrl(href) {
+                try {
+                    const u = new URL(href, window.location.origin);
+                    let phone = '';
+                    let text = u.searchParams.get('text') || '';
+                    if (u.hostname.includes('wa.me')) {
+                        phone = u.pathname.replace(/^\/+/, '').split('/')[0] || '';
+                    } else if (u.hostname.includes('whatsapp.com')) {
+                        phone = u.searchParams.get('phone') || '';
+                    }
+                    phone = phone.replace(/\D+/g, '');
+                    return { phone, text };
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            document.addEventListener('click', function (e) {
+                const anchor = e.target.closest('a[href*="wa.me/"], a[href*="api.whatsapp.com/send"]');
+                if (!anchor || anchor.getAttribute('data-wa-bypass') === '1') return;
+                const parsed = parseWaUrl(anchor.getAttribute('href') || '');
+                if (!parsed || !parsed.phone) return;
+
+                e.preventDefault();
+                const modalEl = document.getElementById('systemWhatsappModal');
+                if (!modalEl || typeof bootstrap === 'undefined') return;
+
+                document.getElementById('sysWaPhoneInput').value = parsed.phone;
+                document.getElementById('sysWaMessageInput').value = parsed.text || '';
+                const fb = document.getElementById('sysWaFeedback');
+                fb.className = 'small mt-2 d-none';
+                fb.textContent = '';
+
+                const fallbackLink = document.getElementById('sysWaFallbackLink');
+                if (fallbackLink) fallbackLink.href = anchor.href;
+
+                const deskLink = document.getElementById('sysWaOpenDeskLink');
+                if (deskLink) {
+                    const baseDesk = "{{ whatsapp_desk_url|escapejs }}";
+                    const qs = new URLSearchParams({ phone: parsed.phone, text: parsed.text || '' });
+                    deskLink.href = `${baseDesk}?${qs.toString()}`;
+                }
+
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            });
+
+            document.getElementById('sysWaSendNowBtn')?.addEventListener('click', async function () {
+                const btn = this;
+                const phone = (document.getElementById('sysWaPhoneInput')?.value || '').trim();
+                const message = (document.getElementById('sysWaMessageInput')?.value || '').trim();
+                const fb = document.getElementById('sysWaFeedback');
+                if (!phone || !message) {
+                    fb.className = 'small mt-2 text-danger';
+                    fb.textContent = 'Phone and message are required.';
+                    return;
+                }
+                btn.disabled = true;
+                const orig = btn.innerHTML;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Sending...';
+                try {
+                    const res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(phone)}/send/`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ phone, message })
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.ok) {
+                        fb.className = 'small mt-2 text-success fw-semibold';
+                        fb.textContent = 'Sent via connected system WhatsApp!';
+                    } else {
+                        fb.className = 'small mt-2 text-danger';
+                        fb.textContent = (data.error || data.message || 'Send failed. You can use WhatsApp Web Fallback.');
+                    }
+                } catch (err) {
+                    fb.className = 'small mt-2 text-danger';
+                    fb.textContent = 'Error: ' + (err.message || 'Request failed');
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = orig;
+                }
             });
         })();
     </script>

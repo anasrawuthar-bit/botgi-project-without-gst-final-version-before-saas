@@ -11,13 +11,20 @@
 
             <div class="card shadow-sm">
                 <div class="card-body">
-                    <form id="company-settings-form" method="post" enctype="multipart/form-data">
+                    <form id="company-settings-form" method="post" enctype="multipart/form-data" novalidate>
                         {% csrf_token %}
                         <input type="hidden" id="active-tab-input" name="active_tab" value="#company-info">
-                        {% if form.errors %}
+                        {% if form.errors or whatsapp_form.errors %}
                         <div class="alert alert-danger">
                             <i class="fas fa-exclamation-circle me-1"></i>
-                            Please review the highlighted company profile fields and try again.
+                            Please review the highlighted settings fields and try again.
+                            {% if whatsapp_form.errors %}
+                                <ul class="mb-0 mt-1 small">
+                                    {% for field, errs in whatsapp_form.errors.items %}
+                                        <li><strong>{{ field }}:</strong> {{ errs|striptags }}</li>
+                                    {% endfor %}
+                                </ul>
+                            {% endif %}
                         </div>
                         {% endif %}
 
@@ -875,27 +882,62 @@
                                                 {% endif %}
                                             </div>
                                         </div>
-                                        {{ whatsapp_form.bridge_base_url.as_hidden }}
+                                        <div data-wa-method-section="bridge">
+                                            <hr>
+                                            <h5 class="mb-3">WhatsApp Bridge Connection</h5>
+                                            <div class="row g-3">
+                                                <div class="col-md-7">
+                                                    <label class="form-label small fw-semibold text-muted mb-1">Bridge Base URL</label>
+                                                    <div class="input-group">
+                                                        {{ whatsapp_form.bridge_base_url }}
+                                                        <button class="btn btn-outline-secondary" type="button" onclick="document.getElementById('{{ whatsapp_form.bridge_base_url.id_for_label }}').value = 'http://127.0.0.1:3001';">Use Local</button>
+                                                    </div>
+                                                    <div class="form-text small text-muted">
+                                                        Keep <code>http://127.0.0.1:3001</code> for local bridge, or enter your external desktop/VPS bridge URL (e.g. <code>https://wa.yourdomain.com</code>).
+                                                    </div>
+                                                    {% if whatsapp_form.bridge_base_url.errors %}
+                                                        <div class="text-danger small mt-1">{{ whatsapp_form.bridge_base_url.errors|striptags }}</div>
+                                                    {% endif %}
+                                                </div>
+                                                <div class="col-md-5">
+                                                    <label class="form-label small fw-semibold text-muted mb-1">Bridge API Secret (Optional)</label>
+                                                    {{ whatsapp_form.bridge_api_secret }}
+                                                    <div class="form-text small text-muted">
+                                                        Matches <code>WA_BRIDGE_SECRET</code> on a remote bridge server (sent as <code>X-Bridge-Secret</code>).
+                                                    </div>
+                                                    {% if whatsapp_form.bridge_api_secret.errors %}
+                                                        <div class="text-danger small mt-1">{{ whatsapp_form.bridge_api_secret.errors|striptags }}</div>
+                                                    {% endif %}
+                                                </div>
+                                            </div>
+                                        </div>
 
                                         <div data-wa-method-section="cloud_api">
                                             <hr>
                                             <h5 class="mb-3">Cloud API Credentials</h5>
                                             <div class="row">
-                                                <div class="col-md-4 mb-3">
+                                                <div class="col-md-3 mb-3">
                                                     <label class="form-label">API Version</label>
                                                     {{ whatsapp_form.api_version }}
                                                     {% if whatsapp_form.api_version.errors %}
                                                         <div class="text-danger small mt-1">{{ whatsapp_form.api_version.errors|striptags }}</div>
                                                     {% endif %}
                                                 </div>
-                                                <div class="col-md-4 mb-3">
+                                                <div class="col-md-3 mb-3">
                                                     <label class="form-label">Phone Number ID</label>
                                                     {{ whatsapp_form.phone_number_id }}
                                                     {% if whatsapp_form.phone_number_id.errors %}
                                                         <div class="text-danger small mt-1">{{ whatsapp_form.phone_number_id.errors|striptags }}</div>
                                                     {% endif %}
                                                 </div>
-                                                <div class="col-md-4 mb-3">
+                                                <div class="col-md-3 mb-3">
+                                                    <label class="form-label">Messaging Account ID (WABA ID)</label>
+                                                    {{ whatsapp_form.messaging_account_id }}
+                                                    {% if whatsapp_form.messaging_account_id.errors %}
+                                                        <div class="text-danger small mt-1">{{ whatsapp_form.messaging_account_id.errors|striptags }}</div>
+                                                    {% endif %}
+                                                </div>
+                                                <div class="col-md-3 mb-3">
                                                     <label class="form-label">Template Language Code</label>
                                                     {{ whatsapp_form.template_language_code }}
                                                     {% if whatsapp_form.template_language_code.errors %}
@@ -1022,9 +1064,25 @@
                                                                 <button type="button" class="btn btn-outline-warning btn-sm" id="wa-bridge-restart-btn">
                                                                     <i class="fas fa-redo"></i> Restart Bridge Session
                                                                 </button>
+                                                                <button type="button" class="btn btn-outline-secondary btn-sm" id="wa-bridge-clean-reset-btn" title="Kill Chrome locks, wipe corrupted session folder, and start fresh for a new QR">
+                                                                    <i class="fas fa-broom"></i> Clean Reset & New QR
+                                                                </button>
                                                                 <button type="button" class="btn btn-outline-danger btn-sm" id="wa-bridge-logout-btn">
                                                                     <i class="fas fa-sign-out-alt"></i> Logout Session
                                                                 </button>
+                                                                <button type="button" class="btn btn-outline-dark btn-sm" id="wa-bridge-logs-toggle-btn">
+                                                                    <i class="fas fa-terminal"></i> Show Logs
+                                                                </button>
+                                                            </div>
+                                                            <div id="wa-bridge-logs-panel" class="d-none mt-3 border rounded bg-dark text-light p-2">
+                                                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                                                    <span class="small fw-semibold text-warning"><i class="fas fa-terminal me-1"></i>Bridge Logs</span>
+                                                                    <button type="button" class="btn btn-outline-light btn-sm py-0 px-2" id="wa-bridge-logs-refresh-btn">Refresh</button>
+                                                                </div>
+                                                                <div class="small text-danger fw-semibold mb-1">Errors (stderr)</div>
+                                                                <pre id="wa-bridge-logs-err" class="small mb-2 p-2 rounded bg-black text-danger-emphasis" style="max-height: 150px; overflow: auto; white-space: pre-wrap;">Loading...</pre>
+                                                                <div class="small text-info fw-semibold mb-1">Output (stdout)</div>
+                                                                <pre id="wa-bridge-logs-out" class="small mb-0 p-2 rounded bg-black text-light" style="max-height: 150px; overflow: auto; white-space: pre-wrap;">Loading...</pre>
                                                             </div>
                                                         </div>
                                                     </div>
@@ -3920,7 +3978,13 @@ document.addEventListener('DOMContentLoaded', function () {
     const bridgeQrEmpty = document.getElementById('wa-bridge-qr-empty');
     const bridgeRefreshBtn = document.getElementById('wa-bridge-refresh-btn');
     const bridgeRestartBtn = document.getElementById('wa-bridge-restart-btn');
+    const bridgeCleanResetBtn = document.getElementById('wa-bridge-clean-reset-btn');
     const bridgeLogoutBtn = document.getElementById('wa-bridge-logout-btn');
+    const bridgeLogsToggleBtn = document.getElementById('wa-bridge-logs-toggle-btn');
+    const bridgeLogsPanel = document.getElementById('wa-bridge-logs-panel');
+    const bridgeLogsRefreshBtn = document.getElementById('wa-bridge-logs-refresh-btn');
+    const bridgeLogsErrEl = document.getElementById('wa-bridge-logs-err');
+    const bridgeLogsOutEl = document.getElementById('wa-bridge-logs-out');
     const bridgeTestBtn = document.getElementById('wa-bridge-test-btn');
     const bridgeTestResult = document.getElementById('wa-bridge-test-result');
     const bridgeTestPhone = document.getElementById('wa-bridge-test-phone');
@@ -4241,10 +4305,44 @@ document.addEventListener('DOMContentLoaded', function () {
             runBridgeAction("{% url 'whatsapp_bridge_restart_api' %}", bridgeRestartBtn, 'Restarting bridge session...');
         });
     }
+    if (bridgeCleanResetBtn) {
+        bridgeCleanResetBtn.addEventListener('click', function () {
+            runBridgeAction("{% url 'whatsapp_bridge_restart_api' %}?clear_session=1", bridgeCleanResetBtn, 'Cleaning Chrome locks & resetting session for new QR...');
+        });
+    }
     if (bridgeLogoutBtn) {
         bridgeLogoutBtn.addEventListener('click', function () {
             runBridgeAction("{% url 'whatsapp_bridge_logout_api' %}", bridgeLogoutBtn, 'Logging out bridge session...');
         });
+    }
+    async function fetchBridgeLogs() {
+        if (!bridgeLogsErrEl || !bridgeLogsOutEl) return;
+        bridgeLogsErrEl.textContent = 'Loading...';
+        bridgeLogsOutEl.textContent = 'Loading...';
+        try {
+            const payload = await appRequest("{% url 'whatsapp_bridge_logs_api' %}?tail=80");
+            bridgeLogsErrEl.textContent = payload.stderr || '(no errors logged)';
+            bridgeLogsOutEl.textContent = payload.stdout || '(no output logged)';
+        } catch (error) {
+            bridgeLogsErrEl.textContent = error.message || 'Failed to load logs.';
+            bridgeLogsOutEl.textContent = '';
+        }
+    }
+    if (bridgeLogsToggleBtn && bridgeLogsPanel) {
+        bridgeLogsToggleBtn.addEventListener('click', function () {
+            const isHidden = bridgeLogsPanel.classList.contains('d-none');
+            if (isHidden) {
+                bridgeLogsPanel.classList.remove('d-none');
+                bridgeLogsToggleBtn.innerHTML = '<i class="fas fa-eye-slash"></i> Hide Logs';
+                fetchBridgeLogs();
+            } else {
+                bridgeLogsPanel.classList.add('d-none');
+                bridgeLogsToggleBtn.innerHTML = '<i class="fas fa-terminal"></i> Show Logs';
+            }
+        });
+    }
+    if (bridgeLogsRefreshBtn) {
+        bridgeLogsRefreshBtn.addEventListener('click', fetchBridgeLogs);
     }
     if (deliveryMethodSelect) {
         deliveryMethodSelect.addEventListener('change', syncWhatsappMethodUi);

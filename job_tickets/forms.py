@@ -9,7 +9,9 @@ from .models import (
     Client,
     CompanyProfile,
     Expense,
+    ExpenseCategory,
     FinancialAccount,
+    get_or_create_default_expense_categories,
     InventoryEntry,
     InventoryParty,
     JobTicket,
@@ -367,6 +369,13 @@ class ExpenseForm(forms.ModelForm):
         workspace = kwargs.pop('workspace', None)
         self.workspace = workspace
         super().__init__(*args, **kwargs)
+        active_cats = list(get_or_create_default_expense_categories(workspace).filter(is_active=True))
+        cat_choices = [(c.code, c.name) for c in active_cats] or list(Expense.CATEGORY_CHOICES)
+        self.fields['category'] = forms.ChoiceField(
+            choices=cat_choices,
+            widget=forms.Select(attrs={'class': 'form-select'}),
+            initial=cat_choices[0][0] if cat_choices else Expense.CATEGORY_OTHER,
+        )
         self.fields['job_ticket'].empty_label = '--- None (General / Non-Job Overhead) ---'
         self.fields['job_ticket'].required = False
         self.fields['payment_mode'].required = False
@@ -1091,8 +1100,10 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
             'is_enabled',
             'delivery_method',
             'bridge_base_url',
+            'bridge_api_secret',
             'api_version',
             'phone_number_id',
+            'messaging_account_id',
             'access_token',
             'webhook_verify_token',
             'app_secret',
@@ -1123,14 +1134,16 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
             'is_enabled': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'delivery_method': forms.Select(attrs={'class': 'form-select'}),
             'bridge_base_url': forms.URLInput(attrs={'class': 'form-control', 'placeholder': 'http://127.0.0.1:3001'}),
-            'api_version': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'v23.0'}),
-            'phone_number_id': forms.TextInput(attrs={'class': 'form-control', 'placeholder': '123456789012345'}),
-            'access_token': forms.Textarea(attrs={'class': 'form-control', 'rows': 3, 'placeholder': 'EAAG...'}),
-            'webhook_verify_token': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'choose-a-random-secret'}),
-            'app_secret': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Meta app secret (optional)'}),
+            'bridge_api_secret': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Optional shared secret for external bridge'}),
+            'api_version': forms.TextInput(attrs={'class': 'form-control'}),
+            'phone_number_id': forms.TextInput(attrs={'class': 'form-control'}),
+            'messaging_account_id': forms.TextInput(attrs={'class': 'form-control'}),
+            'access_token': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
+            'webhook_verify_token': forms.TextInput(attrs={'class': 'form-control'}),
+            'app_secret': forms.TextInput(attrs={'class': 'form-control'}),
             'public_site_url': forms.URLInput(attrs={'class': 'form-control', 'placeholder': 'http://127.0.0.1:8000'}),
             'default_country_code': forms.TextInput(attrs={'class': 'form-control', 'placeholder': '91'}),
-            'template_language_code': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'en_US'}),
+            'template_language_code': forms.TextInput(attrs={'class': 'form-control'}),
             'test_template_name': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'hello_world'}),
             'notify_on_created': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'notify_on_completed': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
@@ -1164,8 +1177,10 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
         text_fields = [
             'delivery_method',
             'bridge_base_url',
+            'bridge_api_secret',
             'api_version',
             'phone_number_id',
+            'messaging_account_id',
             'access_token',
             'webhook_verify_token',
             'app_secret',
@@ -1207,16 +1222,6 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
         for field_name, error_message in required_fields.items():
             if not cleaned_data.get(field_name):
                 self.add_error(field_name, error_message)
-
-        if delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
-            if cleaned_data.get('notify_on_completed') and not cleaned_data.get('completed_template_name'):
-                self.add_error('completed_template_name', 'Approved template name is required for completed notifications.')
-            if cleaned_data.get('notify_on_delivered') and not cleaned_data.get('delivered_template_name'):
-                self.add_error('delivered_template_name', 'Approved template name is required for delivered notifications.')
-            if not cleaned_data.get('estimate_template_name'):
-                self.add_error('estimate_template_name', 'Approved template name is required for estimate messages.')
-            if cleaned_data.get('notify_on_feedback') and not cleaned_data.get('feedback_template_name'):
-                self.add_error('feedback_template_name', 'Approved template name is required for feedback follow-up messages.')
 
         return cleaned_data
 

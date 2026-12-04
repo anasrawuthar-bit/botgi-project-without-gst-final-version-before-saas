@@ -262,6 +262,34 @@
                                                                 {% endwith %}
                                                                 {% endfor %}
                                                                 {% endif %}
+                                                                {% if staff_crm_access_options %}
+                                                                <div class="fw-semibold small text-uppercase text-muted mt-3 mb-2">Sales CRM</div>
+                                                                {% for option in staff_crm_access_options %}
+                                                                {% if option.key == 'crm' %}
+                                                                {% with option_key=option.key %}
+                                                                <div class="form-check">
+                                                                    <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}_{{ member.id }}"
+                                                                        {% if member.staff_access_keys and option_key in member.staff_access_keys %}checked{% endif %}>
+                                                                    <label class="form-check-label" for="access_{{ option_key }}_{{ member.id }}">{{ option.label }}</label>
+                                                                </div>
+                                                                {% endwith %}
+                                                                {% endif %}
+                                                                {% endfor %}
+                                                                <div class="ms-3 mt-1">
+                                                                    <div class="small text-muted mb-1">CRM Sub-sections</div>
+                                                                    {% for option in staff_crm_access_options %}
+                                                                    {% if option.key != 'crm' %}
+                                                                    {% with option_key=option.key %}
+                                                                    <div class="form-check">
+                                                                        <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}_{{ member.id }}"
+                                                                            {% if member.staff_access_keys and option_key in member.staff_access_keys %}checked{% endif %}>
+                                                                        <label class="form-check-label" for="access_{{ option_key }}_{{ member.id }}">{{ option.label }}{% if option_key == 'crm_view_all' %} <span class="text-muted small">(Unchecked = My Leads only)</span>{% endif %}</label>
+                                                                    </div>
+                                                                    {% endwith %}
+                                                                    {% endif %}
+                                                                    {% endfor %}
+                                                                </div>
+                                                                {% endif %}
                                                                 {% if staff_report_access_options %}
                                                                 <div class="fw-semibold small text-uppercase text-muted mt-3 mb-2">Reports</div>
                                                                 {% for option in staff_report_access_options %}
@@ -388,6 +416,34 @@
                                 </div>
                                 {% endwith %}
                                 {% endfor %}
+                                {% endif %}
+                                {% if staff_crm_access_options %}
+                                <div class="fw-semibold small text-uppercase text-muted mt-3 mb-2">Sales CRM</div>
+                                {% for option in staff_crm_access_options %}
+                                {% if option.key == 'crm' %}
+                                {% with option_key=option.key %}
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}"
+                                        {% if selected_access_keys and option_key in selected_access_keys %}checked{% endif %}>
+                                    <label class="form-check-label" for="access_{{ option_key }}">{{ option.label }}</label>
+                                </div>
+                                {% endwith %}
+                                {% endif %}
+                                {% endfor %}
+                                <div class="ms-3 mt-1">
+                                    <div class="small text-muted mb-1">CRM Sub-sections</div>
+                                    {% for option in staff_crm_access_options %}
+                                    {% if option.key != 'crm' %}
+                                    {% with option_key=option.key %}
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}"
+                                            {% if selected_access_keys and option_key in selected_access_keys %}checked{% endif %}>
+                                        <label class="form-check-label" for="access_{{ option_key }}">{{ option.label }}{% if option_key == 'crm_view_all' %} <span class="text-muted small">(Unchecked = My Leads only)</span>{% endif %}</label>
+                                    </div>
+                                    {% endwith %}
+                                    {% endif %}
+                                    {% endfor %}
+                                </div>
                                 {% endif %}
                                 {% if staff_report_access_options %}
                                 <div class="fw-semibold small text-uppercase text-muted mt-3 mb-2">Reports</div>

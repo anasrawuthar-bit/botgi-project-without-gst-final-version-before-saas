@@ -263,20 +263,26 @@
                 </a>
             </div>
 
+            {% if staff_access.crm_reports %}
             <!-- Reports & Analytics Button -->
             <a href="{% url 'crm_reports' %}" class="btn btn-sm btn-outline-primary fw-semibold px-2.5" title="View CRM Reports & Staff Performance">
                 <i class="fa-solid fa-chart-line me-1"></i>Reports &amp; Analytics
             </a>
+            {% endif %}
 
+            {% if staff_access.crm_settings or staff_access.crm_delete %}
             <!-- Deleted Leads Archive Link -->
             <a href="{% url 'crm_settings' %}?tab=archive" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="View Deleted Leads Archive">
                 <i class="fa-solid fa-box-archive me-1 {% if deleted_leads_count > 0 %}text-danger{% else %}text-muted{% endif %}"></i>Deleted ({{ deleted_leads_count }})
             </a>
+            {% endif %}
 
+            {% if staff_access.crm_settings %}
             <!-- Settings Button -->
             <a href="{% url 'crm_settings' %}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="Category & Pipeline Status Management">
                 <i class="fa-solid fa-sliders me-1"></i>Settings
             </a>
+            {% endif %}
 
             <!-- New Lead Button -->
             <button type="button" class="btn btn-primary btn-sm fw-semibold shadow-xs px-3" data-bs-toggle="modal" data-bs-target="#newLeadModal">
@@ -314,15 +320,18 @@
                 <a href="#" class="crm-filter-pill {% if selected_staff == 'my' %}active{% endif %}" onclick="setFilter('staff', 'my'); return false;">
                     <i class="fa-solid fa-user-check me-1"></i>My Leads
                 </a>
+                {% if can_view_all_leads %}
                 <a href="#" class="crm-filter-pill {% if selected_staff == 'all' %}active{% endif %}" onclick="setFilter('staff', 'all'); return false;">
                     <i class="fa-solid fa-users me-1"></i>All Staff
                 </a>
+                {% endif %}
                 {% if pending_transfers_count > 0 %}
                 <a href="#" class="crm-filter-pill {% if selected_staff == 'transfers' %}active-amber{% endif %}" onclick="setFilter('staff', 'transfers'); return false;">
                     <i class="fa-solid fa-right-left me-1"></i>Pending Transfers ({{ pending_transfers_count }})
                 </a>
                 {% endif %}
 
+                {% if can_view_all_leads and all_staff_members %}
                 <!-- Staff Dropdown Filter -->
                 <div class="dropdown d-inline-block ms-1">
                     <button class="btn btn-xs btn-outline-secondary dropdown-toggle rounded-pill py-1 px-2.5 fw-semibold" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="font-size: 0.78rem;">
@@ -347,6 +356,7 @@
                         {% endfor %}
                     </ul>
                 </div>
+                {% endif %}
             </div>
 
             <div class="row g-2 align-items-center">

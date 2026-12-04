@@ -209,7 +209,7 @@ def reports_dashboard(request):
     allowed_tabs = ['overview'] + period_tabs if access.get('reports_overview') else period_tabs
     active_tab = request.GET.get('tab')
     if not active_tab or active_tab not in allowed_tabs:
-        active_tab = 'financial' if 'financial' in period_tabs else (period_tabs[0] if period_tabs else 'overview')
+        active_tab = 'overview' if 'overview' in allowed_tabs else (period_tabs[0] if period_tabs else 'overview')
 
     current_workspace = getattr(request, 'current_workspace', None)
     report_jobs = scope_to_workspace(JobTicket.objects, current_workspace)

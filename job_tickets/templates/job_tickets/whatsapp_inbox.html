@@ -560,6 +560,9 @@
             <button class="wa-filter-chip active" data-filter="all" onclick="setChatFilter('all', this)">All</button>
             <button class="wa-filter-chip" data-filter="crm" onclick="setChatFilter('crm', this)">BOTGI Clients</button>
             <button class="wa-filter-chip" data-filter="unread" onclick="setChatFilter('unread', this)">Unread</button>
+            <button class="wa-filter-chip" data-filter="pending_leads" onclick="openPendingLeadsPanel(this)">
+                Pending Leads <span id="pendingLeadsBadge" class="badge bg-warning text-dark ms-1 {% if not pending_leads_count %}d-none{% endif %}">{{ pending_leads_count|default:0 }}</span>
+            </button>
         </div>
 
         <!-- Scrollable List of Chats -->
@@ -588,6 +591,30 @@
             </div>
         </div>
 
+        <!-- Pending WhatsApp / Meta Ads Leads Panel -->
+        <div class="d-none flex-column h-100 p-3 overflow-auto bg-light" id="pendingLeadsPanel">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h5 class="fw-bold mb-0"><i class="fa-solid fa-bullhorn text-primary me-2"></i>Pending WhatsApp &amp; Meta Ad Leads</h5>
+                    <small class="text-muted">Review incoming enquiries before confirming them into Sales Leads.</small>
+                </div>
+                <div class="d-flex gap-2 align-items-center">
+                    <select id="pendingLeadsStatusFilter" class="form-select form-select-sm" style="width: auto;" onchange="loadPendingLeads()">
+                        <option value="pending" selected>Pending &amp; Revoked</option>
+                        <option value="accepted">Accepted</option>
+                        <option value="dismissed">Dismissed</option>
+                        <option value="all">All</option>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="loadPendingLeads()">
+                        <i class="fa-solid fa-rotate"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="pendingLeadsContainer" class="row g-2.5">
+                <div class="col-12 text-center py-5 text-muted small">Loading pending leads...</div>
+            </div>
+        </div>
+
         <!-- Active Conversation View (Hidden initially) -->
         <div class="d-none flex-column h-100" id="activeChatView">
             <!-- Chat Header -->
@@ -610,13 +637,32 @@
                 </div>
             </div>
 
+            <!-- 24h Cloud API Window Banner -->
+            <div id="waWindowBanner" class="d-none px-3 py-1.5 bg-warning-subtle border-bottom small d-flex justify-content-between align-items-center">
+                <span class="text-dark"><i class="fa-regular fa-clock me-1"></i>24h session window closed. Send an approved template to re-open chat.</span>
+                <button type="button" class="btn btn-sm btn-warning py-0 px-2 fw-semibold" onclick="sendTemplatePrompt()">Send Template</button>
+            </div>
+
             <!-- Messages Stream Area -->
             <div class="wa-messages-area" id="messagesStream">
                 <!-- Messages inserted dynamically here -->
             </div>
 
+            <!-- Selected Media Attachment Preview -->
+            <div id="waMediaPreviewBar" class="d-none px-3 py-2 bg-light border-top d-flex justify-content-between align-items-center">
+                <div class="small text-truncate">
+                    <i class="fa-solid fa-paperclip text-primary me-1"></i>
+                    <span id="waMediaPreviewName" class="fw-semibold"></span>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="clearSelectedMedia()">Remove</button>
+            </div>
+
             <!-- Chat Footer / Input -->
             <div class="wa-main-footer">
+                <input type="file" id="waMediaInput" class="d-none" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,audio/*,video/*" onchange="onMediaFileSelected(this)">
+                <button class="btn btn-light rounded-circle text-muted" style="width: 38px; height: 38px;" type="button" title="Attach Photo, Document, Audio or Video" onclick="document.getElementById('waMediaInput').click()">
+                    <i class="fa-solid fa-paperclip"></i>
+                </button>
                 <!-- Quick Templates Dropdown -->
                 <div class="dropup">
                     <button class="btn btn-light rounded-circle text-muted" style="width: 38px; height: 38px;" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Quick Message Templates">
@@ -644,17 +690,36 @@
 
 {% block extra_js %}
 <script>
+    const IS_CLOUD_API = {{ is_cloud_api|yesno:"true,false" }};
+    const STAFF_USERS = [
+        {% for su in staff_users %}
+        { id: {{ su.id }}, name: "{{ su.get_full_name|default:su.username|escapejs }}" }{% if not forloop.last %},{% endif %}
+        {% endfor %}
+    ];
     let currentChatId = null;
     let currentChatPhone = null;
     let currentFilter = 'all';
     let allChats = [];
     let pollingTimer = null;
     let isCrmSidebarOpen = true;
+    let selectedMediaFile = null;
 
     // Initialize on page load
     document.addEventListener('DOMContentLoaded', () => {
         checkBridgeStatus();
         setupInputHandlers();
+        loadPendingLeads();
+
+        const initParams = new URLSearchParams(window.location.search);
+        const initPhone = (initParams.get('phone') || '').replace(/\D+/g, '');
+        const initText = initParams.get('text') || '';
+        if (initPhone) {
+            selectChat(initPhone, '+' + initPhone, initPhone, false, 'user', false);
+            if (initText) {
+                const inp = document.getElementById('messageTextInput');
+                if (inp) inp.value = initText;
+            }
+        }
 
         // Auto polling every 4.5 seconds for live messages and chats
         pollingTimer = setInterval(() => {
@@ -667,6 +732,17 @@
 
     // ── 1. Check Bridge Connection & Pairing ──
     async function checkBridgeStatus(forceRefresh = false) {
+        if (IS_CLOUD_API) {
+            const pairOverlay = document.getElementById('waPairOverlay');
+            const liveDot = document.getElementById('bridgeLiveDot');
+            if (pairOverlay) pairOverlay.classList.add('d-none');
+            if (liveDot) {
+                liveDot.className = 'badge rounded-pill bg-success-subtle text-success small';
+                liveDot.textContent = 'Cloud API';
+            }
+            loadChatsList(forceRefresh);
+            return;
+        }
         try {
             const res = await fetch('/api/whatsapp/bridge/status/');
             const data = await res.json();
@@ -805,8 +881,150 @@
     function setChatFilter(filter, btn) {
         currentFilter = filter;
         document.querySelectorAll('.wa-filter-chip').forEach(c => c.classList.remove('active'));
-        btn.classList.add('active');
+        if (btn) btn.classList.add('active');
+        document.getElementById('pendingLeadsPanel')?.classList.add('d-none');
+        document.getElementById('pendingLeadsPanel')?.classList.remove('d-flex');
+        if (!currentChatId) {
+            document.getElementById('noChatSelectedState')?.classList.remove('d-none');
+        } else {
+            document.getElementById('activeChatView')?.classList.remove('d-none');
+            document.getElementById('activeChatView')?.classList.add('d-flex');
+        }
         renderChatsList();
+    }
+
+    function openPendingLeadsPanel(btn) {
+        document.querySelectorAll('.wa-filter-chip').forEach(c => c.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        document.getElementById('noChatSelectedState')?.classList.add('d-none');
+        document.getElementById('activeChatView')?.classList.add('d-none');
+        document.getElementById('activeChatView')?.classList.remove('d-flex');
+        const panel = document.getElementById('pendingLeadsPanel');
+        if (panel) {
+            panel.classList.remove('d-none');
+            panel.classList.add('d-flex');
+        }
+        loadPendingLeads();
+    }
+
+    async function loadPendingLeads() {
+        const container = document.getElementById('pendingLeadsContainer');
+        const badge = document.getElementById('pendingLeadsBadge');
+        const statusFilter = document.getElementById('pendingLeadsStatusFilter')?.value || 'pending';
+        try {
+            const res = await fetch(`/api/whatsapp/pending-leads/?status=${encodeURIComponent(statusFilter)}`);
+            const data = await res.json();
+            if (!data.ok) return;
+
+            if (statusFilter === 'pending' && badge) {
+                badge.textContent = data.count || 0;
+                badge.classList.toggle('d-none', !(data.count > 0));
+            }
+            if (!container) return;
+            if (!data.leads || data.leads.length === 0) {
+                container.innerHTML = '<div class="col-12 text-center py-5 text-muted small">No leads in this view.</div>';
+                return;
+            }
+
+            const userOpts = STAFF_USERS.map(u => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('');
+            container.innerHTML = data.leads.map(lead => {
+                const isAd = lead.source === 'meta_ad';
+                const sourceBadge = isAd
+                    ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle">Meta Ad</span>`
+                    : `<span class="badge bg-success-subtle text-success border border-success-subtle">WhatsApp</span>`;
+                const statusBadge = `<span class="badge bg-light text-secondary border">${escapeHtml(lead.status_display)}</span>`;
+                const adInfo = lead.ad_headline ? `<div class="small text-primary fw-semibold mt-1"><i class="fa-solid fa-rectangle-ad me-1"></i>${escapeHtml(lead.ad_headline)}</div>` : '';
+                const claimedInfo = lead.claimed_by_name ? `<div class="small text-success mt-1">Assigned to: <strong>${escapeHtml(lead.claimed_by_name)}</strong> ${lead.sales_lead_code ? `(<a href="${lead.sales_lead_url}">${escapeHtml(lead.sales_lead_code)}</a>)` : ''}</div>` : '';
+
+                let actionsHtml = '';
+                if (lead.status === 'pending' || lead.status === 'revoked') {
+                    actionsHtml = `
+                        <div class="d-flex flex-wrap gap-1.5 align-items-center mt-2 pt-2 border-top">
+                            <select class="form-select form-select-sm" style="max-width: 155px;" id="waLeadAssignee_${lead.id}">
+                                <option value="">Assign to me</option>
+                                ${userOpts}
+                            </select>
+                            <button type="button" class="btn btn-sm btn-success" onclick="acceptPendingLead(${lead.id})"><i class="fa-solid fa-check me-1"></i>Accept</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="dismissPendingLead(${lead.id})"><i class="fa-solid fa-xmark me-1"></i>Dismiss</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary ms-auto" onclick="openLeadChat('${escapeHtml(lead.thread_wa_id)}', '${escapeHtml(lead.customer_name)}', '${escapeHtml(lead.phone)}')"><i class="fa-regular fa-comments me-1"></i>Chat</button>
+                        </div>`;
+                } else if (lead.status === 'accepted') {
+                    actionsHtml = `
+                        <div class="d-flex flex-wrap gap-1.5 align-items-center mt-2 pt-2 border-top">
+                            <button type="button" class="btn btn-sm btn-outline-warning" onclick="revokePendingLead(${lead.id})"><i class="fa-solid fa-rotate-left me-1"></i>Revoke to Pending</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary ms-auto" onclick="openLeadChat('${escapeHtml(lead.thread_wa_id)}', '${escapeHtml(lead.customer_name)}', '${escapeHtml(lead.phone)}')"><i class="fa-regular fa-comments me-1"></i>Chat</button>
+                        </div>`;
+                }
+
+                return `
+                    <div class="col-md-6">
+                        <div class="card shadow-2xs border h-100">
+                            <div class="card-body p-3">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div>
+                                        <div class="fw-bold text-dark">${escapeHtml(lead.customer_name)}</div>
+                                        <div class="small text-muted">+${escapeHtml(lead.phone)} &bull; ${lead.messages_count} msg</div>
+                                    </div>
+                                    <div class="d-flex gap-1">${sourceBadge}${statusBadge}</div>
+                                </div>
+                                ${adInfo}
+                                <div class="small text-dark bg-light rounded p-2 mt-2 border">${escapeHtml(lead.initial_message || 'No text')}</div>
+                                ${claimedInfo}
+                                ${actionsHtml}
+                            </div>
+                        </div>
+                    </div>`;
+            }).join('');
+        } catch (err) {
+            console.warn('Failed to load pending leads:', err);
+        }
+    }
+
+    function openLeadChat(waId, name, phone) {
+        const allChip = document.querySelector('.wa-filter-chip[data-filter="all"]');
+        setChatFilter('all', allChip);
+        selectChat(waId, name, phone, false, 'user', false);
+    }
+
+    async function acceptPendingLead(leadId) {
+        const assigneeId = document.getElementById(`waLeadAssignee_${leadId}`)?.value || '';
+        const csrfToken = document.getElementById('waCsrfToken')?.value || getCookie('csrftoken') || '';
+        const res = await fetch(`/api/whatsapp/pending-leads/${leadId}/accept/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+            body: JSON.stringify({ assignee_id: assigneeId || null })
+        });
+        const data = await res.json();
+        if (data.ok) {
+            loadPendingLeads();
+        } else {
+            alert(data.error || 'Failed to accept lead');
+        }
+    }
+
+    async function revokePendingLead(leadId) {
+        if (!confirm('Revoke this lead back to Pending Confirmation?')) return;
+        const csrfToken = document.getElementById('waCsrfToken')?.value || getCookie('csrftoken') || '';
+        const res = await fetch(`/api/whatsapp/pending-leads/${leadId}/revoke/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+            body: JSON.stringify({ reason: 'Revoked from WhatsApp Desk' })
+        });
+        const data = await res.json();
+        if (data.ok) loadPendingLeads();
+    }
+
+    async function dismissPendingLead(leadId) {
+        const reason = prompt('Optional dismiss reason (e.g. Spam / Not a lead):', '') ?? null;
+        if (reason === null) return;
+        const csrfToken = document.getElementById('waCsrfToken')?.value || getCookie('csrftoken') || '';
+        const res = await fetch(`/api/whatsapp/pending-leads/${leadId}/dismiss/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+            body: JSON.stringify({ reason })
+        });
+        const data = await res.json();
+        if (data.ok) loadPendingLeads();
     }
 
     // Search filter handling
@@ -902,6 +1120,8 @@
 
         // Update active chat UI state
         document.getElementById('noChatSelectedState').classList.add('d-none');
+        document.getElementById('pendingLeadsPanel')?.classList.add('d-none');
+        document.getElementById('pendingLeadsPanel')?.classList.remove('d-flex');
         const activeChatView = document.getElementById('activeChatView');
         activeChatView.classList.remove('d-none');
         activeChatView.classList.add('d-flex');
@@ -959,6 +1179,11 @@
 
             if (data.ok && Array.isArray(data.messages)) {
                 renderMessagesStream(data.messages);
+                const winBanner = document.getElementById('waWindowBanner');
+                if (winBanner) {
+                    const showClosed = IS_CLOUD_API && data.isWindowOpen === false;
+                    winBanner.classList.toggle('d-none', !showClosed);
+                }
             }
         } catch (err) {
             console.warn('Failed to load messages:', err);
@@ -999,11 +1224,26 @@
 
             // Convert raw message text with auto-links
             const bodyWithLinks = linkify(escapeHtml(msg.body || ''));
+            let mediaHtml = '';
+            if (msg.mediaUrl) {
+                if (msg.messageType === 'image') {
+                    mediaHtml = `<div class="mb-1"><a href="${msg.mediaUrl}" target="_blank"><img src="${msg.mediaUrl}" alt="Image" class="img-fluid rounded" style="max-width: 240px; max-height: 220px; object-fit: cover;"></a></div>`;
+                } else if (msg.messageType === 'audio') {
+                    mediaHtml = `<div class="mb-1"><audio controls src="${msg.mediaUrl}" style="max-width: 240px;"></audio></div>`;
+                } else if (msg.messageType === 'video') {
+                    mediaHtml = `<div class="mb-1"><video controls src="${msg.mediaUrl}" style="max-width: 240px; max-height: 200px;"></video></div>`;
+                } else {
+                    mediaHtml = `<div class="mb-1 p-2 rounded bg-light border small"><i class="fa-solid fa-file-lines text-primary me-1"></i><a href="${msg.mediaUrl}" target="_blank" download>${escapeHtml(msg.mediaFilename || 'Download Document')}</a></div>`;
+                }
+            }
+            const quoteHtml = msg.replyToPreview ? `<div class="small text-muted border-start border-2 border-primary ps-2 mb-1">${escapeHtml(msg.replyToPreview)}</div>` : '';
 
             html += `
                 <div class="wa-bubble-row ${rowClass}">
                     <div class="wa-bubble">
-                        <div class="wa-bubble-text">${bodyWithLinks}</div>
+                        ${quoteHtml}
+                        ${mediaHtml}
+                        ${bodyWithLinks ? `<div class="wa-bubble-text">${bodyWithLinks}</div>` : ''}
                         <div class="wa-bubble-meta">
                             <span>${timeStr}</span>
                             ${ackIcon}
@@ -1022,11 +1262,48 @@
         }
     }
 
+    function onMediaFileSelected(inputEl) {
+        const f = inputEl?.files?.[0] || null;
+        selectedMediaFile = f;
+        const bar = document.getElementById('waMediaPreviewBar');
+        const nameEl = document.getElementById('waMediaPreviewName');
+        if (f && bar && nameEl) {
+            nameEl.textContent = f.name;
+            bar.classList.remove('d-none');
+        }
+    }
+
+    function clearSelectedMedia() {
+        selectedMediaFile = null;
+        const inp = document.getElementById('waMediaInput');
+        if (inp) inp.value = '';
+        document.getElementById('waMediaPreviewBar')?.classList.add('d-none');
+    }
+
+    async function sendTemplatePrompt() {
+        if (!currentChatId) return;
+        const tpl = prompt('Enter approved Meta template name (e.g. hello_world):', 'hello_world');
+        if (!tpl || !tpl.trim()) return;
+        const csrfToken = document.getElementById('waCsrfToken')?.value || getCookie('csrftoken') || '';
+        const res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(currentChatId)}/send/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+            body: JSON.stringify({ template_name: tpl.trim(), phone: currentChatPhone || '' })
+        });
+        const data = await res.json();
+        if (data.ok) {
+            loadActiveChatMessages(false);
+            loadChatsList(false);
+        } else {
+            alert('Template not sent: ' + cleanUiError(data?.error || data?.message));
+        }
+    }
+
     // ── 5. Send Message ──
     async function sendMessage() {
         const input = document.getElementById('messageTextInput');
         const text = (input.value || '').trim();
-        if (!text || !currentChatId) return;
+        if ((!text && !selectedMediaFile) || !currentChatId) return;
 
         const sendBtn = document.getElementById('sendBtn');
         const sendIcon = document.getElementById('sendIcon');
@@ -1036,14 +1313,27 @@
 
         try {
             const csrfToken = document.getElementById('waCsrfToken')?.value || getCookie('csrftoken') || '';
-            const res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(currentChatId)}/send/`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrfToken
-                },
-                body: JSON.stringify({ message: text, phone: currentChatPhone || '' })
-            });
+            let res;
+            if (selectedMediaFile) {
+                const fd = new FormData();
+                fd.append('file', selectedMediaFile);
+                fd.append('message', text);
+                fd.append('phone', currentChatPhone || '');
+                res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(currentChatId)}/send/`, {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': csrfToken },
+                    body: fd
+                });
+            } else {
+                res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(currentChatId)}/send/`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': csrfToken
+                    },
+                    body: JSON.stringify({ message: text, phone: currentChatPhone || '' })
+                });
+            }
 
             let data = null;
             try {
@@ -1056,6 +1346,7 @@
             if (data && data.ok) {
                 input.value = '';
                 input.style.height = 'auto';
+                clearSelectedMedia();
                 loadActiveChatMessages(false);
                 loadChatsList(false);
             } else {

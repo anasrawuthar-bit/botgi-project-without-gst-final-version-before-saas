@@ -173,6 +173,20 @@ class SalesLead(models.Model):
         WARM = 'warm', 'Medium'
         COLD = 'cold', 'Low'
 
+    class LeadSource(models.TextChoices):
+        WALK_IN = 'walk_in', 'Walk-in'
+        PHONE_CALL = 'phone_call', 'Phone Call'
+        WHATSAPP = 'whatsapp', 'Direct WhatsApp'
+        META_AD = 'meta_ad', 'Meta Ad (WhatsApp / FB / IG)'
+        WEBSITE = 'website', 'Website'
+        REFERRAL = 'referral', 'Referral'
+        OTHER = 'other', 'Other'
+
+    class ReferralType(models.TextChoices):
+        NONE = 'none', 'No Referral'
+        STAFF = 'staff', 'Internal Staff'
+        EXTERNAL = 'external', 'External / Non-Staff'
+
     company = models.ForeignKey(
         'job_tickets.CompanyProfile',
         on_delete=models.CASCADE,
@@ -233,6 +247,27 @@ class SalesLead(models.Model):
         on_delete=models.SET_NULL,
         related_name='assigned_sales_leads'
     )
+    lead_source = models.CharField(
+        max_length=32,
+        choices=LeadSource.choices,
+        default=LeadSource.WALK_IN,
+        db_index=True,
+    )
+    referral_type = models.CharField(
+        max_length=20,
+        choices=ReferralType.choices,
+        default=ReferralType.NONE,
+        db_index=True,
+    )
+    referred_by_user = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='referred_sales_leads',
+    )
+    referral_name = models.CharField(max_length=150, blank=True, default='')
+    referral_phone = models.CharField(max_length=20, blank=True, default='')
     created_by = models.ForeignKey(
         User,
         null=True,

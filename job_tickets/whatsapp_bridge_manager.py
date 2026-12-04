@@ -192,6 +192,9 @@ def start_bridge(settings_obj=None) -> dict:
     env.setdefault('WA_CLIENT_ID', 'botgi_default')
     env.setdefault('WA_HEADLESS', 'true')
     env.setdefault('WA_AUTH_ROOT', str(auth_root))
+    bridge_secret = (getattr(settings_obj, 'bridge_api_secret', '') or '').strip() if settings_obj is not None else ''
+    if bridge_secret:
+        env.setdefault('WA_BRIDGE_SECRET', bridge_secret)
 
     creationflags = 0
     if os.name == 'nt':
@@ -214,7 +217,15 @@ def start_bridge(settings_obj=None) -> dict:
         os.close(stderr)
 
     _write_pid(process.pid)
-    time.sleep(1)
+    # Wait up to 12 seconds for the Node HTTP server to start listening on /api/health
+    deadline = time.monotonic() + 12.0
+    while time.monotonic() < deadline:
+        if _bridge_is_reachable(settings_obj):
+            break
+        if process.poll() is not None:
+            break
+        time.sleep(0.5)
+
     logger.info('Started WhatsApp bridge process pid=%s', process.pid)
     return {
         'ok': True,
@@ -224,7 +235,7 @@ def start_bridge(settings_obj=None) -> dict:
     }
 
 
-def stop_bridge() -> dict:
+def stop_bridge(settings_obj=None) -> dict:
     pid = _read_pid()
     if pid and _process_is_running(pid):
         if os.name == 'nt':
@@ -235,8 +246,13 @@ def stop_bridge() -> dict:
             if _process_is_running(pid):
                 os.kill(pid, 9)
 
-    _kill_port_owner(3001)
-    _cleanup_chrome_locks()
+    try:
+        port = int(_bridge_port(settings_obj))
+    except (TypeError, ValueError):
+        port = 3001
+    _kill_port_owner(port)
+    _cleanup_chrome_locks(settings_obj)
+    time.sleep(0.4)
     _remove_pid()
     return {'ok': True, 'stopped': True, 'message': 'Bridge process stopped.'}
 
@@ -246,7 +262,12 @@ def clear_bridge_session(settings_obj=None) -> dict:
     client_id = os.environ.get('WA_CLIENT_ID', 'botgi_default')
     auth_root = Path(os.environ.get('WA_AUTH_ROOT') or (Path.home() / '.botgi_whatsapp_auth'))
     session_dir = auth_root / f'session-{client_id}'
-    shutil.rmtree(session_dir, ignore_errors=True)
+    for _ in range(3):
+        if not session_dir.exists():
+            break
+        shutil.rmtree(session_dir, ignore_errors=True)
+        if session_dir.exists():
+            time.sleep(0.5)
     # Also clean legacy dir if it exists
     legacy_dir = BRIDGE_DIR / '.wwebjs_auth' / f'session-{client_id}'
     shutil.rmtree(legacy_dir, ignore_errors=True)
@@ -254,7 +275,7 @@ def clear_bridge_session(settings_obj=None) -> dict:
 
 
 def restart_bridge(settings_obj=None, *, clear_session: bool = False) -> dict:
-    stop_result = stop_bridge()
+    stop_result = stop_bridge(settings_obj)
     if clear_session:
         clear_bridge_session(settings_obj)
     start_result = start_bridge(settings_obj)
@@ -270,6 +291,24 @@ def restart_bridge(settings_obj=None, *, clear_session: bool = False) -> dict:
 def ensure_bridge_running(settings_obj=None) -> dict:
     if _bridge_is_reachable(settings_obj):
         return bridge_process_snapshot(settings_obj)
-    stop_bridge()
+    stop_bridge(settings_obj)
     start_bridge(settings_obj)
     return bridge_process_snapshot(settings_obj)
+
+
+def _read_tail(path: Path, tail_lines: int = 80) -> str:
+    try:
+        if not path.exists():
+            return ''
+        lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+        return '\n'.join(lines[-tail_lines:])
+    except OSError:
+        return ''
+
+
+def get_bridge_logs(settings_obj=None, tail_lines: int = 80) -> dict:
+    return {
+        'stdout': _read_tail(LOG_FILE, tail_lines=tail_lines),
+        'stderr': _read_tail(ERR_LOG_FILE, tail_lines=tail_lines),
+        'process': bridge_process_snapshot(settings_obj),
+    }

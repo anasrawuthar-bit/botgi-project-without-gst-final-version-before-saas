@@ -428,6 +428,18 @@
                     <span>
                         <i class="fa-regular fa-calendar text-secondary me-1"></i>Created {{ lead.created_at|date:"d M Y, h:i A" }}
                     </span>
+                    <span class="badge bg-info-subtle text-info border border-info-subtle">
+                        <i class="fa-solid fa-bullhorn me-1"></i>{{ lead.get_lead_source_display }}
+                    </span>
+                    {% if lead.referral_type == 'staff' and lead.referred_by_user %}
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+                        <i class="fa-solid fa-user-tag me-1"></i>Ref (Staff): {{ lead.referred_by_user.get_full_name|default:lead.referred_by_user.username }}
+                    </span>
+                    {% elif lead.referral_type == 'external' and lead.referral_name %}
+                    <span class="badge bg-warning-subtle text-dark border border-warning-subtle">
+                        <i class="fa-solid fa-handshake me-1"></i>Ref: {{ lead.referral_name }}{% if lead.referral_phone %} ({{ lead.referral_phone }}){% endif %}
+                    </span>
+                    {% endif %}
                 </div>
             </div>
 
@@ -445,13 +457,15 @@
                     </a>
 
                     {% if lead.is_deleted %}
-                    <!-- Restore Action -->
-                    <form method="post" action="{% url 'crm_lead_restore' lead.id %}" class="d-inline">
-                        {% csrf_token %}
-                        <button type="submit" class="btn btn-success fw-bold px-3">
-                            <i class="fa-solid fa-rotate-left me-1"></i> Restore Lead
-                        </button>
-                    </form>
+                        {% if staff_access.crm_delete %}
+                        <!-- Restore Action -->
+                        <form method="post" action="{% url 'crm_lead_restore' lead.id %}" class="d-inline">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-success fw-bold px-3">
+                                <i class="fa-solid fa-rotate-left me-1"></i> Restore Lead
+                            </button>
+                        </form>
+                        {% endif %}
                     {% else %}
                         {% if can_edit %}
                         <!-- Transfer Lead Button -->
@@ -464,10 +478,12 @@
                             <i class="fa-solid fa-pen-to-square"></i>
                         </a>
 
+                        {% if staff_access.crm_delete %}
                         <!-- Delete Lead (Triggers Reason Modal) -->
                         <button type="button" class="btn btn-outline-danger px-2.5" title="Delete Lead" data-bs-toggle="modal" data-bs-target="#deleteLeadModal">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
+                        {% endif %}
                         {% else %}
                         <!-- Read-Only Badge for Non-Owner Staff -->
                         <span class="badge bg-secondary-subtle text-secondary border px-3 py-2 fw-semibold">

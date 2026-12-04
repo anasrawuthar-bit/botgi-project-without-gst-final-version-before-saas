@@ -2748,7 +2748,13 @@ class WhatsAppIntegrationSettings(models.Model):
     )
     bridge_base_url = models.URLField(
         default='http://127.0.0.1:3001',
-        help_text="Base URL of the local WhatsApp bridge service used for QR login delivery.",
+        help_text="Base URL of the local or remote WhatsApp bridge service used for QR login delivery.",
+    )
+    bridge_api_secret = models.CharField(
+        max_length=128,
+        blank=True,
+        default='',
+        help_text="Optional shared secret (X-Bridge-Secret) for authenticating with a remote WhatsApp bridge.",
     )
 
     api_version = models.CharField(
@@ -2760,6 +2766,12 @@ class WhatsAppIntegrationSettings(models.Model):
         max_length=64,
         blank=True,
         help_text="Phone Number ID from Meta WhatsApp Manager / API Setup.",
+    )
+    messaging_account_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default='',
+        help_text="Messaging Account ID / WhatsApp Business Account (WABA) ID from Meta.",
     )
     access_token = models.TextField(
         blank=True,
@@ -3198,6 +3210,44 @@ class UserSessionActivity(models.Model):
         return f"{browser} on {os_name}"
 
 
+class ExpenseCategory(models.Model):
+    """Dynamic workspace-scoped categories for Expense tracking."""
+
+    workspace = models.ForeignKey(
+        'CompanyWorkspace',
+        on_delete=models.CASCADE,
+        related_name='expense_categories',
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    code = models.CharField(max_length=50, db_index=True)
+    name = models.CharField(max_length=100)
+    is_active = models.BooleanField(default=True, db_index=True)
+    display_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['display_order', 'name', 'id']
+        unique_together = [('workspace', 'code')]
+
+    def __str__(self):
+        return self.name
+
+
+def get_or_create_default_expense_categories(workspace=None):
+    qs = ExpenseCategory.objects.filter(workspace=workspace)
+    if qs.exists():
+        return qs
+    for idx, (code, label) in enumerate(Expense.CATEGORY_CHOICES):
+        ExpenseCategory.objects.get_or_create(
+            workspace=workspace,
+            code=code,
+            defaults={'name': label, 'display_order': idx, 'is_active': True},
+        )
+    return ExpenseCategory.objects.filter(workspace=workspace)
+
+
 class Expense(models.Model):
     """Business expense tracking for both direct job costs and general operational overhead."""
 
@@ -3254,7 +3304,7 @@ class Expense(models.Model):
     expense_number = models.CharField(max_length=50, blank=True, db_index=True)
     title = models.CharField(max_length=200)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
-    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default=CATEGORY_OTHER, db_index=True)
+    category = models.CharField(max_length=50, default=CATEGORY_OTHER, db_index=True)
     payment_mode = models.CharField(max_length=30, choices=PAYMENT_MODE_CHOICES, default=PAYMENT_MODE_CASH)
     financial_account = models.ForeignKey(
         'FinancialAccount',
@@ -3306,6 +3356,14 @@ class Expense(models.Model):
     @property
     def is_job_related(self):
         return self.job_ticket_id is not None
+
+    def get_category_display(self):
+        cat = ExpenseCategory.objects.filter(workspace=self.workspace, code=self.category).first()
+        if not cat and self.workspace_id is not None:
+            cat = ExpenseCategory.objects.filter(workspace__isnull=True, code=self.category).first()
+        if cat:
+            return cat.name
+        return dict(self.CATEGORY_CHOICES).get(self.category, self.category.replace('_', ' ').title())
 
     def save(self, *args, **kwargs):
         is_new = self._state.adding or not self.pk
@@ -3949,6 +4007,11 @@ from .models_crm import (
     CRMPipelineStage,
     get_or_create_default_crm_categories,
     get_or_create_default_crm_stages,
+)
+from .models_whatsapp import (
+    WhatsAppDeskThread,
+    WhatsAppDeskMessage,
+    WhatsAppPendingLead,
 )
 
 

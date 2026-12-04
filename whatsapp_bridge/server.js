@@ -15,9 +15,24 @@ const AUTH_ROOT = process.env.WA_AUTH_ROOT
   ? path.resolve(process.env.WA_AUTH_ROOT)
   : path.join(os.homedir(), '.botgi_whatsapp_auth');
 
+const BRIDGE_SECRET = (process.env.WA_BRIDGE_SECRET || '').trim();
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
+
+if (BRIDGE_SECRET) {
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') {
+      return next();
+    }
+    const provided = (req.get('x-bridge-secret') || '').trim();
+    if (provided !== BRIDGE_SECRET) {
+      return res.status(401).json({ ok: false, error: 'Unauthorized bridge request.' });
+    }
+    return next();
+  });
+}
 
 let httpServer = null;
 let waClient = null;
@@ -603,8 +618,21 @@ async function initializeClient(forceRecreate = false) {
     cleanStaleLocks();
 
     if (!waClient) {
-      waClient = await createClient(generation);
-      await waClient.initialize();
+      try {
+        waClient = await createClient(generation);
+        await waClient.initialize();
+      } catch (initErr) {
+        const msg = String(initErr?.message || initErr || '').toLowerCase();
+        if (msg.includes('browser is already running')) {
+          await closeClient();
+          cleanStaleLocks();
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          waClient = await createClient(generation);
+          await waClient.initialize();
+        } else {
+          throw initErr;
+        }
+      }
     }
 
     initialized = true;

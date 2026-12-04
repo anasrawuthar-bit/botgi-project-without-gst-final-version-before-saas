@@ -49,7 +49,10 @@
             </div>
             <p class="page-subtitle">Record and monitor direct job repair costs, vendor parts, and shop operational overhead.</p>
         </div>
-        <div class="page-actions-wrap">
+        <div class="page-actions-wrap d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm fw-semibold shadow-xs" data-bs-toggle="modal" data-bs-target="#expenseCategoriesModal">
+                <i class="fas fa-tags me-1"></i> Categories
+            </button>
             <button type="button" class="btn btn-primary btn-sm fw-semibold shadow-xs" data-bs-toggle="modal" data-bs-target="#recordExpenseModal">
                 <i class="fas fa-plus me-1"></i> Record Expense
             </button>
@@ -412,6 +415,86 @@
 {% endblock %}
 
 {% block extra_js %}
+<!-- Manage Expense Categories Modal -->
+<div class="modal fade" id="expenseCategoriesModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-light py-2.5 px-3 border-bottom">
+                <h6 class="modal-title fw-bold text-dark mb-0"><i class="fas fa-tags text-primary me-2"></i>Manage Expense Categories</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3">
+                <form method="post" action="{% url 'expense_category_create' %}" class="row g-2 align-items-end p-2.5 bg-light rounded border mb-3">
+                    {% csrf_token %}
+                    <div class="col-md-7">
+                        <label class="form-label small fw-semibold mb-1">New Category Name</label>
+                        <input type="text" name="name" class="form-control form-control-sm" placeholder="e.g. Marketing &amp; Ads" required>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold mb-1">Order</label>
+                        <input type="number" name="display_order" value="0" min="0" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-primary btn-sm w-100 fw-semibold">
+                            <i class="fas fa-plus me-1"></i>Add Category
+                        </button>
+                    </div>
+                </form>
+
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Category Name</th>
+                                <th style="width: 85px;">Order</th>
+                                <th style="width: 80px;" class="text-center">Active</th>
+                                <th style="width: 80px;" class="text-center">Used</th>
+                                <th style="width: 140px;" class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for cat in expense_categories %}
+                            <tr>
+                                <td>
+                                    <form method="post" action="{% url 'expense_category_update' cat.id %}" id="catUpdateForm_{{ cat.id }}" class="d-flex align-items-center gap-1">
+                                        {% csrf_token %}
+                                        <input type="text" name="name" value="{{ cat.name }}" class="form-control form-control-sm" required>
+                                    </form>
+                                </td>
+                                <td>
+                                    <input type="number" name="display_order" value="{{ cat.display_order }}" min="0" class="form-control form-control-sm" form="catUpdateForm_{{ cat.id }}">
+                                </td>
+                                <td class="text-center">
+                                    <input type="checkbox" name="is_active" class="form-check-input" form="catUpdateForm_{{ cat.id }}" {% if cat.is_active %}checked{% endif %}>
+                                </td>
+                                <td class="text-center">
+                                    <span class="badge bg-light text-secondary border">{{ cat.usage_count }}</span>
+                                </td>
+                                <td class="text-end">
+                                    <div class="d-inline-flex gap-1">
+                                        <button type="submit" form="catUpdateForm_{{ cat.id }}" class="btn btn-outline-primary btn-sm py-0 px-2" title="Save">
+                                            <i class="fas fa-save"></i>
+                                        </button>
+                                        <form method="post" action="{% url 'expense_category_delete' cat.id %}" onsubmit="return confirm('Delete or deactivate this category?');">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="Delete">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="5" class="text-center text-muted py-3">No categories found.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const isJobLinkedCheckbox = document.getElementById('isJobLinkedCheckbox');

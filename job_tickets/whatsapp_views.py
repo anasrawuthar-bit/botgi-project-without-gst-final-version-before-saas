@@ -2,26 +2,35 @@ import json
 from decimal import Decimal
 import requests
 
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from .models import JobTicket, WhatsAppIntegrationSettings
+from .models import JobTicket, WhatsAppDeskMessage, WhatsAppDeskThread, WhatsAppIntegrationSettings, WhatsAppPendingLead
 from .access_control import user_has_staff_access
+from .whatsapp_bridge_manager import _settings_base_url
 from .whatsapp_service import (
+    accept_pending_whatsapp_lead,
+    dismiss_pending_whatsapp_lead,
     get_bridge_status,
     get_cloud_status,
     logout_bridge_session,
     process_whatsapp_webhook_payload,
+    record_outbound_desk_message,
     render_daily_report_message,
     restart_bridge_session,
+    revoke_pending_whatsapp_lead,
     send_bridge_text_message,
+    send_cloud_media_message,
     send_cloud_template_message,
     send_cloud_text_message,
     send_daily_whatsapp_report,
+    upload_cloud_media,
     verify_whatsapp_webhook_signature,
 )
 
@@ -149,7 +158,16 @@ def whatsapp_bridge_restart_api(request):
     if not request.user.is_staff:
         return _forbidden_json()
 
-    result = restart_bridge_session()
+    clear_session = request.GET.get('clear_session') in ('1', 'true', 'yes')
+    if not clear_session and request.body:
+        try:
+            body_data = json.loads(request.body.decode('utf-8'))
+            if isinstance(body_data, dict):
+                clear_session = bool(body_data.get('clear_session'))
+        except (ValueError, UnicodeDecodeError):
+            pass
+
+    result = restart_bridge_session(clear_session=clear_session)
     status_code = 200 if result.get('ok') else 503
     return JsonResponse(
         {
@@ -179,6 +197,23 @@ def whatsapp_bridge_logout_api(request):
         },
         status=status_code,
     )
+
+
+@login_required
+@require_GET
+def whatsapp_bridge_logs_api(request):
+    if not request.user.is_staff:
+        return _forbidden_json()
+
+    from .whatsapp_bridge_manager import get_bridge_logs
+
+    settings_obj = WhatsAppIntegrationSettings.get_settings()
+    try:
+        tail = max(10, min(300, int(request.GET.get('tail') or 80)))
+    except (TypeError, ValueError):
+        tail = 80
+    logs = get_bridge_logs(settings_obj, tail_lines=tail)
+    return JsonResponse({'ok': True, **logs})
 
 
 @login_required
@@ -296,17 +331,57 @@ def whatsapp_cloud_webhook_api(request):
 
 
 @login_required
+def _bridge_headers(settings_obj):
+    import os
+    secret = (getattr(settings_obj, 'bridge_api_secret', '') or os.environ.get('WA_BRIDGE_SECRET', '')).strip()
+    return {'X-Bridge-Secret': secret} if secret else {}
+
+
+def _enrich_chat_crm(chat: dict):
+    phone_raw = chat.get('phone') or ''
+    if not phone_raw and str(chat.get('id', '')).endswith('@c.us'):
+        phone_raw = str(chat.get('id', '')).split('@')[0]
+    phone_digits = ''.join(ch for ch in str(phone_raw) if ch.isdigit())
+    last_10 = phone_digits[-10:] if len(phone_digits) >= 10 else ''
+    tickets = []
+    if last_10 and len(last_10) == 10:
+        tickets = list(JobTicket.objects.filter(customer_phone__icontains=last_10).order_by('-created_at')[:3])
+
+    chat['crm_linked'] = bool(tickets)
+    chat['crm_tickets_count'] = len(tickets)
+    if tickets:
+        latest_t = tickets[0]
+        chat['crm_customer_name'] = latest_t.customer_name
+        chat['crm_latest_job_code'] = latest_t.job_code
+        chat['crm_latest_status'] = latest_t.status
+        chat['crm_latest_status_display'] = latest_t.get_status_display()
+    else:
+        chat['crm_customer_name'] = None
+        chat['crm_latest_job_code'] = None
+        chat['crm_latest_status'] = None
+        chat['crm_latest_status_display'] = None
+
+
 def whatsapp_inbox_view(request):
     """
-    Renders the WhatsApp Web Desk inbox interface.
+    Renders the WhatsApp Web Desk inbox interface (supports both Meta Cloud API and Bridge).
     """
     if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return redirect('unauthorized')
 
     settings_obj = WhatsAppIntegrationSettings.get_settings()
-    bridge_url = getattr(settings_obj, 'bridge_api_url', 'http://127.0.0.1:3001').rstrip('/')
+    bridge_url = _settings_base_url(settings_obj)
+    User = get_user_model()
+    staff_users = list(User.objects.filter(is_active=True, is_staff=True).order_by('first_name', 'username')[:100])
+    pending_count = WhatsAppPendingLead.objects.filter(
+        status__in=[WhatsAppPendingLead.STATUS_PENDING, WhatsAppPendingLead.STATUS_REVOKED]
+    ).count()
     return render(request, 'job_tickets/whatsapp_inbox.html', {
         'bridge_api_url': bridge_url,
+        'delivery_method': settings_obj.delivery_method,
+        'is_cloud_api': settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API,
+        'staff_users': staff_users,
+        'pending_leads_count': pending_count,
     })
 
 
@@ -314,17 +389,41 @@ def whatsapp_inbox_view(request):
 @require_GET
 def whatsapp_inbox_chats_api(request):
     """
-    Proxies to WhatsApp bridge /api/chats and enriches the chats
-    with BOTGI CRM context (customer name, open ticket count, latest job code).
+    Returns WhatsApp chats from local Meta Cloud API store OR WhatsApp Bridge,
+    enriched with BOTGI CRM context.
     """
     if not request.user.is_staff:
         return _forbidden_json()
 
     settings_obj = WhatsAppIntegrationSettings.get_settings()
-    bridge_url = getattr(settings_obj, 'bridge_api_url', 'http://127.0.0.1:3001').rstrip('/')
+    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
+        threads = WhatsAppDeskThread.objects.order_by('-last_message_at', '-updated_at')[:100]
+        chats = []
+        for th in threads:
+            item = {
+                'id': th.wa_id,
+                'phone': th.phone,
+                'name': th.display_name or th.phone,
+                'unreadCount': th.unread_count,
+                'timestamp': int(th.last_message_at.timestamp()) if th.last_message_at else int(th.updated_at.timestamp()),
+                'isGroup': False,
+                'chatType': 'user',
+                'isWindowOpen': th.is_window_open,
+                'windowExpiresAt': th.window_expires_at.isoformat() if th.window_expires_at else '',
+                'isMetaAdWindow': th.is_meta_ad_window,
+                'lastMessage': {
+                    'body': th.last_message_preview or '',
+                    'fromMe': th.last_message_from_me,
+                    'ack': th.last_message_ack,
+                },
+            }
+            _enrich_chat_crm(item)
+            chats.append(item)
+        return JsonResponse({'ok': True, 'mode': 'cloud_api', 'chats': chats, 'count': len(chats)})
 
+    bridge_url = _settings_base_url(settings_obj)
     try:
-        resp = requests.get(f"{bridge_url}/api/chats", timeout=5)
+        resp = requests.get(f"{bridge_url}/api/chats", headers=_bridge_headers(settings_obj), timeout=5)
         data = resp.json()
     except Exception as e:
         return JsonResponse({'ok': False, 'error': f"Failed to connect to WhatsApp bridge: {e}", 'chats': []}, status=503)
@@ -333,58 +432,83 @@ def whatsapp_inbox_chats_api(request):
         return JsonResponse(data, status=resp.status_code if 'resp' in locals() else 500)
 
     chats = data.get('chats') or []
-    # Enrich with CRM tickets
     for chat in chats:
-        phone_raw = chat.get('phone') or ''
-        if not phone_raw and str(chat.get('id', '')).endswith('@c.us'):
-            phone_raw = str(chat.get('id', '')).split('@')[0]
-        phone_digits = ''.join(ch for ch in str(phone_raw) if ch.isdigit())
-        last_10 = phone_digits[-10:] if len(phone_digits) >= 10 else ''
-        tickets = []
-        if last_10 and len(last_10) == 10:
-            tickets = list(JobTicket.objects.filter(customer_phone__icontains=last_10).order_by('-created_at')[:3])
+        _enrich_chat_crm(chat)
 
-        chat['crm_linked'] = bool(tickets)
-        chat['crm_tickets_count'] = len(tickets)
-        if tickets:
-            latest_t = tickets[0]
-            chat['crm_customer_name'] = latest_t.customer_name
-            chat['crm_latest_job_code'] = latest_t.job_code
-            chat['crm_latest_status'] = latest_t.status
-            chat['crm_latest_status_display'] = latest_t.get_status_display()
-        else:
-            chat['crm_customer_name'] = None
-            chat['crm_latest_job_code'] = None
-            chat['crm_latest_status'] = None
-            chat['crm_latest_status_display'] = None
-
-    return JsonResponse({'ok': True, 'chats': chats, 'count': len(chats)})
+    return JsonResponse({'ok': True, 'mode': 'bridge', 'chats': chats, 'count': len(chats)})
 
 
 @login_required
 @require_GET
 def whatsapp_inbox_messages_api(request, chat_id):
     """
-    Fetches message history for a specific chat from the WhatsApp bridge.
-    Optional ?mark_read=1 will also mark the chat as seen.
+    Fetches message history for a specific chat from Meta Cloud API store or WhatsApp bridge.
+    Optional ?mark_read=1 resets unread counter.
     """
     if not request.user.is_staff:
         return _forbidden_json()
 
     settings_obj = WhatsAppIntegrationSettings.get_settings()
-    bridge_url = getattr(settings_obj, 'bridge_api_url', 'http://127.0.0.1:3001').rstrip('/')
-    limit = request.GET.get('limit', 50)
+    try:
+        limit = max(1, min(200, int(request.GET.get('limit') or 60)))
+    except (TypeError, ValueError):
+        limit = 60
 
+    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
+        clean_id = ''.join(ch for ch in str(chat_id) if ch.isdigit())
+        thread = WhatsAppDeskThread.objects.filter(wa_id=clean_id).first()
+        if not thread:
+            return JsonResponse({
+                'ok': True,
+                'mode': 'cloud_api',
+                'messages': [],
+                'isWindowOpen': False,
+                'windowExpiresAt': '',
+                'isMetaAdWindow': False,
+            })
+
+        if request.GET.get('mark_read') == '1' and thread.unread_count > 0:
+            thread.unread_count = 0
+            thread.save(update_fields=['unread_count', 'updated_at'])
+
+        msgs = list(thread.messages.order_by('-timestamp', '-id')[:limit])
+        msgs.reverse()
+        serialized = []
+        for m in msgs:
+            serialized.append({
+                'id': m.external_message_id or str(m.id),
+                'fromMe': m.from_me,
+                'messageType': m.message_type,
+                'body': m.body or '',
+                'mediaUrl': m.media_file.url if m.media_file else '',
+                'mediaMimeType': m.media_mime_type or '',
+                'mediaFilename': m.media_filename or '',
+                'replyToPreview': m.reply_to_preview or '',
+                'ack': m.ack,
+                'errorMessage': m.error_message or '',
+                'timestamp': int(m.timestamp.timestamp()),
+            })
+        return JsonResponse({
+            'ok': True,
+            'mode': 'cloud_api',
+            'messages': serialized,
+            'isWindowOpen': thread.is_window_open,
+            'windowExpiresAt': thread.window_expires_at.isoformat() if thread.window_expires_at else '',
+            'isMetaAdWindow': thread.is_meta_ad_window,
+        })
+
+    bridge_url = _settings_base_url(settings_obj)
+    headers = _bridge_headers(settings_obj)
     try:
         url = f"{bridge_url}/api/chats/{chat_id}/messages?limit={limit}"
-        resp = requests.get(url, timeout=6)
+        resp = requests.get(url, headers=headers, timeout=6)
         data = resp.json()
     except Exception as e:
         return JsonResponse({'ok': False, 'error': f"Failed to fetch messages: {e}", 'messages': []}, status=503)
 
     if request.GET.get('mark_read') == '1':
         try:
-            requests.post(f"{bridge_url}/api/chats/{chat_id}/mark-read", timeout=2)
+            requests.post(f"{bridge_url}/api/chats/{chat_id}/mark-read", headers=headers, timeout=2)
         except Exception:
             pass
 
@@ -396,32 +520,247 @@ def whatsapp_inbox_messages_api(request, chat_id):
 @require_POST
 def whatsapp_inbox_send_api(request, chat_id):
     """
-    Sends a WhatsApp message to chat_id via WhatsApp bridge.
+    Sends a WhatsApp message (text, media file, or approved template) to chat_id
+    via Meta Cloud API or WhatsApp bridge.
     """
     if not request.user.is_staff:
         return _forbidden_json()
 
-    try:
-        body = json.loads(request.body.decode('utf-8') or '{}')
-    except Exception:
-        return JsonResponse({'ok': False, 'error': 'Invalid JSON body'}, status=400)
+    settings_obj = WhatsAppIntegrationSettings.get_settings()
+    is_multipart = bool(request.FILES)
 
-    message = (body.get('message') or '').strip()
-    phone = (body.get('phone') or '').strip()
+    if is_multipart:
+        message = (request.POST.get('message') or '').strip()
+        phone = (request.POST.get('phone') or '').strip()
+        reply_to = (request.POST.get('reply_to_message_id') or '').strip()
+        template_name = ''
+        language_code = settings_obj.template_language_code or 'en_US'
+    else:
+        try:
+            body = json.loads(request.body.decode('utf-8') or '{}')
+        except Exception:
+            return JsonResponse({'ok': False, 'error': 'Invalid JSON body'}, status=400)
+        message = (body.get('message') or '').strip()
+        phone = (body.get('phone') or '').strip()
+        reply_to = (body.get('reply_to_message_id') or '').strip()
+        template_name = (body.get('template_name') or '').strip()
+        language_code = (body.get('language_code') or settings_obj.template_language_code or 'en_US').strip()
+
+    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
+        target_phone = phone or ''.join(ch for ch in str(chat_id) if ch.isdigit())
+        if not target_phone:
+            return JsonResponse({'ok': False, 'error': 'Target phone is required.'}, status=400)
+
+        if is_multipart and 'file' in request.FILES:
+            upload_file = request.FILES['file']
+            mime = getattr(upload_file, 'content_type', '') or ''
+            if mime.startswith('image/'):
+                mtype = WhatsAppDeskMessage.TYPE_IMAGE
+            elif mime.startswith('audio/'):
+                mtype = WhatsAppDeskMessage.TYPE_AUDIO
+            elif mime.startswith('video/'):
+                mtype = WhatsAppDeskMessage.TYPE_VIDEO
+            else:
+                mtype = WhatsAppDeskMessage.TYPE_DOCUMENT
+
+            up_res = upload_cloud_media(upload_file, mime_type=mime, filename=upload_file.name)
+            if not up_res.get('ok'):
+                return JsonResponse({'ok': False, 'error': up_res.get('error') or 'Media upload failed.'}, status=502)
+
+            send_res = send_cloud_media_message(
+                target_phone,
+                mtype,
+                media_id=up_res['media_id'],
+                caption=message,
+                filename=upload_file.name,
+                reply_to_message_id=reply_to,
+            )
+            ack = WhatsAppDeskMessage.ACK_SENT if send_res.get('ok') else WhatsAppDeskMessage.ACK_FAILED
+            record_outbound_desk_message(
+                target_phone,
+                mtype,
+                message,
+                external_message_id=send_res.get('message_id', ''),
+                sender_user=request.user,
+                media_file=upload_file,
+                media_mime_type=mime,
+                media_filename=upload_file.name,
+                reply_to_message_id=reply_to,
+                ack=ack,
+                error_message=send_res.get('error', ''),
+                settings_obj=settings_obj,
+            )
+            return JsonResponse(send_res, status=200 if send_res.get('ok') else 502)
+
+        if template_name:
+            send_res = send_cloud_template_message(target_phone, template_name, language_code)
+            ack = WhatsAppDeskMessage.ACK_SENT if send_res.get('ok') else WhatsAppDeskMessage.ACK_FAILED
+            record_outbound_desk_message(
+                target_phone,
+                WhatsAppDeskMessage.TYPE_TEMPLATE,
+                f"[Template: {template_name}]",
+                external_message_id=send_res.get('message_id', ''),
+                sender_user=request.user,
+                ack=ack,
+                error_message=send_res.get('error', ''),
+                settings_obj=settings_obj,
+            )
+            return JsonResponse(send_res, status=200 if send_res.get('ok') else 502)
+
+        if not message:
+            return JsonResponse({'ok': False, 'error': 'Message text is required'}, status=400)
+
+        send_res = send_cloud_text_message(target_phone, message, reply_to_message_id=reply_to)
+        ack = WhatsAppDeskMessage.ACK_SENT if send_res.get('ok') else WhatsAppDeskMessage.ACK_FAILED
+        record_outbound_desk_message(
+            target_phone,
+            WhatsAppDeskMessage.TYPE_TEXT,
+            message,
+            external_message_id=send_res.get('message_id', ''),
+            sender_user=request.user,
+            reply_to_message_id=reply_to,
+            ack=ack,
+            error_message=send_res.get('error', ''),
+            settings_obj=settings_obj,
+        )
+        return JsonResponse(send_res, status=200 if send_res.get('ok') else 502)
+
     if not message:
         return JsonResponse({'ok': False, 'error': 'Message text is required'}, status=400)
 
-    settings_obj = WhatsAppIntegrationSettings.get_settings()
-    bridge_url = getattr(settings_obj, 'bridge_api_url', 'http://127.0.0.1:3001').rstrip('/')
-
+    bridge_url = _settings_base_url(settings_obj)
     try:
         payload = {'message': message}
         if phone:
             payload['phone'] = phone
-        resp = requests.post(f"{bridge_url}/api/chats/{chat_id}/send", json=payload, timeout=20)
+        resp = requests.post(
+            f"{bridge_url}/api/chats/{chat_id}/send",
+            json=payload,
+            headers=_bridge_headers(settings_obj),
+            timeout=20,
+        )
         return JsonResponse(resp.json(), status=resp.status_code)
     except Exception as e:
         return JsonResponse({'ok': False, 'error': f"Failed to send message: {e}"}, status=503)
+
+
+@login_required
+@require_GET
+def whatsapp_pending_leads_api(request):
+    """List pending/revoked/accepted/dismissed WhatsApp & Meta Ad leads."""
+    if not request.user.is_staff:
+        return _forbidden_json()
+
+    status_filter = (request.GET.get('status') or 'pending').strip().lower()
+    qs = WhatsAppPendingLead.objects.select_related('claimed_by', 'sales_lead', 'reviewed_by', 'thread')
+    if status_filter == 'pending':
+        qs = qs.filter(status__in=[WhatsAppPendingLead.STATUS_PENDING, WhatsAppPendingLead.STATUS_REVOKED])
+    elif status_filter in {WhatsAppPendingLead.STATUS_ACCEPTED, WhatsAppPendingLead.STATUS_DISMISSED, WhatsAppPendingLead.STATUS_REVOKED}:
+        qs = qs.filter(status=status_filter)
+
+    items = []
+    for pl in qs[:100]:
+        items.append({
+            'id': pl.id,
+            'phone': pl.phone,
+            'customer_name': pl.customer_name or pl.phone,
+            'source': pl.source,
+            'source_display': pl.get_source_display(),
+            'ad_id': pl.ad_id,
+            'ad_headline': pl.ad_headline,
+            'ad_body': pl.ad_body,
+            'ad_source_url': pl.ad_source_url,
+            'initial_message': pl.initial_message,
+            'messages_count': pl.messages_count,
+            'status': pl.status,
+            'status_display': pl.get_status_display(),
+            'claimed_by_id': pl.claimed_by_id,
+            'claimed_by_name': (pl.claimed_by.get_full_name() or pl.claimed_by.username) if pl.claimed_by else '',
+            'sales_lead_id': pl.sales_lead_id,
+            'sales_lead_code': pl.sales_lead.lead_code if pl.sales_lead else '',
+            'sales_lead_url': reverse('crm_lead_detail', args=[pl.sales_lead_id]) if pl.sales_lead_id else '',
+            'thread_wa_id': pl.thread.wa_id if pl.thread else pl.phone,
+            'dismiss_reason': pl.dismiss_reason,
+            'last_message_at': pl.last_message_at.isoformat() if pl.last_message_at else '',
+        })
+    return JsonResponse({'ok': True, 'leads': items, 'count': len(items)})
+
+
+@login_required
+@require_POST
+def whatsapp_pending_lead_accept_api(request, lead_id):
+    if not request.user.is_staff:
+        return _forbidden_json()
+
+    pl = WhatsAppPendingLead.objects.filter(id=lead_id).first()
+    if not pl:
+        return JsonResponse({'ok': False, 'error': 'Pending lead not found.'}, status=404)
+
+    try:
+        body = json.loads(request.body.decode('utf-8') or '{}')
+    except Exception:
+        body = {}
+
+    assignee = request.user
+    assignee_id = body.get('assignee_id')
+    if assignee_id:
+        User = get_user_model()
+        candidate = User.objects.filter(id=assignee_id, is_active=True, is_staff=True).first()
+        if candidate:
+            assignee = candidate
+
+    sales_lead = accept_pending_whatsapp_lead(
+        pl,
+        actor=request.user,
+        assignee=assignee,
+        category=(body.get('category') or '').strip(),
+        title=(body.get('title') or '').strip(),
+    )
+    return JsonResponse({
+        'ok': True,
+        'sales_lead_id': sales_lead.id,
+        'sales_lead_code': sales_lead.lead_code,
+        'sales_lead_url': reverse('crm_lead_detail', args=[sales_lead.id]),
+        'claimed_by_name': assignee.get_full_name() or assignee.username,
+    })
+
+
+@login_required
+@require_POST
+def whatsapp_pending_lead_revoke_api(request, lead_id):
+    if not request.user.is_staff:
+        return _forbidden_json()
+
+    pl = WhatsAppPendingLead.objects.filter(id=lead_id).first()
+    if not pl:
+        return JsonResponse({'ok': False, 'error': 'Pending lead not found.'}, status=404)
+
+    try:
+        body = json.loads(request.body.decode('utf-8') or '{}')
+    except Exception:
+        body = {}
+
+    revoke_pending_whatsapp_lead(pl, actor=request.user, reason=(body.get('reason') or '').strip())
+    return JsonResponse({'ok': True, 'status': pl.status})
+
+
+@login_required
+@require_POST
+def whatsapp_pending_lead_dismiss_api(request, lead_id):
+    if not request.user.is_staff:
+        return _forbidden_json()
+
+    pl = WhatsAppPendingLead.objects.filter(id=lead_id).first()
+    if not pl:
+        return JsonResponse({'ok': False, 'error': 'Pending lead not found.'}, status=404)
+
+    try:
+        body = json.loads(request.body.decode('utf-8') or '{}')
+    except Exception:
+        body = {}
+
+    dismiss_pending_whatsapp_lead(pl, actor=request.user, reason=(body.get('reason') or '').strip())
+    return JsonResponse({'ok': True, 'status': pl.status})
 
 
 @login_required

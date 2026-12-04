@@ -184,6 +184,7 @@ urlpatterns = [
     path('api/whatsapp/bridge/status/', whatsapp_views.whatsapp_bridge_status_api, name='whatsapp_bridge_status_api'),
     path('api/whatsapp/bridge/restart/', whatsapp_views.whatsapp_bridge_restart_api, name='whatsapp_bridge_restart_api'),
     path('api/whatsapp/bridge/logout/', whatsapp_views.whatsapp_bridge_logout_api, name='whatsapp_bridge_logout_api'),
+    path('api/whatsapp/bridge/logs/', whatsapp_views.whatsapp_bridge_logs_api, name='whatsapp_bridge_logs_api'),
     path('api/whatsapp/bridge/test-send/', whatsapp_views.whatsapp_bridge_test_send_api, name='whatsapp_bridge_test_send_api'),
     path('api/whatsapp/daily-report/send/', whatsapp_views.whatsapp_daily_report_send_api, name='whatsapp_daily_report_send_api'),
     path('api/whatsapp/daily-report/preview/', whatsapp_views.whatsapp_daily_report_preview_api, name='whatsapp_daily_report_preview_api'),
@@ -194,6 +195,10 @@ urlpatterns = [
     path('api/whatsapp/inbox/chats/<str:chat_id>/messages/', whatsapp_views.whatsapp_inbox_messages_api, name='whatsapp_inbox_messages_api'),
     path('api/whatsapp/inbox/chats/<str:chat_id>/send/', whatsapp_views.whatsapp_inbox_send_api, name='whatsapp_inbox_send_api'),
     path('api/whatsapp/inbox/crm-context/<str:phone>/', whatsapp_views.whatsapp_inbox_crm_context_api, name='whatsapp_inbox_crm_context_api'),
+    path('api/whatsapp/pending-leads/', whatsapp_views.whatsapp_pending_leads_api, name='whatsapp_pending_leads_api'),
+    path('api/whatsapp/pending-leads/<int:lead_id>/accept/', whatsapp_views.whatsapp_pending_lead_accept_api, name='whatsapp_pending_lead_accept_api'),
+    path('api/whatsapp/pending-leads/<int:lead_id>/revoke/', whatsapp_views.whatsapp_pending_lead_revoke_api, name='whatsapp_pending_lead_revoke_api'),
+    path('api/whatsapp/pending-leads/<int:lead_id>/dismiss/', whatsapp_views.whatsapp_pending_lead_dismiss_api, name='whatsapp_pending_lead_dismiss_api'),
 
     # from chatgpt
     path("assignment/<int:pk>/respond/", views.assignment_respond, name="assignment_respond"),
@@ -294,6 +299,9 @@ urlpatterns = [
     path('staff/expenses/', views.expense_dashboard, name='expense_dashboard'),
     path('staff/expenses/create/', views.expense_create, name='expense_create'),
     path('staff/expenses/<int:expense_id>/delete/', views.expense_delete, name='expense_delete'),
+    path('staff/expenses/categories/create/', views.expense_category_create, name='expense_category_create'),
+    path('staff/expenses/categories/<int:category_id>/update/', views.expense_category_update, name='expense_category_update'),
+    path('staff/expenses/categories/<int:category_id>/delete/', views.expense_category_delete, name='expense_category_delete'),
 
     # Rack & Storage Management
     path('staff/racks/create/', views.rack_create, name='rack_create'),

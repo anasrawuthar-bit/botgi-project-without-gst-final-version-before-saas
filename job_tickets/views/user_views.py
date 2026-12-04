@@ -22,6 +22,7 @@ def staff_technicians(request):
     access_keys = {option['key'] for option in ACCESS_OPTIONS}
     staff_access_options = [option for option in ACCESS_OPTIONS if option.get('section') == 'general']
     staff_report_access_options = [option for option in ACCESS_OPTIONS if option.get('section') == 'reports']
+    staff_crm_access_options = [option for option in ACCESS_OPTIONS if option.get('section') == 'crm']
     selected_access_keys = set()
 
     if request.method == 'POST':
@@ -133,6 +134,7 @@ def staff_technicians(request):
         'managed_users': managed_users,
         'staff_access_options': staff_access_options,
         'staff_report_access_options': staff_report_access_options,
+        'staff_crm_access_options': staff_crm_access_options,
         'selected_access_keys': selected_access_keys,
     }
     return render(request, 'job_tickets/staff_technicians.html', context)
