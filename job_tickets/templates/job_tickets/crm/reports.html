@@ -370,8 +370,8 @@
                             ₹{{ row.cash_collected|floatformat:0 }}
                         </td>
                         <td class="text-center">
-                            <a href="{% url 'crm_pipeline' %}?staff={{ row.user.id }}" class="btn btn-xs btn-outline-primary py-1 px-2 rounded" title="Filter Pipeline for this Staff">
-                                <i class="fa-solid fa-filter me-1"></i>View Leads
+                            <a href="{% url 'crm_pipeline' %}?staff={{ row.user.id }}" class="btn btn-xs btn-outline-primary py-1 px-2 rounded text-nowrap" title="View Leads for this Staff">
+                                <i class="fa-solid fa-filter me-1"></i>View
                             </a>
                         </td>
                     </tr>
@@ -554,6 +554,92 @@
                     {% else %}
                     <div class="text-muted small">No external referrals recorded in this period.</div>
                     {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════ LEADS BROUGHT LEADERBOARD ═══════════ -->
+    <div class="row g-3 mt-1 mb-4">
+        <div class="col-lg-7">
+            <div class="staff-table-card h-100">
+                <div class="p-3.5 border-bottom d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-trophy text-warning me-1.5"></i>Leads Brought Leaderboard (Staff)</h6>
+                        <small class="text-muted">Tracks who brought each inquiry (created or referred) in {{ period_label }}</small>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 small">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">#</th>
+                                <th>Staff</th>
+                                <th class="text-center">Created</th>
+                                <th class="text-center">Referred</th>
+                                <th class="text-center">Total Brought</th>
+                                <th class="text-center">Won</th>
+                                <th class="text-end pe-3">Won Value</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in staff_brought_leaderboard %}
+                            <tr>
+                                <td class="ps-3 fw-bold text-muted">{{ forloop.counter }}</td>
+                                <td>
+                                    <div class="fw-semibold text-dark">{{ row.name }}</div>
+                                    <div class="text-muted" style="font-size: 0.7rem;">@{{ row.username }}</div>
+                                </td>
+                                <td class="text-center">{{ row.created_count }}</td>
+                                <td class="text-center">{{ row.referred_count }}</td>
+                                <td class="text-center"><span class="badge bg-primary-subtle text-primary fw-bold">{{ row.total_brought }}</span></td>
+                                <td class="text-center"><span class="badge bg-success-subtle text-success">{{ row.won_count }}</span></td>
+                                <td class="text-end pe-3 fw-semibold">₹{{ row.won_value|floatformat:0 }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="7" class="text-center text-muted py-3">No leads recorded in this period.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div class="staff-table-card h-100">
+                <div class="p-3.5 border-bottom">
+                    <h6 class="fw-bold text-dark mb-0"><i class="fa-solid fa-award text-success me-1.5"></i>Top External Referrers</h6>
+                    <small class="text-muted">Non-staff partners / customers who referred leads</small>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 small">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">Referrer</th>
+                                <th class="text-center">Leads</th>
+                                <th class="text-center">Won</th>
+                                <th class="text-end pe-3">Won Value</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for er in external_referrer_leaderboard %}
+                            <tr>
+                                <td class="ps-3">
+                                    <div class="fw-semibold text-dark">{{ er.name }}</div>
+                                    {% if er.phone %}<div class="text-muted" style="font-size: 0.7rem;">{{ er.phone }}</div>{% endif %}
+                                </td>
+                                <td class="text-center fw-bold">{{ er.count }}</td>
+                                <td class="text-center"><span class="badge bg-success-subtle text-success">{{ er.won_count }}</span></td>
+                                <td class="text-end pe-3 fw-semibold">₹{{ er.won_value|floatformat:0 }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="4" class="text-center text-muted py-3">No external referrers in this period.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>

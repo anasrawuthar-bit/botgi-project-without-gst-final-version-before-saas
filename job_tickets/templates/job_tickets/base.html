@@ -494,6 +494,7 @@
                     <a class="sidebar-link {% if 'crm_' in request.resolver_match.url_name %}active{% endif %}"
                         href="{% url 'crm_pipeline' %}" data-tooltip="Sales CRM">
                         <i class="fa-solid fa-filter-circle-dollar text-primary"></i><span class="sidebar-link-label">Sales CRM</span>
+                        <span id="sidebar-crm-notif-badge" class="badge rounded-pill bg-danger ms-auto d-none" style="font-size: 0.65rem; display: none !important;"></span>
                     </a>
                 </li>
                 {% endif %}
@@ -2679,6 +2680,191 @@
                     btn.innerHTML = orig;
                 }
             });
+        })();
+    </script>
+    {% endif %}
+
+    {% if user.is_authenticated and staff_access.crm %}
+    <div id="zyndeskCrmToastStack" class="position-fixed bottom-0 end-0 p-3 d-flex flex-column gap-2" style="z-index: 1085; max-width: 360px; pointer-events: none;"></div>
+    <script>
+        (function () {
+            const CRM_NOTIF_URL = "{% url 'crm_notifications_api' %}";
+            const CRM_MARK_READ_URL = "{% url 'crm_notifications_mark_read_api' %}";
+            const NOTIFIED_KEY = 'zyndesk_crm_notified_ids_v1';
+            const POLL_INTERVAL_MS = 45000;
+            const subscribers = [];
+
+            function getCsrfToken() {
+                const el = document.querySelector('input[name="csrfmiddlewaretoken"]');
+                if (el && el.value) return el.value;
+                const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+                return match ? decodeURIComponent(match[1]) : '';
+            }
+
+            function getSeenIds() {
+                try {
+                    const parsed = JSON.parse(localStorage.getItem(NOTIFIED_KEY) || '[]');
+                    return Array.isArray(parsed) ? parsed : [];
+                } catch (_) {
+                    return [];
+                }
+            }
+
+            function saveSeenIds(ids) {
+                try {
+                    localStorage.setItem(NOTIFIED_KEY, JSON.stringify(ids.slice(-80)));
+                } catch (_) {}
+            }
+
+            function escapeHtml(str) {
+                return String(str || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            function updateSidebarBadge(count) {
+                const badge = document.getElementById('sidebar-crm-notif-badge');
+                if (!badge) return;
+                if (count > 0) {
+                    badge.textContent = count > 99 ? '99+' : String(count);
+                    badge.classList.remove('d-none');
+                    badge.style.setProperty('display', 'inline-block', 'important');
+                } else {
+                    badge.textContent = '';
+                    badge.classList.add('d-none');
+                    badge.style.setProperty('display', 'none', 'important');
+                }
+            }
+
+            async function markRead(notificationId, markAll) {
+                try {
+                    const res = await fetch(CRM_MARK_READ_URL, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRFToken': getCsrfToken(),
+                        },
+                        body: JSON.stringify({
+                            notification_id: notificationId || null,
+                            mark_all: Boolean(markAll),
+                        }),
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (typeof data.unread_count === 'number') {
+                            updateSidebarBadge(data.unread_count);
+                        }
+                    }
+                } catch (_) {}
+            }
+
+            function showToast(item) {
+                const stack = document.getElementById('zyndeskCrmToastStack');
+                if (!stack) return;
+                const toast = document.createElement('div');
+                toast.className = 'card shadow border-start border-4 border-primary';
+                toast.style.pointerEvents = 'auto';
+                toast.innerHTML = `
+                    <div class="card-body py-2 px-3">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div class="small fw-bold text-dark">${escapeHtml(item.title)}</div>
+                            <button type="button" class="btn-close" style="font-size: 0.65rem;" aria-label="Close"></button>
+                        </div>
+                        ${item.message ? `<div class="small text-muted mt-1" style="font-size: 0.78rem;">${escapeHtml(item.message).slice(0, 140)}</div>` : ''}
+                        <div class="mt-2 d-flex justify-content-end gap-2">
+                            <a href="${escapeHtml(item.action_url || '/staff/crm/pipeline/')}" class="btn btn-xs btn-primary px-2 py-0.5 fw-semibold crm-toast-open">Open</a>
+                        </div>
+                    </div>
+                `;
+                toast.querySelector('.btn-close').addEventListener('click', function () {
+                    toast.remove();
+                });
+                toast.querySelector('.crm-toast-open').addEventListener('click', function () {
+                    markRead(item.id, false);
+                });
+                stack.appendChild(toast);
+                setTimeout(() => {
+                    if (toast.parentNode) toast.remove();
+                }, 9000);
+            }
+
+            function fireBrowserNotifications(items) {
+                const unread = (items || []).filter(i => !i.is_read);
+                if (!unread.length) return;
+                const seen = getSeenIds();
+                const seenSet = new Set(seen);
+                const fresh = unread.filter(i => !seenSet.has(i.id));
+                if (!fresh.length) return;
+
+                fresh.forEach(i => seen.push(i.id));
+                saveSeenIds(seen);
+
+                // Show up to 2 most recent fresh alerts so login doesn't flood the screen
+                fresh.slice(0, 2).forEach(item => {
+                    showToast(item);
+                    if (window.Notification && Notification.permission === 'granted') {
+                        try {
+                            const n = new Notification(item.title || 'Sales CRM Alert', {
+                                body: item.message || '',
+                                icon: '/static/img/logo.png',
+                                tag: 'crm-notif-' + item.id,
+                            });
+                            n.onclick = function () {
+                                window.focus();
+                                markRead(item.id, false);
+                                if (item.action_url) window.location.href = item.action_url;
+                                n.close();
+                            };
+                        } catch (_) {}
+                    }
+                });
+            }
+
+            async function refresh(silent) {
+                try {
+                    const res = await fetch(CRM_NOTIF_URL, { credentials: 'same-origin' });
+                    if (!res.ok) return null;
+                    const data = await res.json();
+                    if (!data || !data.ok) return null;
+                    updateSidebarBadge(data.unread_count || 0);
+                    if (!silent) {
+                        fireBrowserNotifications(data.notifications || []);
+                    }
+                    subscribers.forEach(fn => {
+                        try { fn(data); } catch (_) {}
+                    });
+                    return data;
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            async function requestBrowserPermission() {
+                if (!window.Notification) return 'unsupported';
+                if (Notification.permission === 'default') {
+                    try {
+                        return await Notification.requestPermission();
+                    } catch (_) {
+                        return Notification.permission;
+                    }
+                }
+                return Notification.permission;
+            }
+
+            window.ZynDeskCrmNotifs = {
+                refresh,
+                markRead,
+                requestBrowserPermission,
+                subscribe: function (fn) {
+                    if (typeof fn === 'function') subscribers.push(fn);
+                },
+            };
+
+            setTimeout(() => refresh(false), 1500);
+            setInterval(() => refresh(false), POLL_INTERVAL_MS);
         })();
     </script>
     {% endif %}

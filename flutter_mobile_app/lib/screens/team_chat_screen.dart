@@ -136,6 +136,7 @@ class _TeamChatScreenState extends State<TeamChatScreen>
           authService: widget.authService,
           tasksService: widget.tasksService,
           jobsService: widget.jobsService,
+          teamMembers: _channelsData?.teamMembers ?? const [],
         ),
       ),
     );

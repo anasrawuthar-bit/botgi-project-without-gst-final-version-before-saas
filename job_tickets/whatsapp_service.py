@@ -28,7 +28,7 @@ from .models import (
     WhatsAppNotificationLog,
     WhatsAppPendingLead,
 )
-from .models_crm import LeadActivityLog, SalesLead
+from .models_crm import CRMNotification, LeadActivityLog, SalesLead, create_crm_notification
 
 logger = logging.getLogger(__name__)
 
@@ -1454,6 +1454,15 @@ def accept_pending_whatsapp_lead(
         action_type='created',
         note=f"Confirmed from {source_label} pending queue and assigned to {target_user.get_full_name() or target_user.username}. Initial message: {pending_lead.initial_message[:300]}",
     )
+    if target_user and actor and getattr(target_user, 'id', None) != getattr(actor, 'id', None):
+        create_crm_notification(
+            recipient=target_user,
+            lead=sales_lead,
+            actor=actor,
+            event_type=CRMNotification.EventType.LEAD_ASSIGNED,
+            title=f"Lead Assigned: {sales_lead.customer_name or sales_lead.lead_code}",
+            message=f"Assigned from {source_label} by {actor.get_full_name() or actor.username}.",
+        )
     return sales_lead
 
 
@@ -1686,6 +1695,24 @@ def process_whatsapp_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
                             last_message_at=now,
                         )
                         pending_leads_created += 1
+                        try:
+                            from django.contrib.auth import get_user_model
+                            from .access_control import user_has_staff_access
+                            _User = get_user_model()
+                            _inbox_url = reverse('whatsapp_inbox')
+                            _lead_lbl = 'Meta Ad' if is_meta_ad else 'WhatsApp'
+                            _display = (sender_name[:80] or clean_phone)
+                            for _staff in _User.objects.filter(is_active=True, is_staff=True)[:30]:
+                                if _staff.is_superuser or user_has_staff_access(_staff, 'crm'):
+                                    create_crm_notification(
+                                        recipient=_staff,
+                                        event_type=CRMNotification.EventType.WHATSAPP_PENDING_LEAD,
+                                        title=f"New {_lead_lbl} Lead: {_display}",
+                                        message=preview_text[:200],
+                                        action_url=_inbox_url,
+                                    )
+                        except Exception:
+                            pass
 
             for status_payload in value.get('statuses', []) or []:
                 ext_status_id = (status_payload.get('id') or '').strip()

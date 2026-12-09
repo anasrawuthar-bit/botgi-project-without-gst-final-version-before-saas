@@ -30,6 +30,7 @@ class ChatConversationScreen extends StatefulWidget {
     required this.authService,
     this.tasksService,
     this.jobsService,
+    this.teamMembers = const [],
   });
 
   final ChatChannelModel channel;
@@ -37,6 +38,7 @@ class ChatConversationScreen extends StatefulWidget {
   final AuthService authService;
   final TasksService? tasksService;
   final JobsService? jobsService;
+  final List<TeamMemberModel> teamMembers;
 
   @override
   State<ChatConversationScreen> createState() => _ChatConversationScreenState();
@@ -48,6 +50,10 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   final FocusNode _focusNode = FocusNode();
 
   List<ChatMessageModel> _messages = [];
+  List<TeamMemberModel> _teamMembers = [];
+  bool _showMentionPicker = false;
+  String _mentionQuery = '';
+  int _mentionStartOffset = -1;
   bool _isLoading = true;
   bool _isSending = false;
   String? _errorMessage;
@@ -65,8 +71,107 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     NotificationService.instance.activeChatChannelId = widget.channel.id;
     NotificationService.instance.clearChannelNotification(widget.channel.id);
     _audioRecorder = AudioRecorder();
+    _teamMembers = List<TeamMemberModel>.from(widget.teamMembers);
+    if (_teamMembers.isEmpty) {
+      _loadTeamMembersFallback();
+    }
     _loadInitialMessages();
     _startPolling();
+  }
+
+  Future<void> _loadTeamMembersFallback() async {
+    try {
+      final resp = await widget.chatService.fetchChannels();
+      if (mounted && resp.teamMembers.isNotEmpty) {
+        setState(() {
+          _teamMembers = resp.teamMembers;
+        });
+      }
+    } catch (_) {}
+  }
+
+  List<TeamMemberModel> get _filteredMentionMembers {
+    final q = _mentionQuery.trim().toLowerCase();
+    final filtered = _teamMembers.where((m) {
+      if (q.isEmpty) return true;
+      return m.username.toLowerCase().contains(q) || m.name.toLowerCase().contains(q);
+    }).toList();
+    return filtered.take(8).toList();
+  }
+
+  void _onComposerChanged(String val) {
+    final sel = _textController.selection;
+    final cursor = sel.isValid && sel.baseOffset >= 0 ? sel.baseOffset : val.length;
+    final beforeCursor = cursor <= val.length ? val.substring(0, cursor) : val;
+    final match = RegExp(r'(?:^|\s)@([a-zA-Z0-9_.\-]*)$').firstMatch(beforeCursor);
+    if (match != null) {
+      final query = match.group(1) ?? '';
+      final startOffset = cursor - query.length - 1;
+      setState(() {
+        _showMentionPicker = true;
+        _mentionQuery = query;
+        _mentionStartOffset = startOffset;
+      });
+    } else if (_showMentionPicker) {
+      setState(() {
+        _showMentionPicker = false;
+        _mentionQuery = '';
+        _mentionStartOffset = -1;
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _insertMention(TeamMemberModel member) {
+    final text = _textController.text;
+    final sel = _textController.selection;
+    final cursor = sel.isValid && sel.baseOffset >= 0 ? sel.baseOffset : text.length;
+    final start = (_mentionStartOffset >= 0 && _mentionStartOffset <= cursor) ? _mentionStartOffset : cursor;
+    final replacement = '@${member.username} ';
+    final nextText = text.replaceRange(start, cursor, replacement);
+    final nextCursor = start + replacement.length;
+    _textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCursor),
+    );
+    setState(() {
+      _showMentionPicker = false;
+      _mentionQuery = '';
+      _mentionStartOffset = -1;
+    });
+    _focusNode.requestFocus();
+  }
+
+  Widget _buildMentionRichText(String text, TextStyle baseStyle, {required bool isMe}) {
+    final regex = RegExp(r'@([a-zA-Z0-9_.\-]+)');
+    final matches = regex.allMatches(text).toList();
+    if (matches.isEmpty) {
+      return Text(text, style: baseStyle);
+    }
+    final spans = <InlineSpan>[];
+    int lastEnd = 0;
+    for (final m in matches) {
+      if (m.start > lastEnd) {
+        spans.add(TextSpan(text: text.substring(lastEnd, m.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: m.group(0),
+          style: baseStyle.copyWith(
+            fontWeight: FontWeight.w800,
+            color: isMe ? const Color(0xFFFEF08A) : const Color(0xFF1D4ED8),
+            decoration: TextDecoration.underline,
+            decorationColor: isMe ? const Color(0xFFFEF08A) : const Color(0xFF1D4ED8),
+          ),
+        ),
+      );
+      lastEnd = m.end;
+    }
+    if (lastEnd < text.length) {
+      spans.add(TextSpan(text: text.substring(lastEnd)));
+    }
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 
   @override
@@ -198,6 +303,9 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
 
     _textController.clear();
     setState(() {
+      _showMentionPicker = false;
+      _mentionQuery = '';
+      _mentionStartOffset = -1;
       _isSending = true;
     });
 
@@ -1145,6 +1253,88 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                             ),
             ),
 
+            // Mention Autocomplete Popup
+            if (_showMentionPicker && !_isRecording && _filteredMentionMembers.isNotEmpty)
+              Container(
+                constraints: const BoxConstraints(maxHeight: 185),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface,
+                  border: Border(
+                    top: BorderSide(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.2),
+                    ),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 8,
+                      offset: const Offset(0, -2),
+                    ),
+                  ],
+                ),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  itemCount: _filteredMentionMembers.length,
+                  separatorBuilder: (_, _) => Divider(
+                    height: 1,
+                    color: theme.colorScheme.outline.withValues(alpha: 0.1),
+                  ),
+                  itemBuilder: (context, idx) {
+                    final member = _filteredMentionMembers[idx];
+                    return InkWell(
+                      onTap: () => _insertMention(member),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 14,
+                              backgroundColor: const Color(0xFF2563EB).withValues(alpha: 0.14),
+                              child: Text(
+                                member.initials.isNotEmpty ? member.initials : member.name.characters.take(2).toString().toUpperCase(),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF2563EB),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    member.name.isNotEmpty ? member.name : member.username,
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  Text(
+                                    '@${member.username}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              member.roleDisplay,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
             // Message Composer
             if (_isRecording)
               Container(
@@ -1231,7 +1421,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                           maxLines: 4,
                           minLines: 1,
                           textCapitalization: TextCapitalization.sentences,
-                          onChanged: (_) => setState(() {}),
+                          onChanged: _onComposerChanged,
                           decoration: const InputDecoration(
                             hintText: 'Type a message...',
                             hintStyle: TextStyle(fontSize: 14),
@@ -1396,13 +1586,14 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
               ),
               const SizedBox(height: 3),
             ],
-            Text(
+            _buildMentionRichText(
               msg.textContent,
-              style: TextStyle(
+              TextStyle(
                 fontSize: 14,
                 color: isMe ? Colors.white : theme.colorScheme.onSurface,
                 height: 1.3,
               ),
+              isMe: isMe,
             ),
             const SizedBox(height: 4),
             Row(

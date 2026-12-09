@@ -253,11 +253,11 @@
         <div class="d-flex align-items-center gap-2">
             <!-- View Mode Switcher -->
             <div class="btn-group view-switcher border rounded-3 p-1 bg-white shadow-xs" role="group">
-                <a href="?view_mode=board{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                <a href="?view_mode=board{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
                    class="btn btn-sm {% if view_mode == 'board' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
                     <i class="fa-solid fa-table-columns me-1"></i>Board View
                 </a>
-                <a href="?view_mode=list{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                <a href="?view_mode=list{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
                    class="btn btn-sm {% if view_mode == 'list' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
                     <i class="fa-solid fa-list-ul me-1"></i>List View
                 </a>
@@ -283,6 +283,30 @@
                 <i class="fa-solid fa-sliders me-1"></i>Settings
             </a>
             {% endif %}
+
+            <!-- Sales CRM Notifications Bell -->
+            <div class="dropdown" id="crmNotifDropdownWrap">
+                <button type="button" class="btn btn-sm btn-outline-secondary position-relative fw-semibold px-2.5" id="crmNotifDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Sales CRM Notifications">
+                    <i class="fa-solid fa-bell text-warning"></i>
+                    <span id="crmNotifBellBadge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger d-none" style="font-size: 0.65rem;">0</span>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end shadow-lg border p-0 overflow-hidden" style="width: 390px; max-width: 92vw; border-radius: 12px;" aria-labelledby="crmNotifDropdownBtn">
+                    <div class="px-3 py-2.5 border-bottom bg-light d-flex align-items-center justify-content-between gap-2">
+                        <span class="fw-bold small text-dark"><i class="fa-solid fa-bell text-warning me-1.5"></i>CRM Notifications</span>
+                        <div class="d-flex align-items-center gap-2">
+                            <button type="button" id="crmEnableBrowserNotifBtn" class="btn btn-xs btn-outline-primary py-0 px-2 d-none" style="font-size: 0.7rem;" title="Enable Browser Popups">
+                                <i class="fa-solid fa-desktop me-1"></i>Enable Popups
+                            </button>
+                            <button type="button" id="crmMarkAllReadBtn" class="btn btn-xs btn-link text-decoration-none p-0 small fw-semibold" style="font-size: 0.75rem;">
+                                Mark all read
+                            </button>
+                        </div>
+                    </div>
+                    <div id="crmNotifDropdownList" style="max-height: 380px; overflow-y: auto; overflow-x: hidden;">
+                        <div class="p-3 text-center text-muted small">Loading notifications...</div>
+                    </div>
+                </div>
+            </div>
 
             <!-- New Lead Button -->
             <button type="button" class="btn btn-primary btn-sm fw-semibold shadow-xs px-3" data-bs-toggle="modal" data-bs-target="#newLeadModal">
@@ -311,6 +335,7 @@
         <form method="get" id="crm-filter-form" class="m-0">
             <input type="hidden" name="view_mode" value="{{ view_mode }}">
             <input type="hidden" name="staff" id="hidden-staff" value="{{ selected_staff }}">
+            <input type="hidden" name="stage" id="hidden-stage" value="{{ selected_stage }}">
             <input type="hidden" name="category" id="hidden-category" value="{{ selected_category }}">
             <input type="hidden" name="follow_up" id="hidden-follow-up" value="{{ selected_follow_up }}">
 
@@ -357,6 +382,24 @@
                     </ul>
                 </div>
                 {% endif %}
+
+                <div class="ms-lg-auto d-flex flex-wrap align-items-center gap-1.5">
+                    <span class="small fw-bold text-muted me-1">Status:</span>
+                    <a href="#" class="crm-filter-pill {% if selected_stage == 'active' %}active{% endif %}" onclick="setFilter('stage', 'active'); return false;">
+                        Active
+                    </a>
+                    <a href="#" class="crm-filter-pill {% if selected_stage == 'won' %}active{% endif %}" onclick="setFilter('stage', 'won'); return false;">
+                        <i class="fa-solid fa-circle-check text-success"></i> Won
+                        {% if won_leads_count > 0 %}<span class="badge rounded-pill {% if selected_stage == 'won' %}bg-white text-success{% else %}bg-success text-white{% endif %} ms-1">{{ won_leads_count }}</span>{% endif %}
+                    </a>
+                    <a href="#" class="crm-filter-pill {% if selected_stage == 'lost' %}active-red{% endif %}" onclick="setFilter('stage', 'lost'); return false;">
+                        <i class="fa-solid fa-circle-xmark text-danger"></i> Lost
+                        {% if lost_leads_count > 0 %}<span class="badge rounded-pill {% if selected_stage == 'lost' %}bg-white text-danger{% else %}bg-danger text-white{% endif %} ms-1">{{ lost_leads_count }}</span>{% endif %}
+                    </a>
+                    <a href="#" class="crm-filter-pill {% if selected_stage == 'all' %}active{% endif %}" onclick="setFilter('stage', 'all'); return false;">
+                        All
+                    </a>
+                </div>
             </div>
 
             <div class="row g-2 align-items-center">
@@ -364,14 +407,12 @@
                 <div class="col-xl-7 col-lg-12">
                     <div class="d-flex flex-wrap align-items-center gap-1.5">
                         <span class="small fw-bold text-muted me-1">Category:</span>
-                        <a href="#" class="crm-filter-pill {% if selected_category == 'all' %}active{% endif %}" onclick="setFilter('category', 'all'); return false;">
-                            All
-                        </a>
-                        {% for cat in categories %}
-                        <a href="#" class="crm-filter-pill {% if selected_category == cat.code %}active{% endif %}" onclick="setFilter('category', '{{ cat.code }}'); return false;">
-                            {{ cat.name }}
-                        </a>
-                        {% endfor %}
+                        <select name="category" id="crmCategorySelect" class="form-select form-select-sm" style="width: auto; min-width: 150px;" onchange="setFilter('category', this.value);">
+                            <option value="all" {% if selected_category == 'all' %}selected{% endif %}>All Categories</option>
+                            {% for cat in categories %}
+                            <option value="{{ cat.code }}" {% if selected_category == cat.code %}selected{% endif %}>{{ cat.name }}</option>
+                            {% endfor %}
+                        </select>
 
                         <div class="vr mx-1 d-none d-md-block" style="height: 20px;"></div>
 
@@ -379,9 +420,11 @@
                         <span class="small fw-bold text-muted me-1">Follow-up:</span>
                         <a href="#" class="crm-filter-pill {% if selected_follow_up == 'due_today' %}active-amber{% endif %}" onclick="setFilter('follow_up', 'due_today'); return false;">
                             <i class="fa-solid fa-bell text-warning"></i> Due Today
+                            {% if due_today_count > 0 %}<span class="badge rounded-pill {% if selected_follow_up == 'due_today' %}bg-dark text-white{% else %}bg-warning text-dark{% endif %} ms-1">{{ due_today_count }}</span>{% endif %}
                         </a>
                         <a href="#" class="crm-filter-pill {% if selected_follow_up == 'overdue' %}active-red{% endif %}" onclick="setFilter('follow_up', 'overdue'); return false;">
                             <i class="fa-solid fa-triangle-exclamation text-danger"></i> Overdue
+                            {% if overdue_count > 0 %}<span class="badge rounded-pill {% if selected_follow_up == 'overdue' %}bg-white text-danger{% else %}bg-danger text-white{% endif %} ms-1">{{ overdue_count }}</span>{% endif %}
                         </a>
                     </div>
                 </div>
@@ -441,7 +484,7 @@
 
         <div class="kanban-board-container" id="kanban-board">
         {% for col in board_columns %}
-        <div class="kanban-column" data-stage="{{ col.key }}">
+        <div class="kanban-column" data-stage="{{ col.key }}" data-is-won="{% if col.is_won %}1{% else %}0{% endif %}" data-is-lost="{% if col.is_lost %}1{% else %}0{% endif %}">
             <!-- Column Header -->
             <div class="kanban-col-header" style="border-top: 3px solid {{ col.color }};">
                 <div class="d-flex align-items-center gap-2">
@@ -481,9 +524,11 @@
 
                         <div class="d-flex align-items-center gap-1">
                             <!-- Category Badge -->
+                            {% if lead.category_name %}
                             <span class="badge px-2 py-0.5 text-truncate" style="font-size: 0.7rem; background-color: #f8fafc; color: #334155; border: 1px solid #e2e8f0; max-width: 140px;">
                                 {{ lead.category_name }}
                             </span>
+                            {% endif %}
 
                             <!-- Priority Dot -->
                             {% if lead.priority == 'hot' %}
@@ -654,9 +699,13 @@
                             {% endif %}
                         </td>
                         <td>
+                            {% if lead.category_name %}
                             <span class="badge px-2 py-1 text-truncate" style="background-color: #f8fafc; color: #334155; border: 1px solid #e2e8f0; font-size: 0.75rem;">
                                 {{ lead.category_name }}
                             </span>
+                            {% else %}
+                            <span class="text-muted small">&mdash;</span>
+                            {% endif %}
                         </td>
                         <td class="small text-muted" style="max-width: 250px;">
                             {% if lead.category == 'cctv' and lead.requirements_data.camera_count %}
@@ -861,6 +910,43 @@
                         </div>
                     </div>
 
+                    <!-- Row 3.5: Lead Source & Referral -->
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold text-dark mb-1">Lead Source</label>
+                            <select name="lead_source" class="form-select form-select-sm">
+                                {% for val, label in lead_source_choices %}
+                                <option value="{{ val }}" {% if val == 'walk_in' %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold text-dark mb-1">Referral Type</label>
+                            <select name="referral_type" id="modalReferralTypeSelect" class="form-select form-select-sm" onchange="syncModalReferralFields()">
+                                {% for val, label in referral_type_choices %}
+                                <option value="{{ val }}" {% if val == 'none' %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4 d-none" id="modalReferralStaffWrap">
+                            <label class="form-label small fw-bold text-dark mb-1">Referred By (Staff)</label>
+                            <select name="referred_by_user" class="form-select form-select-sm">
+                                <option value="">-- Select Staff --</option>
+                                {% for su in referral_staff_users %}
+                                <option value="{{ su.id }}">{{ su.get_full_name|default:su.username }} (@{{ su.username }})</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4 d-none" id="modalReferralExtNameWrap">
+                            <label class="form-label small fw-bold text-dark mb-1">Referrer Name</label>
+                            <input type="text" name="referral_name" class="form-control form-control-sm" placeholder="Person / Partner Name">
+                        </div>
+                        <div class="col-md-4 d-none" id="modalReferralExtPhoneWrap">
+                            <label class="form-label small fw-bold text-dark mb-1">Referrer Phone</label>
+                            <input type="text" name="referral_phone" class="form-control form-control-sm" placeholder="Phone (Optional)">
+                        </div>
+                    </div>
+
                     <!-- Row 4: Quotation File Upload -->
                     <div class="p-3 bg-light rounded-3 border">
                         <div class="row g-2">
@@ -893,6 +979,44 @@
 {% endblock %}
 
 {% block extra_js %}
+<!-- Won Reopen Confirmation Modal (Pipeline Board) -->
+<div class="modal fade" id="pipelineWonReopenModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-warning-subtle py-3 px-4 border-bottom border-warning">
+                <h6 class="modal-title fw-bold text-dark mb-0">
+                    <i class="fa-solid fa-triangle-exclamation text-warning me-2"></i>Confirm Changing Won Deal
+                </h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="small text-muted mb-3">
+                    This deal is currently marked <strong>Won</strong>. Please provide a reason for moving it to another stage.
+                </p>
+                <div class="mb-3">
+                    <label class="form-label fw-bold small text-dark mb-1">Reason <span class="text-danger">*</span></label>
+                    <select class="form-select form-select-sm" id="pipelineWonReopenPreset">
+                        <option value="" selected disabled>-- Select a Reason --</option>
+                        <option value="Marked Won by mistake">Marked Won by mistake</option>
+                        <option value="Quotation / scope revised">Quotation / scope revised</option>
+                        <option value="Customer cancelled / refunded">Customer cancelled / refunded</option>
+                        <option value="Other Reason">Other Reason (Specify below)</option>
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label fw-bold small text-dark mb-1">Additional Details</label>
+                    <textarea class="form-control form-control-sm" id="pipelineWonReopenInput" rows="2" placeholder="Explain why this Won deal is being moved..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer bg-light py-2.5 px-4 border-0 d-flex justify-content-end gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary px-3.5 rounded-pill fw-semibold" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="pipelineConfirmWonReopenBtn" class="btn btn-sm btn-warning text-dark px-3.5 rounded-pill fw-bold shadow-xs">
+                    <i class="fa-solid fa-check me-1"></i> Confirm Change
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 <script>
 (() => {
     // ── Helper to update category & follow-up filters ──
@@ -903,6 +1027,8 @@
             document.getElementById('hidden-follow-up').value = value;
         } else if (filterName === 'staff') {
             document.getElementById('hidden-staff').value = value;
+        } else if (filterName === 'stage') {
+            document.getElementById('hidden-stage').value = value;
         }
         document.getElementById('crm-filter-form').submit();
     };
@@ -949,26 +1075,24 @@
         badgeEl.textContent = catData.name;
         fieldsBox.innerHTML = '';
 
+        const boolFields = [];
         catData.fields.forEach(field => {
-            const col = document.createElement('div');
             const fType = field.type || 'text';
             const fKey = field.key;
             const fLabel = field.label || fKey;
-            const fDefault = field.default !== undefined ? field.default : '';
+            const fDefault = field.default !== undefined && field.default !== null ? field.default : '';
 
             if (fType === 'boolean') {
-                col.className = 'col-md-6 mt-2 d-flex align-items-center';
-                const isChecked = fDefault === true || fDefault === 'true' || fDefault === '1' || fDefault === 1;
-                col.innerHTML = `
-                    <div class="form-check form-switch pt-2">
-                        <input class="form-check-input" type="checkbox" name="spec_${fKey}" id="m_spec_${fKey}" value="1" ${isChecked ? 'checked' : ''}>
-                        <label class="form-check-label small fw-semibold text-dark" for="m_spec_${fKey}">${fLabel}</label>
-                    </div>
-                `;
-            } else if (fType === 'select') {
+                boolFields.push({ key: fKey, label: fLabel, defaultVal: fDefault });
+                return;
+            }
+
+            const col = document.createElement('div');
+            if (fType === 'select') {
                 col.className = 'col-md-4';
                 const opts = Array.isArray(field.options) ? field.options : [];
-                let optHtml = opts.map(opt => `<option value="${opt}" ${opt === fDefault ? 'selected' : ''}>${opt}</option>`).join('');
+                let optHtml = `<option value="" ${String(fDefault) === '' ? 'selected' : ''}>-- Select --</option>`;
+                optHtml += opts.map(opt => `<option value="${opt}" ${String(fDefault) !== '' && String(opt) === String(fDefault) ? 'selected' : ''}>${opt}</option>`).join('');
                 col.innerHTML = `
                     <label class="form-label small text-muted mb-1">${fLabel}</label>
                     <select name="spec_${fKey}" class="form-select form-select-sm">
@@ -977,9 +1101,10 @@
                 `;
             } else if (fType === 'number') {
                 col.className = 'col-md-3';
+                const isTotalCam = (catCode === 'cctv' && fKey === 'camera_count');
                 col.innerHTML = `
                     <label class="form-label small text-muted mb-1">${fLabel}</label>
-                    <input type="number" name="spec_${fKey}" class="form-control form-control-sm" value="${fDefault}">
+                    <input type="number" name="spec_${fKey}" class="form-control form-control-sm ${isTotalCam ? 'bg-light fw-semibold' : ''}" value="${fDefault}" min="0" ${isTotalCam ? 'readonly placeholder="Auto"' : ''}>
                 `;
             } else {
                 col.className = 'col-md-4';
@@ -990,6 +1115,47 @@
             }
             fieldsBox.appendChild(col);
         });
+
+        if (boolFields.length > 0) {
+            const boolRow = document.createElement('div');
+            boolRow.className = 'col-12 mt-2';
+            const boolItemsHtml = boolFields.map(bf => {
+                const isChecked = bf.defaultVal === true || bf.defaultVal === 'true' || bf.defaultVal === '1' || bf.defaultVal === 1;
+                return `
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" name="spec_${bf.key}" id="m_spec_${bf.key}" value="1" ${isChecked ? 'checked' : ''}>
+                        <label class="form-check-label small fw-semibold text-dark" for="m_spec_${bf.key}">${bf.label}</label>
+                    </div>
+                `;
+            }).join('');
+            boolRow.innerHTML = `
+                <div class="d-flex flex-wrap align-items-center gap-4 px-3 py-2 rounded-2 border bg-light">
+                    ${boolItemsHtml}
+                </div>
+            `;
+            fieldsBox.appendChild(boolRow);
+        }
+
+        if (catCode === 'cctv') {
+            const domeEl = fieldsBox.querySelector('input[name="spec_dome_count"]');
+            const bulletEl = fieldsBox.querySelector('input[name="spec_bullet_count"]');
+            const totalEl = fieldsBox.querySelector('input[name="spec_camera_count"]');
+            const syncTotalCameras = () => {
+                if (!totalEl) return;
+                const dRaw = domeEl ? domeEl.value.trim() : '';
+                const bRaw = bulletEl ? bulletEl.value.trim() : '';
+                if (dRaw === '' && bRaw === '') {
+                    totalEl.value = '';
+                    return;
+                }
+                const dVal = parseInt(dRaw || '0', 10) || 0;
+                const bVal = parseInt(bRaw || '0', 10) || 0;
+                totalEl.value = Math.max(0, dVal) + Math.max(0, bVal);
+            };
+            if (domeEl) domeEl.addEventListener('input', syncTotalCameras);
+            if (bulletEl) bulletEl.addEventListener('input', syncTotalCameras);
+            syncTotalCameras();
+        }
 
         container.style.display = 'block';
     };
@@ -1015,6 +1181,112 @@
             </div>
         `;
         list.appendChild(row);
+    };
+
+    // ── Sales CRM Notification Bell Dropdown ──
+    (function () {
+        const listEl = document.getElementById('crmNotifDropdownList');
+        const badgeEl = document.getElementById('crmNotifBellBadge');
+        const enableBtn = document.getElementById('crmEnableBrowserNotifBtn');
+        const markAllBtn = document.getElementById('crmMarkAllReadBtn');
+        const dropdownBtn = document.getElementById('crmNotifDropdownBtn');
+
+        function syncEnableBtn() {
+            if (!enableBtn) return;
+            if (window.Notification && Notification.permission === 'default') {
+                enableBtn.classList.remove('d-none');
+            } else {
+                enableBtn.classList.add('d-none');
+            }
+        }
+
+        function iconForEvent(ev) {
+            const wrap = (bg, icon) => `<span class="d-inline-flex align-items-center justify-content-center rounded-circle flex-shrink-0 ${bg}" style="width: 32px; height: 32px; font-size: 0.85rem;">${icon}</span>`;
+            switch (ev) {
+                case 'due_today': return wrap('bg-warning-subtle text-warning', '<i class="fa-solid fa-bell"></i>');
+                case 'overdue': return wrap('bg-danger-subtle text-danger', '<i class="fa-solid fa-triangle-exclamation"></i>');
+                case 'lead_assigned': return wrap('bg-primary-subtle text-primary', '<i class="fa-solid fa-user-plus"></i>');
+                case 'transfer_request':
+                case 'transfer_accepted': return wrap('bg-info-subtle text-info', '<i class="fa-solid fa-right-left"></i>');
+                case 'whatsapp_pending_lead': return wrap('bg-success-subtle text-success', '<i class="fa-brands fa-whatsapp"></i>');
+                default: return wrap('bg-secondary-subtle text-secondary', '<i class="fa-solid fa-circle-info"></i>');
+            }
+        }
+
+        function esc(s) {
+            return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function renderCrmNotifs(data) {
+            if (!data) return;
+            const count = data.unread_count || 0;
+            if (badgeEl) {
+                if (count > 0) {
+                    badgeEl.textContent = count > 99 ? '99+' : String(count);
+                    badgeEl.classList.remove('d-none');
+                } else {
+                    badgeEl.classList.add('d-none');
+                }
+            }
+            if (!listEl) return;
+            const items = data.notifications || [];
+            if (!items.length) {
+                listEl.innerHTML = '<div class="p-4 text-center text-muted small"><i class="fa-regular fa-bell-slash d-block mb-1 fs-5"></i>No CRM notifications yet.</div>';
+                return;
+            }
+            listEl.innerHTML = items.map(item => `
+                <a href="${esc(item.action_url)}" data-notif-id="${item.id}" class="crm-notif-item d-flex align-items-start gap-2.5 px-3 py-2.5 border-bottom text-decoration-none ${item.is_read ? 'bg-white' : 'bg-primary bg-opacity-10'}" style="white-space: normal;">
+                    <div class="pt-0.5">${iconForEvent(item.event_type)}</div>
+                    <div class="flex-grow-1" style="min-width: 0;">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <span class="small fw-semibold text-dark" style="line-height: 1.3; word-break: break-word;">${esc(item.title)}</span>
+                            ${item.is_read ? '' : '<span class="rounded-circle bg-primary flex-shrink-0 mt-1" style="width: 7px; height: 7px;"></span>'}
+                        </div>
+                        ${item.message ? `<div class="text-muted mt-0.5" style="font-size: 0.76rem; line-height: 1.35; word-break: break-word;">${esc(item.message)}</div>` : ''}
+                        <div class="text-muted mt-1" style="font-size: 0.7rem;">${esc(item.time_ago)}</div>
+                    </div>
+                </a>
+            `).join('');
+
+            listEl.querySelectorAll('.crm-notif-item').forEach(el => {
+                el.addEventListener('click', function () {
+                    const id = parseInt(this.getAttribute('data-notif-id'), 10);
+                    if (window.ZynDeskCrmNotifs && id) {
+                        window.ZynDeskCrmNotifs.markRead(id, false);
+                    }
+                });
+            });
+        }
+
+        syncEnableBtn();
+        if (enableBtn && window.ZynDeskCrmNotifs) {
+            enableBtn.addEventListener('click', async function () {
+                await window.ZynDeskCrmNotifs.requestBrowserPermission();
+                syncEnableBtn();
+            });
+        }
+        if (markAllBtn && window.ZynDeskCrmNotifs) {
+            markAllBtn.addEventListener('click', async function () {
+                await window.ZynDeskCrmNotifs.markRead(null, true);
+                window.ZynDeskCrmNotifs.refresh(true);
+            });
+        }
+        if (dropdownBtn && window.ZynDeskCrmNotifs) {
+            dropdownBtn.addEventListener('show.bs.dropdown', function () {
+                syncEnableBtn();
+                window.ZynDeskCrmNotifs.refresh(true);
+            });
+        }
+        if (window.ZynDeskCrmNotifs) {
+            window.ZynDeskCrmNotifs.subscribe(renderCrmNotifs);
+        }
+    })();
+
+    window.syncModalReferralFields = function() {
+        const val = document.getElementById('modalReferralTypeSelect')?.value || 'none';
+        document.getElementById('modalReferralStaffWrap')?.classList.toggle('d-none', val !== 'staff');
+        document.getElementById('modalReferralExtNameWrap')?.classList.toggle('d-none', val !== 'external');
+        document.getElementById('modalReferralExtPhoneWrap')?.classList.toggle('d-none', val !== 'external');
     };
 
     // Auto-render if category is preselected
@@ -1331,37 +1603,74 @@
                 const currentColumnStage = sourceColumn ? sourceColumn.dataset.stage : null;
                 if (currentColumnStage === targetStage) return; // Same column, no change
 
-                // Append card to new column optimistically
-                this.appendChild(draggedCard);
+                const persistStageMove = (cardEl, targetZone, srcCol, tgtCol, reopenReason) => {
+                    targetZone.appendChild(cardEl);
+                    updateColumnMetrics(srcCol);
+                    updateColumnMetrics(tgtCol);
 
-                // Instantly update counts, totals, and empty placeholders for both source and target columns
-                updateColumnMetrics(sourceColumn);
-                updateColumnMetrics(targetColumn);
+                    const csrfToken = document.querySelector('input[name="csrfmiddlewaretoken"]').value;
+                    const formData = new FormData();
+                    formData.append('stage', targetStage);
+                    if (reopenReason) formData.append('reopen_reason', reopenReason);
 
-                // Call AJAX to persist stage change
-                const csrfToken = document.querySelector('input[name="csrfmiddlewaretoken"]').value;
-                const formData = new FormData();
-                formData.append('stage', targetStage);
-
-                fetch(`/staff/crm/lead/${leadId}/update-stage/`, {
-                    method: 'POST',
-                    headers: {
-                        'X-CSRFToken': csrfToken,
-                        'X-Requested-With': 'XMLHttpRequest'
-                    },
-                    body: formData
-                })
-                .then(res => res.json())
-                .then(data => {
-                    if (!data.ok) {
-                        alert(data.message || 'Error updating stage');
+                    fetch(`/staff/crm/lead/${leadId}/update-stage/`, {
+                        method: 'POST',
+                        headers: {
+                            'X-CSRFToken': csrfToken,
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: formData
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (!data.ok) {
+                            alert(data.message || 'Error updating stage');
+                            window.location.reload();
+                        }
+                    })
+                    .catch(() => {
+                        alert('Network error. Refreshing...');
                         window.location.reload();
+                    });
+                };
+
+                if (sourceColumn && (sourceColumn.dataset.isWon === '1' || sourceColumn.dataset.isLost === '1')) {
+                    const modalEl = document.getElementById('pipelineWonReopenModal');
+                    const presetEl = document.getElementById('pipelineWonReopenPreset');
+                    const inputEl = document.getElementById('pipelineWonReopenInput');
+                    const confirmBtn = document.getElementById('pipelineConfirmWonReopenBtn');
+                    const isFromLost = sourceColumn.dataset.isLost === '1';
+                    const titleEl = modalEl ? modalEl.querySelector('.modal-title') : null;
+                    if (titleEl) {
+                        titleEl.innerHTML = isFromLost
+                            ? '<i class="fa-solid fa-rotate-left text-warning me-2"></i>Confirm Reopening Lost Deal'
+                            : '<i class="fa-solid fa-triangle-exclamation text-warning me-2"></i>Confirm Changing Won Deal';
                     }
-                })
-                .catch(() => {
-                    alert('Network error. Refreshing...');
-                    window.location.reload();
-                });
+                    if (presetEl) {
+                        presetEl.innerHTML = isFromLost
+                            ? '<option value="" selected disabled>-- Select a Reason --</option><option value="Customer re-engaged / came back">Customer re-engaged / came back</option><option value="Marked Lost by mistake">Marked Lost by mistake</option><option value="New / revised quotation requested">New / revised quotation requested</option><option value="Other Reason">Other Reason (Specify below)</option>'
+                            : '<option value="" selected disabled>-- Select a Reason --</option><option value="Marked Won by mistake">Marked Won by mistake</option><option value="Quotation / scope revised">Quotation / scope revised</option><option value="Customer cancelled / refunded">Customer cancelled / refunded</option><option value="Other Reason">Other Reason (Specify below)</option>';
+                        presetEl.value = '';
+                    }
+                    if (inputEl) inputEl.value = '';
+                    const cardSnapshot = draggedCard;
+                    const zoneSnapshot = this;
+                    confirmBtn.onclick = function() {
+                        const preset = presetEl ? presetEl.value : '';
+                        const custom = inputEl ? inputEl.value.trim() : '';
+                        const reason = (preset === 'Other Reason' || !preset) ? custom : (custom ? `${preset} - ${custom}` : preset);
+                        if (!reason) {
+                            alert('Please select or enter a reason.');
+                            return;
+                        }
+                        bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                        persistStageMove(cardSnapshot, zoneSnapshot, sourceColumn, targetColumn, reason);
+                    };
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                    return;
+                }
+
+                persistStageMove(draggedCard, this, sourceColumn, targetColumn, '');
             }
         });
     });

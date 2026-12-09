@@ -371,9 +371,11 @@
                     </span>
 
                     <!-- Category Badge -->
+                    {% if lead.category_name %}
                     <span class="badge px-2.5 py-1" style="background-color: #f1f5f9; color: #334155; border: 1px solid #cbd5e1;">
                         {{ lead.category_name }}
                     </span>
+                    {% endif %}
 
                     <!-- Priority Badge -->
                     {% if lead.priority == 'hot' %}
@@ -863,15 +865,15 @@
                     </h6>
                 </div>
                 <div class="lead-card-body">
-                    {% if lead.stage == 'won' %}
+                    {% if lead.is_closed_won and lead.balance_amount <= 0 %}
                         <div class="alert alert-success py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
                             <i class="fa-solid fa-circle-check fa-lg"></i>
                             <div>
-                                <strong class="d-block small">Deal Won &amp; Completed!</strong>
-                                <span class="small" style="font-size: 0.76rem;">Lead has been successfully closed.</span>
+                                <strong class="d-block small">Deal Won &amp; Balance Cleared!</strong>
+                                <span class="small" style="font-size: 0.76rem;">Fully settled &mdash; no follow-up reminders needed.</span>
                             </div>
                         </div>
-                    {% elif lead.stage == 'lost' %}
+                    {% elif lead.is_closed_lost %}
                         <div class="alert alert-secondary py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
                             <i class="fa-solid fa-circle-xmark fa-lg"></i>
                             <div>
@@ -879,7 +881,16 @@
                                 <span class="small" style="font-size: 0.76rem;">Reason: {{ lead.lost_reason|default:'Dropped' }}</span>
                             </div>
                         </div>
-                    {% elif lead.is_overdue %}
+                    {% elif lead.is_closed_won and lead.balance_amount > 0 %}
+                        <div class="alert alert-warning py-2 px-2.5 mb-2 d-flex align-items-center gap-2">
+                            <i class="fa-solid fa-indian-rupee-sign fa-lg"></i>
+                            <div>
+                                <strong class="d-block small">Deal Won &mdash; Balance Pending (₹{{ lead.balance_amount|floatformat:2 }})</strong>
+                                <span class="small" style="font-size: 0.76rem;">Payment follow-up reminders stay active until balance is cleared.</span>
+                            </div>
+                        </div>
+                    {% endif %}
+                    {% if lead.is_overdue %}
                         <div class="alert alert-danger py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
                             <i class="fa-solid fa-triangle-exclamation fa-lg"></i>
                             <div>
@@ -895,7 +906,7 @@
                                 <span class="small" style="font-size: 0.76rem;">Call / follow-up scheduled for today.</span>
                             </div>
                         </div>
-                    {% elif lead.next_follow_up %}
+                    {% elif lead.next_follow_up and lead.allows_follow_up_reminders %}
                         <div class="alert alert-info py-2 px-2.5 mb-3 d-flex align-items-center gap-2">
                             <i class="fa-regular fa-calendar fa-lg"></i>
                             <div>
@@ -903,7 +914,7 @@
                                 <span class="small" style="font-size: 0.76rem;">{{ lead.next_follow_up|date:"l, d M Y" }}</span>
                             </div>
                         </div>
-                    {% else %}
+                    {% elif lead.allows_follow_up_reminders %}
                         <p class="text-muted small mb-3">No future follow-up scheduled.</p>
                     {% endif %}
 
@@ -925,7 +936,7 @@
                     {% endif %}
                     {% endwith %}
 
-                    {% if can_edit %}
+                    {% if can_edit and lead.allows_follow_up_reminders %}
                     <!-- Reschedule & Follow-up Note Form -->
                     <form method="post" action="{% url 'crm_lead_add_note' lead.id %}" class="m-0">
                         {% csrf_token %}
@@ -951,6 +962,17 @@
                         </div>
                         <button type="submit" class="btn btn-primary btn-sm w-100 fw-bold py-1.5 shadow-xs">
                             <i class="fa-solid fa-calendar-check me-1"></i> Save Follow-up
+                        </button>
+                    </form>
+                    {% elif can_edit %}
+                    <form method="post" action="{% url 'crm_lead_add_note' lead.id %}" class="m-0">
+                        {% csrf_token %}
+                        <div class="mb-2">
+                            <label class="form-label small text-dark mb-1 fw-bold" style="font-size: 0.76rem;">Post-Closure Note (Optional)</label>
+                            <textarea name="note" class="form-control form-control-sm" rows="2" placeholder="Add a post-sale or closure note..." required></textarea>
+                        </div>
+                        <button type="submit" class="btn btn-outline-secondary btn-sm w-100 fw-semibold py-1.5">
+                            <i class="fa-solid fa-note-sticky me-1"></i> Add Note
                         </button>
                     </form>
                     {% else %}
@@ -1633,6 +1655,65 @@
     </div>
 </div>
 
+<!-- ═══════════ WON LEAD REOPEN CONFIRMATION MODAL ═══════════ -->
+<div class="modal fade" id="wonReopenModal" tabindex="-1" aria-labelledby="wonReopenModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-warning-subtle py-3 px-4 border-bottom border-warning">
+                <div class="d-flex align-items-center gap-2.5">
+                    <div class="rounded-circle d-flex align-items-center justify-content-center bg-warning text-dark flex-shrink-0" style="width: 38px; height: 38px;">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                    </div>
+                    <div>
+                        <h6 class="modal-title fw-bold text-dark mb-0" id="wonReopenModalLabel">{% if lead.is_closed_lost %}Confirm Reopening Lost Deal{% else %}Confirm Changing Won Deal{% endif %}</h6>
+                        <span class="small text-muted">#{{ lead.lead_code }} &bull; {{ lead.customer_name }}</span>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                {% if lead.total_paid > 0 %}
+                <div class="alert alert-warning py-2 px-3 small mb-3">
+                    <i class="fa-solid fa-indian-rupee-sign me-1"></i>
+                    <strong>Note:</strong> ₹{{ lead.total_paid|floatformat:2 }} has already been recorded as paid on this Won deal.
+                </div>
+                {% endif %}
+                <p class="small text-muted mb-3">
+                    This deal is currently marked <strong>Won</strong>. Please select or enter a reason for moving it to another status.
+                </p>
+                <div class="mb-3">
+                    <label class="form-label fw-bold small text-dark mb-1">Reason <span class="text-danger">*</span></label>
+                    <select class="form-select form-select-sm" id="wonReopenReasonPreset">
+                        <option value="" selected disabled>-- Select a Reason --</option>
+                        {% if lead.is_closed_lost %}
+                        <option value="Customer re-engaged / came back">Customer re-engaged / came back</option>
+                        <option value="Marked Lost by mistake">Marked Lost by mistake</option>
+                        <option value="New / revised quotation requested">New / revised quotation requested</option>
+                        {% else %}
+                        <option value="Marked Won by mistake">Marked Won by mistake</option>
+                        <option value="Quotation / scope revised">Quotation / scope revised</option>
+                        <option value="Customer cancelled / refunded">Customer cancelled / refunded</option>
+                        {% endif %}
+                        <option value="Other Reason">Other Reason (Specify below)</option>
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label fw-bold small text-dark mb-1">Additional Details</label>
+                    <textarea class="form-control form-control-sm" id="wonReopenReasonInput" rows="2" placeholder="Explain why this Won deal is being reopened..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer bg-light py-2.5 px-4 border-0 d-flex justify-content-end gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary px-3.5 rounded-pill fw-semibold" data-bs-dismiss="modal">
+                    Cancel
+                </button>
+                <button type="button" id="confirmWonReopenBtn" class="btn btn-sm btn-warning text-dark px-3.5 rounded-pill fw-bold shadow-xs">
+                    <i class="fa-solid fa-check me-1"></i> Confirm Stage Change
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 {% if lead.category == 'cctv' %}
 <!-- ═══════════ ADD CAMERA ANGLE PHOTO MODAL (BATCH DRAG & DROP) ═══════════ -->
 <div class="modal fade" id="addCameraAngleModal" tabindex="-1" aria-labelledby="addCameraAngleModalLabel" aria-hidden="true">
@@ -1757,6 +1838,18 @@
             return;
         }
 
+        let pendingReopenTargetStage = null;
+        if (({{ lead.is_closed_won|yesno:'true,false' }} || {{ lead.is_closed_lost|yesno:'true,false' }}) && targetStage !== '{{ lead.stage|escapejs }}') {
+            pendingReopenTargetStage = targetStage;
+            window._pendingWonReopenStage = targetStage;
+            const reopenModalEl = document.getElementById('wonReopenModal');
+            if (reopenModalEl) {
+                bootstrap.Modal.getOrCreateInstance(reopenModalEl).show();
+                setTimeout(() => document.getElementById('wonReopenReasonPreset')?.focus(), 350);
+            }
+            return;
+        }
+
         if (targetStage === 'won') {
             const wonModalEl = document.getElementById('markWonModal');
             if (wonModalEl) {
@@ -1775,10 +1868,10 @@
             return;
         }
 
-        executeStageChange(targetStage, '', '', null);
+        executeStageChange(targetStage, '', '', null, '');
     };
 
-    function executeStageChange(stage, invoiceNum, lostReason, btnToDisable) {
+    function executeStageChange(stage, invoiceNum, lostReason, btnToDisable, reopenReason) {
         const originalHtml = btnToDisable ? btnToDisable.innerHTML : null;
         if (btnToDisable) {
             btnToDisable.disabled = true;
@@ -1790,6 +1883,7 @@
         formData.append('stage', stage);
         if (invoiceNum) formData.append('external_invoice_number', invoiceNum);
         if (lostReason) formData.append('lost_reason', lostReason);
+        if (reopenReason) formData.append('reopen_reason', reopenReason);
 
         fetch("{% url 'crm_lead_stage_update_api' lead.id %}", {
             method: 'POST',
@@ -1818,7 +1912,20 @@
 
     document.getElementById('confirmWonBtn')?.addEventListener('click', function() {
         const invNum = document.getElementById('wonInvoiceNumberInput')?.value?.trim() || '';
-        executeStageChange('won', invNum, '', this);
+        executeStageChange('won', invNum, '', this, '');
+    });
+
+    document.getElementById('confirmWonReopenBtn')?.addEventListener('click', function() {
+        const preset = document.getElementById('wonReopenReasonPreset')?.value || '';
+        const custom = document.getElementById('wonReopenReasonInput')?.value?.trim() || '';
+        const reason = (preset === 'Other Reason' || !preset) ? custom : (custom ? `${preset} - ${custom}` : preset);
+        if (!reason) {
+            alert('Please select or enter a reason before changing a Won deal.');
+            return;
+        }
+        const target = window._pendingWonReopenStage;
+        if (!target) return;
+        executeStageChange(target, '', target === 'lost' ? reason : '', this, reason);
     });
 
     document.getElementById('wonInvoiceNumberInput')?.addEventListener('keydown', function(e) {

@@ -26,6 +26,12 @@ from job_tickets.models import (
     CompanyWorkspace,
     FinancialAccount,
 )
+from job_tickets.models_crm import (
+    CRMNotification,
+    create_crm_notification,
+    filter_follow_up_eligible_leads,
+    sync_due_and_overdue_notifications_for_user,
+)
 from job_tickets.views.helpers import phone_lookup_variants
 from job_tickets.access_control import user_has_staff_access
 
@@ -315,6 +321,55 @@ def crm_reports_view(request):
         .order_by('-created_at')[:25]
     )
 
+    # Leads Brought Leaderboard (Staff: created_by or referred_by_user; External: grouped by name/phone)
+    staff_brought_leaderboard = []
+    for staff in staff_users:
+        brought_qs = period_leads.filter(
+            Q(referred_by_user=staff, referral_type=SalesLead.ReferralType.STAFF) |
+            Q(created_by=staff)
+        ).distinct()
+        total_brought = brought_qs.count()
+        if total_brought == 0:
+            continue
+        referred_cnt = period_leads.filter(referral_type=SalesLead.ReferralType.STAFF, referred_by_user=staff).count()
+        created_cnt = period_leads.filter(created_by=staff).count()
+        won_brought_qs = won_leads_period.filter(
+            Q(referred_by_user=staff, referral_type=SalesLead.ReferralType.STAFF) |
+            Q(created_by=staff)
+        ).distinct()
+        won_cnt = won_brought_qs.count()
+        won_val = won_brought_qs.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+        win_pct = round((won_cnt / total_brought) * 100, 1) if total_brought > 0 else 0.0
+        staff_brought_leaderboard.append({
+            'user': staff,
+            'name': staff.get_full_name() or staff.username,
+            'username': staff.username,
+            'referred_count': referred_cnt,
+            'created_count': created_cnt,
+            'total_brought': total_brought,
+            'won_count': won_cnt,
+            'won_value': won_val,
+            'win_rate': win_pct,
+        })
+    staff_brought_leaderboard.sort(key=lambda r: (r['total_brought'], r['won_count'], r['won_value']), reverse=True)
+
+    ext_groups = {}
+    for el in period_leads.filter(referral_type=SalesLead.ReferralType.EXTERNAL):
+        key = ((el.referral_name or 'External').strip(), (el.referral_phone or '').strip())
+        if key not in ext_groups:
+            ext_groups[key] = {'name': key[0], 'phone': key[1], 'count': 0, 'won_count': 0, 'won_value': Decimal('0.00')}
+        ext_groups[key]['count'] += 1
+    for el in won_leads_period.filter(referral_type=SalesLead.ReferralType.EXTERNAL):
+        key = ((el.referral_name or 'External').strip(), (el.referral_phone or '').strip())
+        if key in ext_groups:
+            ext_groups[key]['won_count'] += 1
+            ext_groups[key]['won_value'] += (el.deal_value or Decimal('0.00'))
+    external_referrer_leaderboard = sorted(
+        ext_groups.values(),
+        key=lambda r: (r['count'], r['won_count'], r['won_value']),
+        reverse=True,
+    )
+
     context = {
         'company': company,
         'today': today,
@@ -340,6 +395,8 @@ def crm_reports_view(request):
         'source_metrics': source_metrics,
         'staff_referral_metrics': staff_referral_metrics,
         'external_referral_leads': external_referral_leads,
+        'staff_brought_leaderboard': staff_brought_leaderboard,
+        'external_referrer_leaderboard': external_referrer_leaderboard,
     }
     return render(request, 'job_tickets/crm/reports.html', context)
 
@@ -382,7 +439,7 @@ def crm_pipeline_view(request):
     if not can_view_all_leads and selected_staff not in ('my', 'transfers'):
         selected_staff = 'my'
     selected_category = request.GET.get('category', 'all').strip()
-    selected_stage = request.GET.get('stage', 'all').strip()
+    selected_stage = request.GET.get('stage', 'active').strip() or 'active'
     selected_follow_up = request.GET.get('follow_up', 'all').strip()
     selected_date = request.GET.get('date', 'all').strip()
     date_from = request.GET.get('date_from', '').strip()
@@ -417,14 +474,18 @@ def crm_pipeline_view(request):
     elif selected_staff.isdigit():
         leads_qs = leads_qs.filter(assigned_to_id=int(selected_staff))
 
-    # Global KPI counts across all active leads
+    won_stage_codes = [s.code for s in stages_qs if s.is_won_stage] or ['won']
+    lost_stage_codes = [s.code for s in stages_qs if s.is_lost_stage] or ['lost']
+
+    # Global KPI counts across follow-up eligible leads (active + Won with pending balance)
     total_leads_count = leads_qs.count()
-    due_today_count = leads_qs.filter(
-        next_follow_up=today
-    ).exclude(stage__in=closed_stages).count()
-    overdue_count = leads_qs.filter(
-        next_follow_up__lt=today
-    ).exclude(stage__in=closed_stages).count()
+    follow_up_eligible_qs = filter_follow_up_eligible_leads(
+        leads_qs,
+        won_stage_codes=won_stage_codes,
+        lost_stage_codes=lost_stage_codes,
+    )
+    due_today_count = follow_up_eligible_qs.filter(next_follow_up=today).count()
+    overdue_count = follow_up_eligible_qs.filter(next_follow_up__lt=today).count()
     active_deal_sum = leads_qs.exclude(stage__in=closed_stages).aggregate(
         total=Sum('deal_value')
     )['total'] or Decimal('0.00')
@@ -440,15 +501,29 @@ def crm_pipeline_view(request):
     if selected_category and selected_category != 'all':
         leads_qs = leads_qs.filter(category=selected_category)
 
-    # Apply Stage filter
-    if selected_stage and selected_stage != 'all':
+    won_leads_count = leads_qs.filter(stage__in=won_stage_codes).count()
+    lost_leads_count = leads_qs.filter(stage__in=lost_stage_codes).count()
+
+    # Apply Stage / Deal Status filter (default: 'active' hides Won & Lost from active board)
+    if selected_stage == 'active':
+        if not search_q:
+            leads_qs = leads_qs.exclude(stage__in=closed_stages)
+    elif selected_stage == 'won':
+        leads_qs = leads_qs.filter(stage__in=won_stage_codes)
+    elif selected_stage == 'lost':
+        leads_qs = leads_qs.filter(stage__in=lost_stage_codes)
+    elif selected_stage and selected_stage != 'all':
         leads_qs = leads_qs.filter(stage=selected_stage)
 
-    # Apply Follow-up filter
+    # Apply Follow-up filter (includes active leads + Won leads with pending balance)
     if selected_follow_up == 'due_today':
-        leads_qs = leads_qs.filter(next_follow_up=today).exclude(stage__in=closed_stages)
+        leads_qs = filter_follow_up_eligible_leads(
+            leads_qs, won_stage_codes=won_stage_codes, lost_stage_codes=lost_stage_codes
+        ).filter(next_follow_up=today)
     elif selected_follow_up == 'overdue':
-        leads_qs = leads_qs.filter(next_follow_up__lt=today).exclude(stage__in=closed_stages)
+        leads_qs = filter_follow_up_eligible_leads(
+            leads_qs, won_stage_codes=won_stage_codes, lost_stage_codes=lost_stage_codes
+        ).filter(next_follow_up__lt=today)
 
     # Apply Date range filter
     if selected_date == 'today':
@@ -476,8 +551,26 @@ def crm_pipeline_view(request):
         )
 
     # Group leads by stage for Kanban Board view
+    if selected_stage == 'active':
+        if search_q:
+            matching_stages = {lead.stage for lead in leads_qs}
+            visible_stages = [
+                stg for stg in stages_qs
+                if not (stg.is_won_stage or stg.is_lost_stage) or stg.code in matching_stages
+            ]
+        else:
+            visible_stages = [stg for stg in stages_qs if not (stg.is_won_stage or stg.is_lost_stage)]
+    elif selected_stage == 'won':
+        visible_stages = [stg for stg in stages_qs if stg.is_won_stage]
+    elif selected_stage == 'lost':
+        visible_stages = [stg for stg in stages_qs if stg.is_lost_stage]
+    elif selected_stage and selected_stage != 'all':
+        visible_stages = [stg for stg in stages_qs if stg.code == selected_stage]
+    else:
+        visible_stages = list(stages_qs)
+
     board_columns = []
-    for stg in stages_qs:
+    for stg in visible_stages:
         stage_leads = [lead for lead in leads_qs if lead.stage == stg.code]
         stage_total_val = sum((lead.deal_value for lead in stage_leads), Decimal('0.00'))
         board_columns.append({
@@ -524,6 +617,11 @@ def crm_pipeline_view(request):
         'total_collected_sum': total_collected_sum,
         'total_outstanding_balance': total_outstanding_balance,
         'deleted_leads_count': deleted_leads_count,
+        'won_leads_count': won_leads_count,
+        'lost_leads_count': lost_leads_count,
+        'lead_source_choices': SalesLead.LeadSource.choices,
+        'referral_type_choices': SalesLead.ReferralType.choices,
+        'referral_staff_users': User.objects.filter(is_active=True, is_staff=True).order_by('first_name', 'username'),
         'today': today,
     }
     return render(request, 'job_tickets/crm/pipeline.html', context)
@@ -992,6 +1090,19 @@ def crm_lead_update_view(request, lead_id):
             for b_key in bool_keys:
                 if f'spec_{b_key}' not in request.POST:
                     req_data[b_key] = False
+            if lead.category == 'cctv':
+                dome_raw = str(req_data.get('dome_count', '')).strip()
+                bullet_raw = str(req_data.get('bullet_count', '')).strip()
+                if dome_raw != '' or bullet_raw != '':
+                    try:
+                        d_cnt = max(0, int(dome_raw or 0))
+                    except (TypeError, ValueError):
+                        d_cnt = 0
+                    try:
+                        b_cnt = max(0, int(bullet_raw or 0))
+                    except (TypeError, ValueError):
+                        b_cnt = 0
+                    req_data['camera_count'] = d_cnt + b_cnt
         elif lead.category == 'cctv':
             req_data.update({
                 'premises_type': request.POST.get('cctv_premises_type', req_data.get('premises_type', 'Residential')),
@@ -1112,6 +1223,16 @@ def crm_lead_stage_update_api(request, lead_id):
     if new_stage not in valid_stages:
         return JsonResponse({'ok': False, 'message': 'Invalid stage'}, status=400)
 
+    reopen_reason = (request.POST.get('reopen_reason') or '').strip()
+    was_lost = lead.is_closed_lost
+    prev_lost_reason = (lead.lost_reason or '').strip()
+    if (lead.is_closed_won or was_lost) and new_stage != lead.stage and not reopen_reason:
+        return JsonResponse({
+            'ok': False,
+            'requires_reopen_reason': True,
+            'message': 'Please provide a reason for changing this closed lead to another status.',
+        }, status=400)
+
     old_stage_display = lead.stage_name
     lead.stage = new_stage
 
@@ -1122,6 +1243,8 @@ def crm_lead_stage_update_api(request, lead_id):
     lost_reason = request.POST.get('lost_reason', '').strip()
     if lost_reason:
         lead.lost_reason = lost_reason
+    elif was_lost and new_stage != 'lost':
+        lead.lost_reason = ''
 
     lead.save()
 
@@ -1129,6 +1252,10 @@ def crm_lead_stage_update_api(request, lead_id):
     log_note = f"Stage changed from '{old_stage_display}' to '{new_stage_display}'."
     if inv_num:
         log_note += f" Invoice #{inv_num} recorded."
+    if reopen_reason:
+        log_note += f" Reopen Reason: {reopen_reason}."
+    if was_lost and prev_lost_reason and new_stage != 'lost':
+        log_note += f" (Previous lost reason: {prev_lost_reason})."
     if lost_reason:
         log_note += f" Reason: {lost_reason}."
 
@@ -1138,6 +1265,15 @@ def crm_lead_stage_update_api(request, lead_id):
         action_type='stage_change',
         note=log_note
     )
+    if lead.assigned_to and lead.assigned_to_id != request.user.id:
+        create_crm_notification(
+            recipient=lead.assigned_to,
+            lead=lead,
+            actor=request.user,
+            event_type=CRMNotification.EventType.STAGE_UPDATED,
+            title=f"Stage updated: {lead.customer_name or lead.lead_code}",
+            message=log_note,
+        )
 
     return JsonResponse({
         'ok': True,
@@ -1192,6 +1328,14 @@ def crm_lead_transfer_initiate(request, lead_id):
         user=request.user,
         action_type='transfer',
         note=f"Transfer request sent to {recipient_name} by {sender_name}. Handover note: {notes or 'No notes provided.'}"
+    )
+    create_crm_notification(
+        recipient=target_user,
+        lead=lead,
+        actor=request.user,
+        event_type=CRMNotification.EventType.TRANSFER_REQUEST,
+        title=f"Lead Transfer Request: {lead.customer_name or lead.lead_code}",
+        message=f"{sender_name} sent you Lead #{lead.lead_code}. {notes}".strip(),
     )
 
     messages.success(request, f"Lead transfer request sent to {recipient_name}. You can revoke this transfer at any time until accepted.")
@@ -1280,6 +1424,15 @@ def crm_lead_transfer_accept(request, lead_id):
         action_type='transfer',
         note=f"Lead transfer accepted by {new_name}. Ownership successfully transferred from {prev_name}."
     )
+    if prev_owner and prev_owner.id != request.user.id:
+        create_crm_notification(
+            recipient=prev_owner,
+            lead=lead,
+            actor=request.user,
+            event_type=CRMNotification.EventType.TRANSFER_ACCEPTED,
+            title=f"Transfer Accepted: {lead.customer_name or lead.lead_code}",
+            message=f"{new_name} accepted Lead #{lead.lead_code}.",
+        )
 
     messages.success(request, f"Lead #{lead.lead_code} accepted! You are now the assigned owner.")
     return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1472,6 +1625,14 @@ def crm_lead_payment_add_view(request, lead_id):
         note=f"Payment #{payment.payment_code} of ₹{amount:,.2f} received via {method_display}{ref_part}{acct_part}. Remaining balance: ₹{lead.balance_amount:,.2f}."
     )
 
+    # Auto-clear due/overdue CRM notifications once a Won lead's balance is settled
+    if lead.is_closed_won and lead.balance_amount <= Decimal('0.00'):
+        CRMNotification.objects.filter(
+            lead=lead,
+            is_read=False,
+            event_type__in=[CRMNotification.EventType.DUE_TODAY, CRMNotification.EventType.OVERDUE],
+        ).update(is_read=True, read_at=timezone.now())
+
     if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
         return JsonResponse({
             'status': 'success',
@@ -1527,6 +1688,14 @@ def crm_lead_payment_delete_view(request, payment_id):
 
     payment.delete()
 
+    # Auto-clear due/overdue CRM notifications once a Won lead's balance is settled
+    if lead.is_closed_won and lead.balance_amount <= Decimal('0.00'):
+        CRMNotification.objects.filter(
+            lead=lead,
+            is_read=False,
+            event_type__in=[CRMNotification.EventType.DUE_TODAY, CRMNotification.EventType.OVERDUE],
+        ).update(is_read=True, read_at=timezone.now())
+
     if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
         return JsonResponse({
             'status': 'success',
@@ -1569,6 +1738,32 @@ def crm_lead_add_note_view(request, lead_id):
             action_type='note',
             note=note_text
         )
+        notified_ids = {request.user.id}
+        if lead.assigned_to and lead.assigned_to_id not in notified_ids:
+            create_crm_notification(
+                recipient=lead.assigned_to,
+                lead=lead,
+                actor=request.user,
+                event_type=CRMNotification.EventType.LEAD_NOTE,
+                title=f"New Note on {lead.customer_name or lead.lead_code}",
+                message=note_text[:200],
+            )
+            notified_ids.add(lead.assigned_to_id)
+        if '@' in note_text:
+            import re as _re
+            mentioned_usernames = set(_re.findall(r'@([A-Za-z0-9_.+-]+)', note_text))
+            if mentioned_usernames:
+                for m_user in User.objects.filter(username__in=mentioned_usernames, is_active=True):
+                    if m_user.id not in notified_ids:
+                        create_crm_notification(
+                            recipient=m_user,
+                            lead=lead,
+                            actor=request.user,
+                            event_type=CRMNotification.EventType.LEAD_NOTE,
+                            title=f"Mentioned in Lead #{lead.lead_code}",
+                            message=note_text[:200],
+                        )
+                        notified_ids.add(m_user.id)
         messages.success(request, "Follow-up note saved successfully.")
     elif next_follow_up_str:
         try:
@@ -1873,6 +2068,11 @@ def crm_stage_save_view(request):
             messages.error(request, f"Stage '{stg.name}' cannot be edited because it is currently assigned to {lead_count} lead(s). Modifying stages in use is locked.")
             return redirect('/staff/crm/settings/?tab=stages')
 
+        if stg.is_won_stage or stg.is_lost_stage:
+            is_won = stg.is_won_stage
+            is_lost = stg.is_lost_stage
+            is_active = True
+
         stg.name = name
         stg.color = color
         stg.display_order = order
@@ -1912,6 +2112,10 @@ def crm_stage_delete_view(request, stage_id):
 
     company = CompanyProfile.get_profile()
     stg = get_object_or_404(CRMPipelineStage, id=stage_id, company=company)
+
+    if stg.is_won_stage or stg.is_lost_stage:
+        messages.error(request, f"Stage '{stg.name}' is a permanent deal closure status and cannot be deleted.")
+        return redirect('/staff/crm/settings/?tab=stages')
 
     lead_count = SalesLead.objects.filter(company=company, stage=stg.code).count()
     if lead_count > 0:
@@ -2244,4 +2448,77 @@ def crm_lead_camera_photo_file(request, lead_id, photo_id):
             pass
 
     return HttpResponse(status=404)
+
+
+@login_required
+def crm_notifications_api(request):
+    """
+    Return Sales CRM notifications & unread count for the logged-in user,
+    lazily syncing today's Due Today & Overdue alerts (once per lead per day).
+    """
+    if not _staff_check(request):
+        return JsonResponse({'ok': False, 'error': 'Unauthorized'}, status=403)
+
+    workspace = getattr(request, 'current_workspace', None)
+    company = CompanyProfile.get_profile(workspace=workspace)
+    sync_due_and_overdue_notifications_for_user(request.user, company=company)
+
+    base_qs = CRMNotification.objects.filter(recipient=request.user)
+    unread_count = base_qs.filter(is_read=False).count()
+    items = list(base_qs.select_related('lead', 'actor')[:25])
+
+    from django.utils.timesince import timesince
+    now = timezone.now()
+    serialized = []
+    for n in items:
+        serialized.append({
+            'id': n.id,
+            'event_type': n.event_type,
+            'event_label': n.get_event_type_display(),
+            'title': n.title,
+            'message': n.message,
+            'action_url': n.action_url or '/staff/crm/pipeline/',
+            'is_read': n.is_read,
+            'lead_id': n.lead_id,
+            'lead_code': n.lead.lead_code if n.lead else '',
+            'created_at': n.created_at.isoformat(),
+            'time_ago': f"{timesince(n.created_at, now)} ago",
+        })
+
+    return JsonResponse({
+        'ok': True,
+        'unread_count': unread_count,
+        'notifications': serialized,
+    })
+
+
+@login_required
+@require_POST
+def crm_notifications_mark_read_api(request):
+    """
+    Mark one or all Sales CRM notifications as read for the logged-in user.
+    """
+    if not _staff_check(request):
+        return JsonResponse({'ok': False, 'error': 'Unauthorized'}, status=403)
+
+    payload = {}
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode('utf-8') or '{}')
+        except Exception:
+            payload = {}
+
+    notif_id = request.POST.get('notification_id') or payload.get('notification_id')
+    mark_all = str(request.POST.get('mark_all') or payload.get('mark_all') or '').lower() in ('1', 'true', 'yes')
+
+    now = timezone.now()
+    qs = CRMNotification.objects.filter(recipient=request.user, is_read=False)
+    if mark_all or not notif_id:
+        qs.update(is_read=True, read_at=now)
+    else:
+        qs.filter(id=notif_id).update(is_read=True, read_at=now)
+
+    unread_count = CRMNotification.objects.filter(recipient=request.user, is_read=False).count()
+    return JsonResponse({'ok': True, 'unread_count': unread_count})
+
 

@@ -246,7 +246,11 @@
                                 </td>
                                 <td class="text-end pe-3">
                                     <div class="d-inline-flex gap-1 justify-content-end align-items-center">
-                                        {% if stg.lead_count > 0 %}
+                                        {% if stg.is_won_stage or stg.is_lost_stage %}
+                                            <span class="badge bg-primary-subtle text-primary border px-2 py-1 small" title="Won and Lost are permanent deal closure statuses and cannot be deleted.">
+                                                <i class="fa-solid fa-shield-halved me-1"></i>Permanent
+                                            </span>
+                                        {% elif stg.lead_count > 0 %}
                                             <span class="badge bg-secondary-subtle text-secondary border px-2 py-1 small" title="Stage is currently used by {{ stg.lead_count }} active leads. Edit &amp; Delete are locked.">
                                                 <i class="fa-solid fa-lock me-1"></i>In Use ({{ stg.lead_count }})
                                             </span>

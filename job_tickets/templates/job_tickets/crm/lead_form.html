@@ -285,26 +285,25 @@ function syncReferralFields() {
         badgeEl.textContent = catData.name;
         fieldsBox.innerHTML = '';
 
+        const boolFields = [];
         catData.fields.forEach(field => {
-            const col = document.createElement('div');
             const fType = field.type || 'text';
             const fKey = field.key;
             const fLabel = field.label || fKey;
-            const currentVal = (existingSpecs && existingSpecs[fKey] !== undefined) ? existingSpecs[fKey] : (field.default !== undefined ? field.default : '');
+            const rawExisting = (existingSpecs && existingSpecs[fKey] !== undefined && existingSpecs[fKey] !== null) ? existingSpecs[fKey] : undefined;
+            const currentVal = rawExisting !== undefined ? rawExisting : (field.default !== undefined && field.default !== null ? field.default : '');
 
             if (fType === 'boolean') {
-                col.className = 'col-md-6 mt-2 d-flex align-items-center';
-                const isChecked = currentVal === true || currentVal === 'true' || currentVal === '1' || currentVal === 1;
-                col.innerHTML = `
-                    <div class="form-check form-switch pt-2">
-                        <input class="form-check-input" type="checkbox" name="spec_${fKey}" id="f_spec_${fKey}" value="1" ${isChecked ? 'checked' : ''}>
-                        <label class="form-check-label small fw-semibold text-dark" for="f_spec_${fKey}">${fLabel}</label>
-                    </div>
-                `;
-            } else if (fType === 'select') {
+                boolFields.push({ key: fKey, label: fLabel, currentVal: currentVal });
+                return;
+            }
+
+            const col = document.createElement('div');
+            if (fType === 'select') {
                 col.className = 'col-md-4';
                 const opts = Array.isArray(field.options) ? field.options : [];
-                let optHtml = opts.map(opt => `<option value="${opt}" ${String(opt) === String(currentVal) ? 'selected' : ''}>${opt}</option>`).join('');
+                let optHtml = `<option value="" ${String(currentVal) === '' ? 'selected' : ''}>-- Select --</option>`;
+                optHtml += opts.map(opt => `<option value="${opt}" ${String(currentVal) !== '' && String(opt) === String(currentVal) ? 'selected' : ''}>${opt}</option>`).join('');
                 col.innerHTML = `
                     <label class="form-label small text-muted mb-1">${fLabel}</label>
                     <select name="spec_${fKey}" class="form-select form-select-sm">
@@ -313,9 +312,10 @@ function syncReferralFields() {
                 `;
             } else if (fType === 'number') {
                 col.className = 'col-md-3';
+                const isTotalCam = (catCode === 'cctv' && fKey === 'camera_count');
                 col.innerHTML = `
                     <label class="form-label small text-muted mb-1">${fLabel}</label>
-                    <input type="number" name="spec_${fKey}" class="form-control form-control-sm" value="${currentVal}">
+                    <input type="number" name="spec_${fKey}" class="form-control form-control-sm ${isTotalCam ? 'bg-light fw-semibold' : ''}" value="${currentVal}" min="0" ${isTotalCam ? 'readonly placeholder="Auto"' : ''}>
                 `;
             } else {
                 col.className = 'col-md-4';
@@ -326,6 +326,47 @@ function syncReferralFields() {
             }
             fieldsBox.appendChild(col);
         });
+
+        if (boolFields.length > 0) {
+            const boolRow = document.createElement('div');
+            boolRow.className = 'col-12 mt-2';
+            const boolItemsHtml = boolFields.map(bf => {
+                const isChecked = bf.currentVal === true || bf.currentVal === 'true' || bf.currentVal === '1' || bf.currentVal === 1;
+                return `
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" name="spec_${bf.key}" id="f_spec_${bf.key}" value="1" ${isChecked ? 'checked' : ''}>
+                        <label class="form-check-label small fw-semibold text-dark" for="f_spec_${bf.key}">${bf.label}</label>
+                    </div>
+                `;
+            }).join('');
+            boolRow.innerHTML = `
+                <div class="d-flex flex-wrap align-items-center gap-4 px-3 py-2 rounded-2 border bg-light">
+                    ${boolItemsHtml}
+                </div>
+            `;
+            fieldsBox.appendChild(boolRow);
+        }
+
+        if (catCode === 'cctv') {
+            const domeEl = fieldsBox.querySelector('input[name="spec_dome_count"]');
+            const bulletEl = fieldsBox.querySelector('input[name="spec_bullet_count"]');
+            const totalEl = fieldsBox.querySelector('input[name="spec_camera_count"]');
+            const syncTotalCameras = () => {
+                if (!totalEl) return;
+                const dRaw = domeEl ? domeEl.value.trim() : '';
+                const bRaw = bulletEl ? bulletEl.value.trim() : '';
+                if (dRaw === '' && bRaw === '') {
+                    totalEl.value = '';
+                    return;
+                }
+                const dVal = parseInt(dRaw || '0', 10) || 0;
+                const bVal = parseInt(bRaw || '0', 10) || 0;
+                totalEl.value = Math.max(0, dVal) + Math.max(0, bVal);
+            };
+            if (domeEl) domeEl.addEventListener('input', syncTotalCameras);
+            if (bulletEl) bulletEl.addEventListener('input', syncTotalCameras);
+            syncTotalCameras();
+        }
 
         container.style.display = 'block';
     };

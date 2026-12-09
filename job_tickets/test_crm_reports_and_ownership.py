@@ -241,12 +241,18 @@ class CRMReportsAndOwnershipTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         leads = resp.context['leads']
-        # Amal should see their active lead and won lead, but NOT Rahul's leads
+        # Amal should see their active lead (Won/Lost hidden by default), and NOT Rahul's leads
         lead_ids = [l.id for l in leads]
         self.assertIn(self.lead_s1_active.id, lead_ids)
-        self.assertIn(self.lead_s1_won.id, lead_ids)
+        self.assertNotIn(self.lead_s1_won.id, lead_ids)
         self.assertNotIn(self.lead_s2_active.id, lead_ids)
         self.assertNotIn(self.lead_s2_lost.id, lead_ids)
+
+        # With stage=all, Amal's won lead is visible too
+        resp_all = self.client.get(url + "?stage=all")
+        all_ids = [l.id for l in resp_all.context['leads']]
+        self.assertIn(self.lead_s1_won.id, all_ids)
+        self.assertNotIn(self.lead_s2_lost.id, all_ids)
 
     def test_pipeline_all_staff_filter_shows_all_leads(self):
         """Switching to 'All Staff' shows all staff members' leads."""
@@ -412,3 +418,99 @@ class CRMReportsAndOwnershipTests(TestCase):
         # 3. Transfer Lead button is visible for owner
         self.assertContains(resp, "Transfer Lead")
         self.assertContains(resp, "#transferLeadModal")
+
+    def test_won_and_lost_stages_are_permanent_and_cannot_be_deleted(self):
+        """Won and Lost stages cannot be deleted even when unused."""
+        self.client.login(username="crm_admin", password="password123")
+        won_stg = CRMPipelineStage.objects.filter(company=self.company, is_won_stage=True).first()
+        lost_stg = CRMPipelineStage.objects.filter(company=self.company, is_lost_stage=True).first()
+        SalesLead.objects.filter(company=self.company, stage__in=[won_stg.code, lost_stg.code]).delete()
+
+        for stg in (won_stg, lost_stg):
+            resp = self.client.post(reverse("crm_stage_delete", args=[stg.id]))
+            self.assertRedirects(resp, reverse("crm_settings") + "?tab=stages")
+            self.assertTrue(CRMPipelineStage.objects.filter(id=stg.id).exists())
+
+    def test_pipeline_hides_won_lost_by_default_and_filters_work(self):
+        """Default active Kanban board hides Won & Lost; Won, Lost, and All filters show them."""
+        self.client.login(username="staff_amal", password="password123")
+        SalesLead.objects.create(
+            company=self.company,
+            title="Lost Deal Sample",
+            customer_name="Lost Customer",
+            customer_phone="9111111119",
+            stage="lost",
+            assigned_to=self.staff1,
+            created_by=self.staff1,
+        )
+
+        # Default (active): excludes won & lost columns
+        resp_active = self.client.get(reverse("crm_pipeline"))
+        self.assertEqual(resp_active.status_code, 200)
+        col_keys_active = [c["key"] for c in resp_active.context["board_columns"]]
+        self.assertNotIn("won", col_keys_active)
+        self.assertNotIn("lost", col_keys_active)
+
+        # Won filter
+        resp_won = self.client.get(reverse("crm_pipeline") + "?stage=won")
+        self.assertEqual(resp_won.status_code, 200)
+        self.assertEqual([c["key"] for c in resp_won.context["board_columns"]], ["won"])
+
+        # Lost filter
+        resp_lost = self.client.get(reverse("crm_pipeline") + "?stage=lost")
+        self.assertEqual(resp_lost.status_code, 200)
+        self.assertEqual([c["key"] for c in resp_lost.context["board_columns"]], ["lost"])
+
+        # All filter
+        resp_all = self.client.get(reverse("crm_pipeline") + "?stage=all")
+        self.assertEqual(resp_all.status_code, 200)
+        col_keys_all = [c["key"] for c in resp_all.context["board_columns"]]
+        self.assertIn("won", col_keys_all)
+        self.assertIn("lost", col_keys_all)
+
+    def test_won_lead_requires_reopen_reason_to_change_stage(self):
+        """Changing a Won lead to another stage requires reopen_reason."""
+        self.client.login(username="staff_amal", password="password123")
+        url = reverse("crm_lead_stage_update_api", args=[self.lead_s1_won.id])
+
+        # Without reason -> 400
+        resp_fail = self.client.post(url, {"stage": "quote_sent"})
+        self.assertEqual(resp_fail.status_code, 400)
+        data_fail = resp_fail.json()
+        self.assertFalse(data_fail["ok"])
+        self.assertTrue(data_fail["requires_reopen_reason"])
+
+        # With reason -> 200 and logged
+        resp_ok = self.client.post(url, {"stage": "quote_sent", "reopen_reason": "Quotation / scope revised"})
+        self.assertEqual(resp_ok.status_code, 200)
+        self.lead_s1_won.refresh_from_db()
+        self.assertEqual(self.lead_s1_won.stage, "quote_sent")
+        self.assertTrue(
+            LeadActivityLog.objects.filter(lead=self.lead_s1_won, note__icontains="Quotation / scope revised").exists()
+        )
+
+    def test_lost_lead_requires_reopen_reason_and_clears_lost_reason(self):
+        """Changing a Lost lead to another stage requires reopen_reason and clears lost_reason."""
+        self.client.login(username="staff_rahul", password="password123")
+        self.lead_s2_lost.lost_reason = "Budget constraint"
+        self.lead_s2_lost.save(update_fields=["lost_reason"])
+
+        url = reverse("crm_lead_stage_update_api", args=[self.lead_s2_lost.id])
+
+        # Without reason -> 400
+        resp_fail = self.client.post(url, {"stage": "quote_sent"})
+        self.assertEqual(resp_fail.status_code, 400)
+        self.assertTrue(resp_fail.json()["requires_reopen_reason"])
+
+        # With reason -> 200, clears lost_reason, logs previous lost reason
+        resp_ok = self.client.post(url, {"stage": "quote_sent", "reopen_reason": "Customer re-engaged / came back"})
+        self.assertEqual(resp_ok.status_code, 200)
+        self.lead_s2_lost.refresh_from_db()
+        self.assertEqual(self.lead_s2_lost.stage, "quote_sent")
+        self.assertEqual(self.lead_s2_lost.lost_reason, "")
+        self.assertTrue(
+            LeadActivityLog.objects.filter(
+                lead=self.lead_s2_lost,
+                note__icontains="Customer re-engaged / came back",
+            ).exists()
+        )

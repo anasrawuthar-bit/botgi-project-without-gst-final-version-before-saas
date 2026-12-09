@@ -64,15 +64,15 @@ class CRMPipelineStage(models.Model):
 def get_or_create_default_crm_categories(company):
     """Ensure standard base categories exist for the company."""
     cctv_schema = [
-        {"key": "premises_type", "label": "Premises Type", "type": "select", "options": ["Residential (House/Villa)", "Retail Shop / Store", "Commercial Office", "Warehouse / Factory", "Apartment Complex"], "default": "Residential (House/Villa)"},
-        {"key": "camera_tech", "label": "Technology", "type": "select", "options": ["HD Analog (AHD/TVI)", "IP PoE (Network)", "WiFi / 4G Wireless"], "default": "HD Analog (AHD/TVI)"},
-        {"key": "camera_count", "label": "Total Cameras", "type": "number", "default": 4},
-        {"key": "dome_count", "label": "Indoor Dome", "type": "number", "default": 2},
-        {"key": "bullet_count", "label": "Outdoor Bullet", "type": "number", "default": 2},
-        {"key": "storage_hdd", "label": "Storage Capacity", "type": "select", "options": ["1TB (7-15 Days)", "2TB (15-30 Days)", "4TB (30-60 Days)", "6TB+ Extended"], "default": "1TB (7-15 Days)"},
-        {"key": "cable_meters", "label": "Est. Cable (Meters)", "type": "number", "default": 90},
-        {"key": "rack_needed", "label": "DVR Wall Rack Needed", "type": "boolean", "default": True},
-        {"key": "internet_available", "label": "Internet / Mobile View", "type": "boolean", "default": True},
+        {"key": "premises_type", "label": "Premises Type", "type": "select", "options": ["Residential (House/Villa)", "Retail Shop / Store", "Commercial Office", "Warehouse / Factory", "Apartment Complex"], "default": ""},
+        {"key": "camera_tech", "label": "Technology", "type": "select", "options": ["HD Analog (AHD/TVI)", "IP PoE (Network)", "WiFi / 4G Wireless"], "default": ""},
+        {"key": "storage_hdd", "label": "Storage Capacity", "type": "select", "options": ["500GB (3-7 Days)", "1TB (7-15 Days)", "2TB (15-30 Days)", "4TB (30-60 Days)", "6TB+ Extended"], "default": ""},
+        {"key": "dome_count", "label": "Indoor Dome", "type": "number", "default": ""},
+        {"key": "bullet_count", "label": "Outdoor Bullet", "type": "number", "default": ""},
+        {"key": "camera_count", "label": "Total Cameras", "type": "number", "default": ""},
+        {"key": "cable_meters", "label": "Est. Cable (Meters)", "type": "number", "default": ""},
+        {"key": "rack_needed", "label": "DVR Wall Rack Needed", "type": "boolean", "default": False},
+        {"key": "internet_available", "label": "Internet / Mobile View", "type": "boolean", "default": False},
     ]
     pc_schema = [
         {"key": "purpose", "label": "Usage / Purpose", "type": "select", "options": ["Gaming & Streaming", "Video Editing & Animation", "Coding & AI Development", "Office & Accounting", "CAD & 3D Modeling"], "default": "Gaming & Streaming"},
@@ -434,8 +434,20 @@ class SalesLead(models.Model):
         return self.is_closed_won or self.is_closed_lost
 
     @property
+    def allows_follow_up_reminders(self):
+        """
+        Follow-up reminders apply to active leads and Won leads with pending balance (> 0).
+        Lost leads and fully settled Won leads do not trigger follow-up reminders.
+        """
+        if self.is_closed_lost:
+            return False
+        if self.is_closed_won:
+            return self.balance_amount > Decimal('0.00')
+        return True
+
+    @property
     def is_overdue(self):
-        if self.next_follow_up and not self.is_closed:
+        if self.next_follow_up and self.allows_follow_up_reminders:
             return self.next_follow_up < timezone.now().date()
         return False
 
@@ -447,7 +459,7 @@ class SalesLead(models.Model):
 
     @property
     def is_due_today(self):
-        if self.next_follow_up and not self.is_closed:
+        if self.next_follow_up and self.allows_follow_up_reminders:
             return self.next_follow_up == timezone.now().date()
         return False
 
@@ -639,5 +651,184 @@ class LeadCameraAnglePhoto(models.Model):
         if self.image:
             return self.image.url
         return ''
+
+
+class CRMNotification(models.Model):
+    """In-app and in-browser notification events for Sales CRM."""
+    class EventType(models.TextChoices):
+        DUE_TODAY = 'due_today', 'Follow-up Due Today'
+        OVERDUE = 'overdue', 'Follow-up Overdue'
+        LEAD_ASSIGNED = 'lead_assigned', 'Lead Assigned'
+        TRANSFER_REQUEST = 'transfer_request', 'Lead Transfer Request'
+        TRANSFER_ACCEPTED = 'transfer_accepted', 'Lead Transfer Accepted'
+        WHATSAPP_PENDING_LEAD = 'whatsapp_pending_lead', 'New WhatsApp / Meta Ad Lead'
+        LEAD_NOTE = 'lead_note', 'Lead Note / Mention'
+        STAGE_UPDATED = 'stage_updated', 'Lead Stage Updated'
+
+    recipient = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='crm_notifications',
+        db_index=True,
+    )
+    lead = models.ForeignKey(
+        SalesLead,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='notifications',
+    )
+    actor = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='sent_crm_notifications',
+    )
+    event_type = models.CharField(
+        max_length=32,
+        choices=EventType.choices,
+        default=EventType.LEAD_ASSIGNED,
+        db_index=True,
+    )
+    title = models.CharField(max_length=180)
+    message = models.TextField(blank=True, default='')
+    action_url = models.CharField(max_length=300, blank=True, default='')
+    dedupe_key = models.CharField(max_length=120, blank=True, default='', db_index=True)
+    is_read = models.BooleanField(default=False, db_index=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['recipient', 'is_read', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"[{self.event_type}] -> {self.recipient}: {self.title}"
+
+
+def create_crm_notification(
+    *,
+    recipient,
+    title: str,
+    message: str = '',
+    event_type: str = CRMNotification.EventType.LEAD_ASSIGNED,
+    lead: SalesLead | None = None,
+    actor=None,
+    action_url: str = '',
+    dedupe_key: str = '',
+):
+    """Create a Sales CRM notification for a recipient, respecting optional deduplication."""
+    if not recipient or not getattr(recipient, 'is_active', False):
+        return None
+    if dedupe_key and CRMNotification.objects.filter(recipient=recipient, dedupe_key=dedupe_key).exists():
+        return None
+    resolved_url = (action_url or '').strip()
+    if not resolved_url and lead is not None:
+        resolved_url = reverse('crm_lead_detail', args=[lead.id])
+    return CRMNotification.objects.create(
+        recipient=recipient,
+        lead=lead,
+        actor=actor,
+        event_type=event_type,
+        title=(title or '')[:180],
+        message=message or '',
+        action_url=resolved_url[:300],
+        dedupe_key=(dedupe_key or '')[:120],
+    )
+
+
+def filter_follow_up_eligible_leads(qs, *, won_stage_codes=None, lost_stage_codes=None):
+    """
+    Keep leads eligible for follow-up reminders:
+    - All active (non-won, non-lost) leads, AND
+    - Won leads with pending balance (deal_value > total_paid).
+    Excludes Lost leads and fully-paid Won leads.
+    """
+    from django.db.models.functions import Coalesce
+    won_codes = list(won_stage_codes or ['won'])
+    lost_codes = list(lost_stage_codes or ['lost'])
+    return qs.exclude(stage__in=lost_codes).annotate(
+        _paid_total=Coalesce(models.Sum('payments__amount'), Decimal('0.00'))
+    ).filter(
+        ~models.Q(stage__in=won_codes) | models.Q(deal_value__gt=models.F('_paid_total'))
+    )
+
+
+def sync_due_and_overdue_notifications_for_user(user, company=None) -> int:
+    """
+    Lazily ensure today's Due Today and Overdue CRM notifications exist for `user`
+    (at most once per lead per day via dedupe_key).
+    Includes active leads and Won leads with pending balance (> 0).
+    """
+    if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
+        return 0
+
+    today = timezone.localdate()
+    won_codes = ['won']
+    lost_codes = ['lost']
+    if company is not None:
+        stages = list(CRMPipelineStage.objects.filter(company=company))
+        won_codes = [s.code for s in stages if s.is_won_stage] or ['won']
+        lost_codes = [s.code for s in stages if s.is_lost_stage] or ['lost']
+
+    qs = SalesLead.objects.filter(
+        is_deleted=False,
+        assigned_to=user,
+        next_follow_up__lte=today,
+    )
+    qs = filter_follow_up_eligible_leads(qs, won_stage_codes=won_codes, lost_stage_codes=lost_codes)
+    if company is not None:
+        qs = qs.filter(company=company)
+
+    leads = list(qs.only('id', 'lead_code', 'customer_name', 'title', 'next_follow_up'))
+    if not leads:
+        return 0
+
+    date_tag = today.isoformat()
+    candidate_keys = []
+    for lead in leads:
+        ev = CRMNotification.EventType.DUE_TODAY if lead.next_follow_up == today else CRMNotification.EventType.OVERDUE
+        candidate_keys.append(f"{ev}:{lead.id}:{date_tag}")
+
+    existing_keys = set(
+        CRMNotification.objects.filter(recipient=user, dedupe_key__in=candidate_keys).values_list('dedupe_key', flat=True)
+    )
+
+    to_create = []
+    for lead in leads:
+        is_today = (lead.next_follow_up == today)
+        ev = CRMNotification.EventType.DUE_TODAY if is_today else CRMNotification.EventType.OVERDUE
+        d_key = f"{ev}:{lead.id}:{date_tag}"
+        if d_key in existing_keys:
+            continue
+        cust = lead.customer_name or lead.lead_code
+        if is_today:
+            title = f"Follow-up Due Today: {cust}"
+            msg = f"Lead #{lead.lead_code} ({lead.title}) has a follow-up scheduled for today."
+        else:
+            days_late = (today - lead.next_follow_up).days
+            title = f"Overdue Follow-up ({days_late}d): {cust}"
+            msg = f"Lead #{lead.lead_code} ({lead.title}) follow-up was due on {lead.next_follow_up.strftime('%d %b %Y')}."
+        to_create.append(
+            CRMNotification(
+                recipient=user,
+                lead=lead,
+                event_type=ev,
+                title=title[:180],
+                message=msg,
+                action_url=reverse('crm_lead_detail', args=[lead.id])[:300],
+                dedupe_key=d_key[:120],
+            )
+        )
+
+    if not to_create:
+        return 0
+    CRMNotification.objects.bulk_create(to_create)
+    return len(to_create)
+
+
 
 

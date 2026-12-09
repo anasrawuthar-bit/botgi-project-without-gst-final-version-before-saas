@@ -166,6 +166,8 @@ class ChatMessageModel {
   final ChatMessageTaskCardModel? taskCard;
   final bool isDeleted;
   final bool canDeleteEveryone;
+  final List<String> mentions;
+  final bool isMentioned;
 
   const ChatMessageModel({
     required this.id,
@@ -183,6 +185,8 @@ class ChatMessageModel {
     this.taskCard,
     this.isDeleted = false,
     this.canDeleteEveryone = false,
+    this.mentions = const [],
+    this.isMentioned = false,
   });
 
   bool get isVoice =>
@@ -226,6 +230,8 @@ class ChatMessageModel {
           : null,
       isDeleted: json['is_deleted'] == true,
       canDeleteEveryone: json['can_delete_everyone'] == true,
+      mentions: (json['mentions'] as List? ?? []).map((e) => e.toString()).toList(),
+      isMentioned: json['is_mentioned'] == true,
     );
   }
 }
