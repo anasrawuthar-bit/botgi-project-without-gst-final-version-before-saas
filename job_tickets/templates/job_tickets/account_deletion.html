@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Account Deletion Request - ZynDesk</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background: #f8fafc; color: #1e293b; font-family: system-ui, -apple-system, sans-serif; }
+        .del-card { max-width: 680px; margin: 40px auto; background: #fff; border-radius: 16px; box-shadow: 0 4px 24px rgba(15, 23, 42, 0.06); border: 1px solid #e2e8f0; }
+        h1 { font-size: 1.6rem; font-weight: 800; color: #0f172a; }
+        h2 { font-size: 1.05rem; font-weight: 700; color: #0f172a; margin-top: 1.25rem; }
+    </style>
+</head>
+<body>
+<div class="container px-3">
+    <div class="del-card p-4 p-md-5">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 pb-3 mb-4 border-bottom">
+            <div>
+                <h1 class="mb-1">Account &amp; Data Deletion — ZynDesk</h1>
+                <div class="text-muted small">{{ company.company_name|default:"GI Hostings11 / Corezyn" }}</div>
+            </div>
+            <a href="{% url 'privacy_policy' %}" class="btn btn-sm btn-outline-secondary">Privacy Policy</a>
+        </div>
+
+        {% if submitted %}
+        <div class="alert alert-success">
+            <strong>Request Received:</strong> Your account deletion request for <strong>{{ submitted_username }}</strong> has been logged for administrator review. Your account will be deactivated and personal profile data removed within 7 business days.
+        </div>
+        {% endif %}
+
+        {% if error_message %}
+        <div class="alert alert-danger">{{ error_message }}</div>
+        {% endif %}
+
+        <p class="small text-secondary">
+            ZynDesk accounts are provisioned by your organization administrator. You can submit an account deletion request below or contact your administrator directly.
+        </p>
+
+        <h2>What Data Is Deleted vs. Retained</h2>
+        <ul class="small text-secondary">
+            <li><strong>Deleted:</strong> User login credentials, active mobile session tokens, Firebase push notification tokens, and personal contact info on your staff profile.</li>
+            <li><strong>Retained (Audit/Legal):</strong> Historical invoices, job tickets, and financial/accounting logs created for your organization remain anonymized or attributed for statutory audit compliance.</li>
+        </ul>
+
+        <form method="post" class="mt-4">
+            {% csrf_token %}
+            <div class="mb-3">
+                <label class="form-label small fw-bold">Username or Registered Email *</label>
+                <input type="text" name="username_or_email" class="form-control" placeholder="e.g. john_tech or john@example.com" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label small fw-bold">Reason / Notes (Optional)</label>
+                <textarea name="reason" class="form-control" rows="3" placeholder="Optional details for your administrator..."></textarea>
+            </div>
+            <button type="submit" class="btn btn-danger fw-semibold px-4">Submit Deletion Request</button>
+        </form>
+    </div>
+</div>
+</body>
+</html>

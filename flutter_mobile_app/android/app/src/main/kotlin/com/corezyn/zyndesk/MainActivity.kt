@@ -22,48 +22,10 @@ import java.io.File
 import kotlin.math.max
 
 class MainActivity : FlutterActivity() {
-    private val INSTALLER_CHANNEL = "com.corezyn.zyndesk/app_installer"
     private val DOC_VIEWER_CHANNEL = "com.corezyn.zyndesk/doc_viewer"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, INSTALLER_CHANNEL).setMethodCallHandler { call, result ->
-            if (call.method == "installApk") {
-                val filePath = call.argument<String>("filePath")
-                if (filePath != null) {
-                    try {
-                        val file = File(filePath)
-                        if (!file.exists()) {
-                            result.error("FILE_NOT_FOUND", "APK file does not exist at $filePath", null)
-                            return@setMethodCallHandler
-                        }
-
-                        val intent = Intent(Intent.ACTION_VIEW)
-                        val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                            FileProvider.getUriForFile(
-                                this,
-                                "${applicationContext.packageName}.fileprovider",
-                                file
-                            )
-                        } else {
-                            Uri.fromFile(file)
-                        }
-
-                        intent.setDataAndType(uri, "application/vnd.android.package-archive")
-                        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        startActivity(intent)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.error("INSTALL_ERROR", e.message, null)
-                    }
-                } else {
-                    result.error("INVALID_ARG", "filePath is null", null)
-                }
-            } else {
-                result.notImplemented()
-            }
-        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DOC_VIEWER_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {

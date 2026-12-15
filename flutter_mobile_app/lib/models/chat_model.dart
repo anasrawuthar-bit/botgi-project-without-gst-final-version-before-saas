@@ -56,6 +56,7 @@ class ChatMessageMediaModel {
   final int fileSize;
   final int durationSeconds;
   final String mediaUrl;
+  final String thumbUrl;
   final bool isPurged;
 
   const ChatMessageMediaModel({
@@ -63,8 +64,11 @@ class ChatMessageMediaModel {
     required this.fileSize,
     required this.durationSeconds,
     required this.mediaUrl,
+    this.thumbUrl = '',
     required this.isPurged,
   });
+
+  String get effectiveThumbUrl => thumbUrl.isNotEmpty ? thumbUrl : mediaUrl;
 
   String get fileSizeFormatted {
     if (fileSize <= 0) return '';
@@ -79,6 +83,7 @@ class ChatMessageMediaModel {
       fileSize: json['file_size'] as int? ?? 0,
       durationSeconds: json['duration_seconds'] as int? ?? 0,
       mediaUrl: json['media_url'] as String? ?? '',
+      thumbUrl: json['thumb_url'] as String? ?? '',
       isPurged: json['is_purged'] == true,
     );
   }

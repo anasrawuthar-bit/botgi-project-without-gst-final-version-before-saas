@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +19,7 @@ import '../services/tasks_service.dart';
 import '../utils/app_exceptions.dart';
 import '../widgets/app_error_view.dart';
 import '../widgets/app_snackbar.dart';
+import '../widgets/cached_chat_image.dart';
 import '../widgets/create_task_bottom_sheet.dart';
 import '../widgets/voice_message_player.dart';
 import 'task_detail_screen.dart';
@@ -60,6 +62,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   Timer? _pollingTimer;
 
   AudioRecorder? _audioRecorder;
+  AudioPlayer? _incomingAudioPlayer;
+  int _lastIncomingSoundMs = 0;
   bool _isRecording = false;
   int _recordDurationSeconds = 0;
   Timer? _recordTimer;
@@ -182,6 +186,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     _pollingTimer?.cancel();
     _recordTimer?.cancel();
     _audioRecorder?.dispose();
+    _incomingAudioPlayer?.dispose();
     _textController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -210,7 +215,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
           _messages = msgs;
           _isLoading = false;
         });
-        _scrollToBottom(instant: true);
       }
     } catch (e) {
       if (mounted) {
@@ -275,9 +279,31 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
         if (changed && sync.messages.isNotEmpty) {
           _scrollToBottom();
         }
+        if (changed) {
+          final latest = _messages.isNotEmpty ? _messages.last : null;
+          if (latest != null &&
+              !latest.isMe &&
+              latest.messageType != 'system' &&
+              sync.messages.any((m) => m.id == latest.id)) {
+            _playIncomingMessageSound();
+          }
+        }
       }
     } catch (_) {
       // Ignore background poll errors
+    }
+  }
+
+  Future<void> _playIncomingMessageSound() async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastIncomingSoundMs < 800) return;
+    _lastIncomingSoundMs = nowMs;
+    try {
+      _incomingAudioPlayer ??= AudioPlayer()..setPlayerMode(PlayerMode.lowLatency);
+      await _incomingAudioPlayer!.stop();
+      await _incomingAudioPlayer!.play(AssetSource('audio/zyndesk_notify.wav'));
+    } catch (_) {
+      // Ignore audio focus/platform issues
     }
   }
 
@@ -285,11 +311,11 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         if (instant) {
-          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+          _scrollController.jumpTo(0.0);
         } else {
           _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 250),
+            0.0,
+            duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,
           );
         }
@@ -332,7 +358,12 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   Future<void> _pickAndSendPhoto(ImageSource source) async {
     try {
       final picker = ImagePicker();
-      final picked = await picker.pickImage(source: source, imageQuality: 85);
+      final picked = await picker.pickImage(
+        source: source,
+        imageQuality: 82,
+        maxWidth: 1920,
+        maxHeight: 1920,
+      );
       if (picked == null || !mounted) return;
       await _showPhotoSendPreview(picked.path);
     } catch (e) {
@@ -1041,10 +1072,22 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
               child: InteractiveViewer(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: Image.network(
-                    url,
-                    headers: widget.authService.authHeaders(),
+                  child: CachedChatImage(
+                    imageUrl: url,
+                    httpHeaders: widget.authService.authHeaders(),
                     fit: BoxFit.contain,
+                    placeholder: (context) => const SizedBox(
+                      height: 220,
+                      child: Center(
+                        child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2.5),
+                      ),
+                    ),
+                    errorWidget: (context) => const SizedBox(
+                      height: 220,
+                      child: Center(
+                        child: Icon(Icons.broken_image_rounded, size: 48, color: Colors.white54),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1214,20 +1257,22 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                             )
                           : ListView.builder(
                               controller: _scrollController,
+                              reverse: true,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                                 vertical: 12,
                               ),
                               itemCount: _messages.length,
                               itemBuilder: (context, index) {
-                                final msg = _messages[index];
+                                final msgIndex = _messages.length - 1 - index;
+                                final msg = _messages[msgIndex];
                                 // Date separator: show if first message or day changed
                                 Widget? separator;
-                                if (index == 0) {
+                                if (msgIndex == 0) {
                                   final dt = DateTime.tryParse(msg.createdAtIso)?.toLocal();
                                   separator = _buildDateSeparator(dt != null ? _dateLabelFor(dt) : '');
                                 } else {
-                                  final prev = _messages[index - 1];
+                                  final prev = _messages[msgIndex - 1];
                                   final prevDt = DateTime.tryParse(prev.createdAtIso)?.toLocal();
                                   final curDt = DateTime.tryParse(msg.createdAtIso)?.toLocal();
                                   if (prevDt != null && curDt != null) {
@@ -1238,9 +1283,11 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                                     }
                                   }
                                 }
-                                final bubble = GestureDetector(
-                                  onLongPress: () => _showMessageOptions(msg),
-                                  child: _buildMessageBubble(msg, isGroup),
+                                final bubble = RepaintBoundary(
+                                  child: GestureDetector(
+                                    onLongPress: () => _showMessageOptions(msg),
+                                    child: _buildMessageBubble(msg, isGroup),
+                                  ),
                                 );
                                 if (separator != null) {
                                   return Column(
@@ -1828,34 +1875,33 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                 ),
               ),
             ],
-            InkWell(
-              onTap: () => _showPhotoPreview(media.mediaUrl, fileName: media.fileName),
+            ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  media.mediaUrl,
-                  headers: authHeaders,
-                  height: 165,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    height: 120,
-                    color: Colors.grey.shade300,
-                    child: const Center(
-                      child: Icon(Icons.broken_image_rounded, size: 36, color: Colors.grey),
-                    ),
+              child: CachedChatImage(
+                imageUrl: media.mediaUrl,
+                thumbUrl: media.effectiveThumbUrl,
+                fileSizeBytes: media.fileSize,
+                fileSizeLabel: media.fileSizeFormatted,
+                autoDownload: isMe,
+                httpHeaders: authHeaders,
+                height: 165,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                cacheWidth: 600,
+                onTapImage: () => _showPhotoPreview(media.mediaUrl, fileName: media.fileName),
+                errorWidget: (context) => Container(
+                  height: 120,
+                  color: Colors.grey.shade300,
+                  child: const Center(
+                    child: Icon(Icons.broken_image_rounded, size: 36, color: Colors.grey),
                   ),
-                  loadingBuilder: (context, child, progress) {
-                    if (progress == null) return child;
-                    return Container(
-                      height: 150,
-                      color: Colors.grey.shade200,
-                      child: const Center(
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    );
-                  },
+                ),
+                placeholder: (context) => Container(
+                  height: 165,
+                  color: Colors.grey.shade200,
+                  child: const Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
               ),
             ),

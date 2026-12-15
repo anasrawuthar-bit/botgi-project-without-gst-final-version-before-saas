@@ -695,8 +695,6 @@
                     {% endif %}
                     {% if platform.website %}
                     | <a href="{{ platform.website }}" target="_blank" rel="noopener">{{ platform.website }}</a>
-                    {% else %}
-                    | <a href="https://corezyn.in" target="_blank" rel="noopener">https://corezyn.in</a>
                     {% endif %}
                 </p>
             </div>
@@ -1307,6 +1305,7 @@
                         </div>
 
                         <!-- Official Website / Documentation -->
+                        {% if platform.website %}
                         <div class="p-3 border rounded-3 bg-light d-flex align-items-center justify-content-between gap-3">
                             <div class="d-flex align-items-center gap-3">
                                 <div class="d-flex align-items-center justify-content-center bg-white rounded-circle shadow-sm border flex-shrink-0" style="width:42px;height:42px;">
@@ -1314,13 +1313,14 @@
                                 </div>
                                 <div>
                                     <div class="fw-semibold text-dark">Official Portal</div>
-                                    <div class="small text-muted">{{ platform.website|default:"https://corezyn.in" }}</div>
+                                    <div class="small text-muted">{{ platform.website }}</div>
                                 </div>
                             </div>
-                            <a href="{{ platform.website|default:'https://corezyn.in' }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary px-3">
+                            <a href="{{ platform.website }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary px-3">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> Visit
                             </a>
                         </div>
+                        {% endif %}
                     </div>
                 </div>
                 <div class="modal-footer bg-light py-2 px-4 d-flex justify-content-between align-items-center">

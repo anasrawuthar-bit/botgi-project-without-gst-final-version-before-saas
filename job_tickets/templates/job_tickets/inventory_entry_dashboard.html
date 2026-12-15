@@ -1209,7 +1209,7 @@
                             </h5>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
-                        <form method="post" autocomplete="off">
+                        <form method="post" autocomplete="off" id="edit-grouped-bill-form">
                             <div class="modal-body">
                                 {% csrf_token %}
                                 <input type="hidden" name="inventory_entry_edit_submit" value="{{ entry_type }}">
@@ -1237,12 +1237,13 @@
                                         <label class="form-label">Invoice Date</label>
                                         <input type="date" class="form-control" name="edit_invoice_date" id="edit-invoice-date" required>
                                     </div>
-                                    {% endif %}
+                                    {% else %}
                                     <div class="col-md-4">
                                         <label class="form-label">Linked Job</label>
                                         <input type="text" class="form-control" id="edit-job-code" readonly>
                                     </div>
-                                    <div class="col-md-8">
+                                    {% endif %}
+                                    <div class="{% if entry_type == 'purchase' %}col-md-4{% else %}col-md-8{% endif %}">
                                         <label class="form-label">{{ config.party_label_singular }}</label>
                                         <select class="form-select visually-hidden" name="edit_party_id" id="edit-party-id" required>
                                             <option value="">Select {{ config.party_label_singular }}</option>
@@ -1263,17 +1264,57 @@
                                             Party is fixed for this service-linked sales entry.
                                         </small>
                                     </div>
+                                    {% if entry_type == 'purchase' %}
+                                        <input type="hidden" id="edit-job-code" value="-">
+                                    {% endif %}
+                                </div>
+
+                                <div id="edit-erp-item-insight-strip" class="erp-item-insight-strip mb-2 d-none">
+                                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                                        <div class="d-flex align-items-center gap-3 flex-wrap">
+                                            <div>
+                                                <i class="fas fa-box text-primary me-1"></i>
+                                                <span class="text-muted">Item:</span> <strong id="edit-erp-insight-name" class="text-dark">-</strong>
+                                            </div>
+                                            <div>
+                                                <span class="text-muted">SKU/Barcode:</span> <strong id="edit-erp-insight-sku" class="font-monospace text-secondary">-</strong>
+                                            </div>
+                                            <div>
+                                                <span class="text-muted">Stock:</span> <span id="edit-erp-insight-stock-badge" class="badge bg-secondary-subtle text-dark border font-monospace">0 in stock</span>
+                                            </div>
+                                            <div>
+                                                <span class="text-muted">Cost:</span> <strong id="edit-erp-insight-cost" class="text-dark font-monospace">₹ 0.00</strong>
+                                            </div>
+                                            <div>
+                                                <span class="text-muted">Rate:</span> <strong id="edit-erp-insight-rate" class="text-dark font-monospace">₹ 0.00</strong>
+                                            </div>
+                                            <div id="edit-erp-insight-location-wrap" class="d-none">
+                                                <i class="fas fa-location-dot text-danger me-1"></i>
+                                                <span class="text-muted">Location:</span> <strong id="edit-erp-insight-location" class="text-dark font-monospace">-</strong>
+                                            </div>
+                                            <div id="edit-erp-insight-warranty-wrap" class="d-none">
+                                                <i class="fas fa-shield-halved text-success me-1"></i>
+                                                <span class="text-muted">Warranty:</span> <span id="edit-erp-insight-warranty" class="badge bg-success-subtle text-success border border-success-subtle font-monospace">-</span>
+                                            </div>
+                                            <div id="edit-erp-insight-serial-badge" class="d-none">
+                                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle font-monospace">
+                                                    <i class="fas fa-barcode me-1"></i>Serialized
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
                                 </div>
 
                                 <div class="table-responsive">
                                     <table class="table table-sm table-striped align-middle mb-0 inventory-modal-lines-table">
                                         <thead>
                                             <tr>
-                                                <th style="min-width: 180px;">Product</th>
-                                                <th style="min-width: 150px;">Description</th>
-                                                <th style="width: 90px;">Qty</th>
-                                                <th style="width: 120px;">Rate</th>
-                                                <th style="width: 130px;" class="text-end">Total</th>
+                                                <th style="width: 40px;" class="text-center text-muted">#</th>
+                                                <th style="min-width: 200px;">Product / Barcode</th>
+                                                <th style="min-width: 170px;">Description</th>
+                                                <th style="width: 95px;">Qty</th>
+                                                <th style="width: 120px;">Rate (₹)</th>
+                                                <th style="width: 130px;" class="text-end">Total (₹)</th>
                                                 <th style="width: 50px;" class="text-center">Action</th>
                                             </tr>
                                         </thead>
@@ -1289,6 +1330,7 @@
 
                                 <template id="edit-sale-line-template">
                                     <tr class="edit-sale-line-row">
+                                        <td class="text-center text-muted small edit-line-row-index align-middle">1</td>
                                         <td>
                                             <input type="hidden" name="edit_line_entry_id[]" class="edit-sale-line-entry-id">
                                             <select name="edit_line_product_id[]" class="form-select form-select-sm edit-sale-line-product">
@@ -1298,7 +1340,13 @@
                                                         value="{{ product.id }}"
                                                         data-unit-price="{{ product.unit_price }}"
                                                         data-cost-price="{{ product.cost_price }}"
+                                                        data-stock="{{ product.stock_quantity }}"
+                                                        data-sku="{{ product.sku|default:'' }}"
+                                                        data-bin="{{ product.bin_location|default:'' }}"
                                                         data-description="{{ product.description|default:'' }}"
+                                                        data-has-serial="{{ product.has_serial_tracking|yesno:'true,false' }}"
+                                                        data-vendor-warranty="{{ product.vendor_warranty_months|default:0 }}"
+                                                        data-customer-warranty="{{ product.customer_warranty_months|default:0 }}"
                                                     >
                                                         {{ product.name }} (Stock: {{ product.stock_quantity }})
                                                     </option>
@@ -1365,7 +1413,8 @@
                                         </div>
                                     </div>
                                     <div class="col-lg-12">
-                                        <label class="form-label">Password Confirmation</label>
+                                        <div id="edit-bill-error-alert" class="alert alert-danger py-2 px-3 small d-none mb-2"></div>
+                                        <label class="form-label">Password Confirmation <span class="text-danger">*</span></label>
                                         <input
                                             type="password"
                                             name="edit_password"
@@ -1375,12 +1424,13 @@
                                             autocomplete="current-password"
                                             required
                                         >
+                                        <div id="edit-password-error-feedback" class="invalid-feedback"></div>
                                     </div>
                                 </div>
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                                <button type="submit" class="btn btn-primary">
+                                <button type="submit" class="btn btn-primary" id="edit-bill-submit-btn">
                                     <i class="fas fa-save me-1"></i>Update Bill
                                 </button>
                             </div>
@@ -4998,6 +5048,85 @@ function initInventoryEntryDashboard() {
         const editBillNotesInput = editModal.querySelector('#edit-bill-notes');
         const editBillDiscountInput = editModal.querySelector('#edit-bill-discount-amount');
         const editPasswordInput = editModal.querySelector('#edit-password');
+        const editBillErrorAlert = editModal.querySelector('#edit-bill-error-alert');
+        const editPasswordFeedback = editModal.querySelector('#edit-password-error-feedback');
+        const editSubmitBtn = editModal.querySelector('#edit-bill-submit-btn');
+        const editInsightStrip = editModal.querySelector('#edit-erp-item-insight-strip');
+        const editInsightName = editModal.querySelector('#edit-erp-insight-name');
+        const editInsightSku = editModal.querySelector('#edit-erp-insight-sku');
+        const editInsightStockBadge = editModal.querySelector('#edit-erp-insight-stock-badge');
+        const editInsightCost = editModal.querySelector('#edit-erp-insight-cost');
+        const editInsightRate = editModal.querySelector('#edit-erp-insight-rate');
+        const editInsightLocWrap = editModal.querySelector('#edit-erp-insight-location-wrap');
+        const editInsightLoc = editModal.querySelector('#edit-erp-insight-location');
+        const editInsightWarWrap = editModal.querySelector('#edit-erp-insight-warranty-wrap');
+        const editInsightWar = editModal.querySelector('#edit-erp-insight-warranty');
+        const editInsightSerialBadge = editModal.querySelector('#edit-erp-insight-serial-badge');
+
+        function clearEditErrorState() {
+            if (editBillErrorAlert) {
+                editBillErrorAlert.classList.add('d-none');
+                editBillErrorAlert.textContent = '';
+            }
+            if (editPasswordInput) {
+                editPasswordInput.classList.remove('is-invalid');
+            }
+            if (editPasswordFeedback) {
+                editPasswordFeedback.textContent = '';
+            }
+        }
+
+        function showEditErrorState(msg, isPasswordError) {
+            if (editBillErrorAlert) {
+                editBillErrorAlert.textContent = msg;
+                editBillErrorAlert.classList.remove('d-none');
+            }
+            if (isPasswordError && editPasswordInput) {
+                editPasswordInput.classList.add('is-invalid');
+                if (editPasswordFeedback) editPasswordFeedback.textContent = msg;
+                editPasswordInput.value = '';
+                editPasswordInput.focus();
+            }
+        }
+
+        function updateEditInsightStrip(row) {
+            if (!editInsightStrip || !row) return;
+            const sel = row.querySelector('.edit-sale-line-product');
+            const opt = sel ? sel.options[sel.selectedIndex] : null;
+            if (!opt || !opt.value) {
+                editInsightStrip.classList.add('d-none');
+                return;
+            }
+            editInsightStrip.classList.remove('d-none');
+            if (editInsightName) editInsightName.textContent = opt.textContent.replace(/\s*\(Stock:.*\)$/, '').trim();
+            if (editInsightSku) editInsightSku.textContent = opt.getAttribute('data-sku') || '-';
+            const stk = parseInt(opt.getAttribute('data-stock') || '0', 10) || 0;
+            if (editInsightStockBadge) {
+                editInsightStockBadge.textContent = `${stk} in stock`;
+                editInsightStockBadge.className = stk <= 2
+                    ? 'badge bg-danger-subtle text-danger border border-danger-subtle font-monospace'
+                    : 'badge bg-secondary-subtle text-dark border font-monospace';
+            }
+            if (editInsightCost) editInsightCost.textContent = '₹ ' + (opt.getAttribute('data-cost-price') || '0.00');
+            if (editInsightRate) editInsightRate.textContent = '₹ ' + (opt.getAttribute('data-unit-price') || '0.00');
+            const bin = opt.getAttribute('data-bin') || '';
+            if (editInsightLocWrap && editInsightLoc) {
+                editInsightLocWrap.classList.toggle('d-none', !bin);
+                editInsightLoc.textContent = bin || '-';
+            }
+            const warMonths = parseInt(opt.getAttribute('data-vendor-warranty') || '0', 10) || 0;
+            if (editInsightWarWrap && editInsightWar) {
+                editInsightWarWrap.classList.toggle('d-none', warMonths <= 0);
+                editInsightWar.textContent = `${warMonths}m`;
+            }
+            if (editInsightSerialBadge) {
+                editInsightSerialBadge.classList.toggle('d-none', opt.getAttribute('data-has-serial') !== 'true');
+            }
+        }
+
+        if (editPasswordInput) {
+            editPasswordInput.addEventListener('input', clearEditErrorState);
+        }
         const editBillSubtotalEl = editModal.querySelector('#edit-bill-subtotal');
         const editBillDiscountViewEl = editModal.querySelector('#edit-bill-discount-view');
         const editBillTaxTotalEl = editModal.querySelector('#edit-bill-tax-total');
@@ -5119,8 +5248,11 @@ function initInventoryEntryDashboard() {
                         const desc = (prodId && productsCatalog[prodId]?.description) || opt?.dataset?.description || '';
                         if (desc) descInput.value = desc;
                     }
+                    updateEditInsightStrip(row);
                 });
+                productSelect.addEventListener('focus', () => updateEditInsightStrip(row));
             }
+            row.addEventListener('focusin', () => updateEditInsightStrip(row));
             if (totalInput) {
                 totalInput.addEventListener('input', function () {
                     recalcEditLine(row, 'total');
@@ -5158,6 +5290,12 @@ function initInventoryEntryDashboard() {
             if (!editLinesBody) return;
             editLinesBody.innerHTML = '';
             (lines && lines.length ? lines : [{}]).forEach((line) => addEditLine(line));
+            getEditRows().forEach((r, idx) => {
+                const idxCell = r.querySelector('.edit-line-row-index');
+                if (idxCell) idxCell.textContent = String(idx + 1);
+            });
+            const firstRow = getEditRows()[0];
+            if (firstRow) updateEditInsightStrip(firstRow);
             recalcEditBill();
         }
 
@@ -5176,36 +5314,67 @@ function initInventoryEntryDashboard() {
         }
 
         if (editEntryForm) {
-            editEntryForm.addEventListener('submit', function (event) {
+            editEntryForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                clearEditErrorState();
+
                 if (!editPartyInput.value) {
-                    event.preventDefault();
-                    window.alert('Select a valid {{ config.party_label_singular|lower }} from suggestions.');
+                    showEditErrorState('Select a valid {{ config.party_label_singular|lower }} from suggestions.', false);
                     return;
                 }
                 if (editPasswordInput && !editPasswordInput.value.trim()) {
-                    event.preventDefault();
-                    window.alert('Enter your password to confirm the bill update.');
-                    editPasswordInput.focus();
+                    showEditErrorState('Enter your password to confirm the bill update.', true);
                     return;
                 }
                 if (editPartyInput.dataset.locked === 'true' && lockedPartyId) {
                     editPartyInput.value = lockedPartyId;
                 }
                 if (hasEditInvoiceDuplicateProducts()) {
-                    event.preventDefault();
-                    window.alert('Duplicate product lines are not allowed.');
+                    showEditErrorState('Duplicate product lines are not allowed.', false);
                     return;
                 }
                 if (hasEditInvoiceInvalidRows()) {
-                    event.preventDefault();
-                    window.alert('Complete all product lines before updating.');
+                    showEditErrorState('Complete all product lines before updating.', false);
                     return;
                 }
                 const subtotal = parseNumber(editBillSubtotalEl?.textContent);
                 const discount = Math.max(parseNumber(editBillDiscountInput?.value), 0);
                 if (discount > subtotal + 0.0001) {
-                    event.preventDefault();
-                    window.alert('Bill discount cannot exceed subtotal.');
+                    showEditErrorState('Bill discount cannot exceed subtotal.', false);
+                    return;
+                }
+
+                const origBtnHtml = editSubmitBtn ? editSubmitBtn.innerHTML : '';
+                if (editSubmitBtn) {
+                    editSubmitBtn.disabled = true;
+                    editSubmitBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Updating...';
+                }
+
+                try {
+                    const res = await fetch(window.location.href, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'X-Botgi-Async': '1',
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                        body: new FormData(editEntryForm),
+                    });
+                    const data = await res.json();
+                    if (res.ok && data && data.ok) {
+                        window.location.href = data.reload_url || window.location.href;
+                        return;
+                    }
+                    const msg = (data && data.message) ? data.message : 'Unable to update bill.';
+                    const isPwErr = msg.toLowerCase().includes('password');
+                    showEditErrorState(msg, isPwErr);
+                } catch (_) {
+                    showEditErrorState('Network error while updating bill. Your edits are preserved—please try again.', false);
+                } finally {
+                    if (editSubmitBtn) {
+                        editSubmitBtn.disabled = false;
+                        editSubmitBtn.innerHTML = origBtnHtml;
+                    }
                 }
             });
         }
@@ -5240,6 +5409,7 @@ function initInventoryEntryDashboard() {
             editJobCodeInput.value = payload.job_code || trigger.getAttribute('data-job-code') || '-';
             editBillNotesInput.value = payload.bill_notes || trigger.getAttribute('data-notes') || '';
             editBillDiscountInput.value = payload.bill_discount_amount || '0.00';
+            clearEditErrorState();
             if (editPasswordInput) {
                 editPasswordInput.value = '';
             }

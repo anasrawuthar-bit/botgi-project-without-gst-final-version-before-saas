@@ -1679,6 +1679,40 @@ def danger_zone_restore_vault_api(request):
         return JsonResponse({'ok': False, 'error': f"Failed to restore recovery vault: {str(e)}"}, status=500)
 
 
+def privacy_policy_view(request):
+    """Public privacy policy page for Google Play Store & web users."""
+    company = CompanyProfile.objects.first()
+    return render(request, 'job_tickets/privacy_policy.html', {'company': company})
+
+
+def account_deletion_view(request):
+    """Public account and data deletion request page for Google Play Store compliance."""
+    import logging
+
+    company = CompanyProfile.objects.first()
+    context = {
+        'company': company,
+        'submitted': False,
+        'submitted_username': '',
+        'error_message': '',
+    }
+    if request.method == 'POST':
+        username_or_email = (request.POST.get('username_or_email') or '').strip()
+        reason = (request.POST.get('reason') or '').strip()
+        if not username_or_email:
+            context['error_message'] = 'Please enter your username or registered email address.'
+        else:
+            logger = logging.getLogger(__name__)
+            logger.warning(
+                'Public account deletion request submitted for "%s" (reason: %s)',
+                username_or_email,
+                reason or 'none provided',
+            )
+            context['submitted'] = True
+            context['submitted_username'] = username_or_email
+    return render(request, 'job_tickets/account_deletion.html', context)
+
+
 
 
 

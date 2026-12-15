@@ -482,14 +482,52 @@ html.init-task-view #chatSidebar {
     max-width: min(270px, 75%);
     padding: 0.55rem 0.65rem;
 }
+.chat-photo-wrap {
+    position: relative;
+    width: 100%;
+    height: 165px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #e2e8f0;
+}
 .chat-photo-thumb {
     display: block;
     width: 100%;
-    max-height: 190px;
+    height: 165px;
     object-fit: cover;
     border-radius: 10px;
     cursor: pointer;
-    transition: opacity 0.15s ease;
+    transition: opacity 0.18s ease, filter 0.2s ease;
+}
+.chat-photo-thumb.is-blurred {
+    filter: blur(11px);
+    transform: scale(1.08);
+    cursor: default;
+}
+.chat-photo-dl-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.chat-photo-dl-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(15, 23, 42, 0.78);
+    color: #ffffff;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+}
+.chat-photo-dl-pill:hover {
+    background: rgba(15, 23, 42, 0.92);
 }
 .chat-photo-thumb:hover {
     opacity: 0.92;
@@ -2102,6 +2140,110 @@ function showToast(message, type = 'success', duration = 3500) {
 
 let isUserScrolledUp = false;
 
+const chatPhotoBlobCache = {};
+let lastWebIncomingChimeMs = 0;
+
+function formatChatFileSize(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function isChatPhotoDownloaded(url) {
+    if (!url) return false;
+    if (chatPhotoBlobCache[url]) return true;
+    try {
+        return sessionStorage.getItem('chat_dl_' + url) === '1';
+    } catch (_) {
+        return false;
+    }
+}
+
+async function downloadChatPhotoWithProgress(btn, fullUrl, fileName, expectedBytes) {
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    const labelEl = btn.querySelector('span');
+    const iconEl = btn.querySelector('i');
+    if (iconEl) iconEl.className = 'fa-solid fa-circle-notch fa-spin';
+    if (labelEl) labelEl.textContent = expectedBytes > 0 ? '0% (' + formatChatFileSize(expectedBytes) + ')' : 'Downloading...';
+
+    try {
+        const res = await fetch(fullUrl);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const contentLen = parseInt(res.headers.get('Content-Length') || '0', 10) || expectedBytes || 0;
+
+        let blob;
+        if (res.body && res.body.getReader) {
+            const reader = res.body.getReader();
+            const chunks = [];
+            let received = 0;
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                chunks.push(value);
+                received += value.length;
+                if (labelEl) {
+                    if (contentLen > 0) {
+                        const pct = Math.min(100, Math.round((received / contentLen) * 100));
+                        labelEl.textContent = formatChatFileSize(received) + ' / ' + formatChatFileSize(contentLen) + ' (' + pct + '%)';
+                    } else {
+                        labelEl.textContent = formatChatFileSize(received);
+                    }
+                }
+            }
+            blob = new Blob(chunks);
+        } else {
+            blob = await res.blob();
+        }
+
+        const objUrl = URL.createObjectURL(blob);
+        chatPhotoBlobCache[fullUrl] = objUrl;
+        try { sessionStorage.setItem('chat_dl_' + fullUrl, '1'); } catch (_) {}
+
+        const wrap = btn.closest('.chat-photo-wrap');
+        if (wrap) {
+            const img = wrap.querySelector('img.chat-photo-thumb');
+            const overlay = wrap.querySelector('.chat-photo-dl-overlay');
+            if (img) {
+                img.src = objUrl;
+                img.classList.remove('is-blurred');
+                img.onclick = function (e) {
+                    e.stopPropagation();
+                    openChatMediaPreview(fullUrl, fileName, 'image');
+                };
+            }
+            if (overlay) overlay.remove();
+        }
+    } catch (_) {
+        btn.disabled = false;
+        if (iconEl) iconEl.className = 'fa-solid fa-download';
+        if (labelEl) labelEl.textContent = 'Retry';
+    }
+}
+
+function playIncomingMessageChime() {
+    const now = Date.now();
+    if (now - lastWebIncomingChimeMs < 800) return;
+    lastWebIncomingChimeMs = now;
+    try {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) return;
+        const ctx = new AudioCtor();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(740, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(980, ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.19);
+    } catch (_) {}
+}
+
 function scrollToBottom(smooth = false) {
     const area = document.getElementById('chatMessagesArea');
     if (!area) return;
@@ -2521,21 +2663,29 @@ function loadMessages(forceScroll) {
                 const emptyNotice = document.getElementById('chat-empty-notice');
                 if (emptyNotice) emptyNotice.remove();
 
+                const wasInitialLoad = lastMessageId === 0;
                 let hasNew = false;
                 let triggerChime = false;
+                let triggerIncomingSound = false;
                 data.messages.forEach(msg => {
                     if (msg.id > lastMessageId) {
                         lastMessageId = msg.id;
                         renderMessageBubble(msg, area);
                         hasNew = true;
-                        if (msg.is_mentioned && !msg.is_me) {
-                            triggerChime = true;
+                        if (!wasInitialLoad && !msg.is_me && msg.message_type !== 'system') {
+                            if (msg.is_mentioned) {
+                                triggerChime = true;
+                            } else {
+                                triggerIncomingSound = true;
+                            }
                         }
                     }
                 });
 
                 if (triggerChime) {
                     playMentionChime();
+                } else if (triggerIncomingSound) {
+                    playIncomingMessageChime();
                 }
 
                 if (hasNew) {
@@ -3222,11 +3372,32 @@ function renderMessageBubble(msg, container) {
         const isImg = msg.message_type === 'photo' || /\.(jpg|jpeg|png|gif|webp)$/i.test(fn);
 
         if (isImg && m.media_url) {
-            bodyHtml += `
-                <div class="mt-1">
-                    <img src="${m.media_url}" class="chat-photo-thumb" alt="${escapeHtml(m.file_name) || 'Photo'}" onclick="event.stopPropagation(); openChatMediaPreview('${safeUrl}', '${safeName}', 'image')">
-                </div>
-            `;
+            const thumbSrc = escapeHtml(m.thumb_url || m.media_url);
+            const fullSrc = escapeHtml(m.media_url);
+            const isDownloaded = msg.is_me || isChatPhotoDownloaded(m.media_url);
+            const sizeBytes = Number(m.file_size || 0);
+            const sizeLabel = formatChatFileSize(sizeBytes) || 'Download';
+
+            if (isDownloaded) {
+                const cachedBlobUrl = chatPhotoBlobCache[m.media_url] || fullSrc;
+                bodyHtml += `
+                    <div class="mt-1 chat-photo-wrap">
+                        <img src="${cachedBlobUrl}" loading="lazy" decoding="async" class="chat-photo-thumb" alt="${escapeHtml(m.file_name) || 'Photo'}" onclick="event.stopPropagation(); openChatMediaPreview('${safeUrl}', '${safeName}', 'image')">
+                    </div>
+                `;
+            } else {
+                bodyHtml += `
+                    <div class="mt-1 chat-photo-wrap" data-full-url="${fullSrc}">
+                        <img src="${thumbSrc}" loading="lazy" decoding="async" class="chat-photo-thumb is-blurred" alt="${escapeHtml(m.file_name) || 'Photo'}">
+                        <div class="chat-photo-dl-overlay">
+                            <button type="button" class="chat-photo-dl-pill" onclick="event.stopPropagation(); downloadChatPhotoWithProgress(this, '${safeUrl}', '${safeName}', ${sizeBytes})">
+                                <i class="fa-solid fa-download"></i>
+                                <span>${escapeHtml(sizeLabel)}</span>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }
         } else if (m.media_url) {
             let iconClass = 'fa-solid fa-file-lines text-secondary';
             let previewKind = 'file';

@@ -1,5 +1,8 @@
+import io
 import json
+import os
 import re
+from django.core.files.base import ContentFile
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST, require_GET
@@ -22,6 +25,47 @@ from job_tickets.models import (
     CompanyWorkspace,
 )
 from job_tickets.workspaces import get_current_workspace
+
+
+def _chat_thumb_name(media_name):
+    """Return sibling thumbnail storage path for a chat media file."""
+    if not media_name:
+        return ''
+    root, _ = os.path.splitext(media_name)
+    return f'{root}_thumb.jpg'
+
+
+def _ensure_chat_photo_thumbnail(media_file):
+    """Generate and persist a lightweight JPEG thumbnail (~480px) if missing."""
+    if not media_file or not getattr(media_file, 'name', ''):
+        return ''
+    ext = os.path.splitext(media_file.name)[1].lower()
+    if ext not in ('.jpg', '.jpeg', '.png', '.webp'):
+        return ''
+    thumb_name = _chat_thumb_name(media_file.name)
+    storage = media_file.storage
+    try:
+        if storage.exists(thumb_name):
+            return thumb_name
+        from PIL import Image, ImageOps
+
+        with storage.open(media_file.name, 'rb') as fh:
+            with Image.open(fh) as img:
+                img = ImageOps.exif_transpose(img)
+                if img.mode in ('RGBA', 'LA', 'P'):
+                    bg = Image.new('RGB', img.size, (255, 255, 255))
+                    rgba = img.convert('RGBA')
+                    bg.paste(rgba, mask=rgba.split()[3])
+                    img = bg
+                elif img.mode != 'RGB':
+                    img = img.convert('RGB')
+                img.thumbnail((480, 480), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                img.save(buf, format='JPEG', quality=78, optimize=True, progressive=True)
+                storage.save(thumb_name, ContentFile(buf.getvalue()))
+        return thumb_name
+    except Exception:
+        return ''
 
 
 def _has_channel_access(channel, user):
@@ -138,11 +182,20 @@ def _serialize_message(msg, current_user, member_read_map=None):
     # Media attachments (WhatsApp transient gateway)
     if msg.media_file_name or msg.media_file:
         media_url = msg.media_file.url if (msg.media_file and not msg.is_purged_from_transit) else ''
+        thumb_url = media_url
+        if media_url and msg.message_type == ChatMessage.MSG_PHOTO:
+            thumb_name = _ensure_chat_photo_thumbnail(msg.media_file)
+            if thumb_name:
+                try:
+                    thumb_url = msg.media_file.storage.url(thumb_name)
+                except Exception:
+                    thumb_url = media_url
         data['media'] = {
             'file_name': msg.media_file_name,
             'file_size': msg.media_file_size,
             'duration_seconds': msg.media_duration_seconds,
             'media_url': media_url,
+            'thumb_url': thumb_url,
             'is_purged': msg.is_purged_from_transit,
             'expires_at_iso': msg.media_expires_at.isoformat() if msg.media_expires_at else None,
         }
@@ -433,6 +486,9 @@ def chat_send_message_api(request, channel_id):
         media_duration_seconds=duration_sec,
     )
 
+    if msg.message_type == ChatMessage.MSG_PHOTO and msg.media_file:
+        _ensure_chat_photo_thumbnail(msg.media_file)
+
     if mentioned_users:
         msg.mentions.set(mentioned_users)
 
@@ -528,6 +584,12 @@ def perform_chat_message_delete(msg, user, scope='me'):
 
         if not msg.is_deleted_for_everyone:
             if msg.media_file:
+                try:
+                    thumb_name = _chat_thumb_name(msg.media_file.name)
+                    if thumb_name and msg.media_file.storage.exists(thumb_name):
+                        msg.media_file.storage.delete(thumb_name)
+                except Exception:
+                    pass
                 try:
                     msg.media_file.delete(save=False)
                 except Exception:

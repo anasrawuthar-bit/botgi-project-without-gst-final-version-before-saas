@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_config.dart';
-import '../services/app_update_service.dart';
 import '../services/auth_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/app_exceptions.dart';
@@ -331,21 +330,21 @@ class _LoginScreenState extends State<LoginScreen> {
                                     const SizedBox(height: 16),
                                   ],
 
-                                  AutofillGroup(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        // Username Field
-                                        const Text(
-                                          'Username',
-                                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        TextFormField(
-                                          controller: _usernameController,
-                                          keyboardType: TextInputType.text,
-                                          autofillHints: const [AutofillHints.username],
-                                          textInputAction: TextInputAction.next,
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      // Username Field
+                                      const Text(
+                                        'Username',
+                                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      TextFormField(
+                                        controller: _usernameController,
+                                        keyboardType: TextInputType.text,
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        textInputAction: TextInputAction.next,
                                           onFieldSubmitted: (_) {
                                             FocusScope.of(context).requestFocus(_passwordFocusNode);
                                           },
@@ -378,7 +377,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                           controller: _passwordController,
                                           focusNode: _passwordFocusNode,
                                           obscureText: _obscurePassword,
-                                          autofillHints: const [AutofillHints.password],
+                                          keyboardType: TextInputType.visiblePassword,
+                                          autocorrect: false,
+                                          enableSuggestions: false,
                                           textInputAction: TextInputAction.done,
                                           onFieldSubmitted: (_) => _submit(),
                                           decoration: InputDecoration(
@@ -413,7 +414,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ),
                                       ],
                                     ),
-                                  ),
 
                                   const SizedBox(height: 12),
 
@@ -581,7 +581,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'ZynDesk • Every Service. One Desk • v${AppUpdateService.currentVersionName}',
+                            'ZynDesk • Every Service. One Desk • v${AppConfig.appVersionName}',
                             style: TextStyle(
                               fontSize: 11,
                               color: Colors.grey.shade500,
@@ -654,8 +654,10 @@ class _ServerSettingsSheetState extends State<_ServerSettingsSheet> {
   @override
   void initState() {
     super.initState();
-    // Do NOT pre-fill with any default domain
-    _hostPortController = TextEditingController(text: "");
+    // Pre-fill only if the user previously saved a custom server URL; do NOT pre-fill default domain
+    _hostPortController = TextEditingController(
+      text: AppConfig.customBaseUrl.isNotEmpty ? AppConfig.customBaseUrl : '',
+    );
   }
 
   @override

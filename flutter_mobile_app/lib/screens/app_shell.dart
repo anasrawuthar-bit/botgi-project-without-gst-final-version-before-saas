@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/task_model.dart';
-import '../services/app_update_service.dart';
 import '../services/auth_service.dart';
 import '../services/chat_service.dart';
 import '../services/connectivity_service.dart';
@@ -79,11 +78,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _checkUnreadChat();
       },
     );
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        AppUpdateService.instance.checkForUpdate(silent: true, context: context);
-      }
-    });
   }
 
   void _onConnectivityChanged() {

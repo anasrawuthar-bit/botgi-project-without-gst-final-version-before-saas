@@ -6241,10 +6241,19 @@ def _inventory_entry_dashboard(request, entry_type):
         elif request.POST.get('inventory_entry_edit_submit') == entry_type:
             try:
                 result = _process_inventory_grouped_bill_edit(request, entry_type=entry_type)
-                messages.success(request, result['message'])
+                return _inventory_post_response(
+                    request,
+                    config['url_name'],
+                    True,
+                    result['message'],
+                )
             except ValueError as exc:
-                messages.error(request, str(exc))
-            return redirect(config['url_name'])
+                return _inventory_post_response(
+                    request,
+                    config['url_name'],
+                    False,
+                    str(exc),
+                )
 
             entry_id = request.POST.get('entry_id')
             entry = scope_to_workspace(

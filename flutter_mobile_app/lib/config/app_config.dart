@@ -3,12 +3,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppConfig {
   AppConfig._();
 
+  static const String appVersionName = '1.0.25';
+  static const int appVersionCode = 26;
+
   static const String devMode = 'dev';
   static const String prodMode = 'prod';
   static const String customMode = 'custom';
 
-  static const String prodBaseUrl = 'https://dir.anasrawuthar.in';
-  static const String devBaseUrl = 'https://dir.anasrawuthar.in';
+  static const String prodBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://dir.anasrawuthar.in',
+  );
+  static const String devBaseUrl = String.fromEnvironment(
+    'DEV_BASE_URL',
+    defaultValue: prodBaseUrl,
+  );
 
   static const String _modeKey = 'app_server_mode';
   static const String _customUrlKey = 'app_custom_base_url';
