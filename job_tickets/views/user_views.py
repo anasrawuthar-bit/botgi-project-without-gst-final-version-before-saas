@@ -4,7 +4,42 @@ from .helpers import (
     _summarize_user_agent,
 )
 from ..access_control import ensure_access_groups
+from ..models_crm import (
+    CRMDepartment,
+    CRMDepartmentMember,
+    get_or_create_default_crm_department,
+)
 from ..workspaces import ensure_user_workspace_membership
+
+
+def _sync_user_crm_departments(user, company, post_data, is_settings_enabled=False):
+    """Sync CRMDepartmentMember assignments from Team form checkboxes."""
+    if not company:
+        return
+    depts = list(CRMDepartment.objects.filter(company=company, is_active=True))
+    selected_ids = set()
+    role = CRMDepartmentMember.ROLE_LEADER if is_settings_enabled else CRMDepartmentMember.ROLE_MEMBER
+    for dept in depts:
+        if post_data.get(f'crm_dept_{dept.id}'):
+            selected_ids.add(dept.id)
+            CRMDepartmentMember.objects.update_or_create(
+                department=dept,
+                user=user,
+                defaults={'role': role},
+            )
+    CRMDepartmentMember.objects.filter(
+        user=user,
+        department__company=company,
+    ).exclude(department_id__in=selected_ids).delete()
+
+
+def _has_selected_crm_department(company, post_data):
+    if not company:
+        return True
+    depts = list(CRMDepartment.objects.filter(company=company, is_active=True))
+    if not depts:
+        return True
+    return any(bool(post_data.get(f'crm_dept_{d.id}')) for d in depts)
 
 
 @login_required
@@ -17,6 +52,11 @@ def staff_technicians(request):
     # Ensure groups exist
     technicians_group, _ = Group.objects.get_or_create(name='Technicians')
     staff_group, _ = Group.objects.get_or_create(name='Staff')
+    company = CompanyProfile.get_profile()
+    get_or_create_default_crm_department(company)
+    crm_departments = list(
+        CRMDepartment.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    )
     current_workspace = getattr(request, 'current_workspace', None)
     tech_form = TechnicianCreationForm(request.POST or None)
     access_keys = {option['key'] for option in ACCESS_OPTIONS}
@@ -50,11 +90,16 @@ def staff_technicians(request):
                         user.save(update_fields=['is_staff'])
                         messages.success(request, 'Technician created successfully.')
                     else:
+                        if 'crm' in selected_access_keys and not _has_selected_crm_department(company, request.POST):
+                            user.delete()
+                            messages.error(request, 'Please select at least one CRM Department when Sales CRM Pipeline is enabled.')
+                            return redirect('staff_technicians')
                         user.groups.add(staff_group)
                         user.groups.remove(technicians_group)
                         user.is_staff = True
                         user.save(update_fields=['is_staff'])
                         apply_staff_access(user, selected_access_keys)
+                        _sync_user_crm_departments(user, company, request.POST, is_settings_enabled=('crm_settings' in selected_access_keys))
                         ensure_user_workspace_membership(user, current_workspace, 'staff')
                         messages.success(request, 'Staff member created successfully.')
                     return redirect('staff_technicians')
@@ -127,6 +172,18 @@ def staff_technicians(request):
         managed_user.staff_access_keys = {
             key for key in access_keys if managed_access.get(key)
         }
+        dept_role_map = {
+            m.department_id: m.role
+            for m in CRMDepartmentMember.objects.filter(user=managed_user, department__company=company)
+        }
+        managed_user.crm_dept_rows = [
+            {
+                'dept': dept,
+                'selected': dept.id in dept_role_map,
+                'role': dept_role_map.get(dept.id, CRMDepartmentMember.ROLE_MEMBER),
+            }
+            for dept in crm_departments
+        ]
         managed_user.latest_session_device = _summarize_user_agent(getattr(managed_user, 'latest_session_user_agent', ''))
 
     context = {
@@ -135,6 +192,7 @@ def staff_technicians(request):
         'staff_access_options': staff_access_options,
         'staff_report_access_options': staff_report_access_options,
         'staff_crm_access_options': staff_crm_access_options,
+        'crm_departments': crm_departments,
         'selected_access_keys': selected_access_keys,
     }
     return render(request, 'job_tickets/staff_technicians.html', context)
@@ -177,6 +235,11 @@ def edit_user(request, user_id):
     selected_access_keys = parse_access_keys(request.POST)
     technicians_group, _ = Group.objects.get_or_create(name='Technicians')
     staff_group, _ = Group.objects.get_or_create(name='Staff')
+    company = CompanyProfile.get_profile()
+    get_or_create_default_crm_department(company)
+    crm_departments = list(
+        CRMDepartment.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    )
     current_workspace = getattr(request, 'current_workspace', None)
     
     if new_role == 'staff':
@@ -196,7 +259,12 @@ def edit_user(request, user_id):
                 user.technician_profile.save(update_fields=['unique_id', 'workspace'])
             else:
                 user.technician_profile.save(update_fields=['unique_id'])
+        company_obj = CompanyProfile.get_profile()
+        if 'crm' in selected_access_keys and not _has_selected_crm_department(company_obj, request.POST):
+            messages.error(request, 'Please select at least one CRM Department when Sales CRM Pipeline is enabled.')
+            return redirect('staff_technicians')
         apply_staff_access(user, selected_access_keys)
+        _sync_user_crm_departments(user, company_obj, request.POST, is_settings_enabled=('crm_settings' in selected_access_keys))
         ensure_user_workspace_membership(user, current_workspace, 'staff')
     else:  # technician
         if user.id == request.user.id:
@@ -218,6 +286,7 @@ def edit_user(request, user_id):
         user.groups.add(technicians_group)
         user.is_staff = False
         clear_staff_access(user)
+        CRMDepartmentMember.objects.filter(user=user).delete()
     
     user.save()
     

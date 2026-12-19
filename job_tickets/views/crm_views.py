@@ -17,10 +17,17 @@ from job_tickets.models import (
     LeadActivityLog,
     LeadStickyNote,
     LeadCameraAnglePhoto,
+    CRMDepartment,
+    CRMDepartmentMember,
     CRMLeadCategory,
     CRMPipelineStage,
+    get_or_create_default_crm_department,
+    get_user_crm_departments,
+    user_is_crm_dept_leader,
     get_or_create_default_crm_categories,
     get_or_create_default_crm_stages,
+    get_builtin_crm_category_templates,
+    seed_department_categories,
     Client,
     CompanyProfile,
     CompanyWorkspace,
@@ -42,6 +49,34 @@ def _staff_check(request):
     if request.user.is_superuser:
         return True
     return request.user.is_staff and user_has_staff_access(request.user, "crm")
+
+
+def _resolve_crm_department(request, company):
+    """Resolve active CRMDepartment for the user from query/POST/session."""
+    user_depts = get_user_crm_departments(request.user, company)
+    if not user_depts:
+        default_dept = get_or_create_default_crm_department(company)
+        user_depts = [default_dept]
+
+    raw_dept = (
+        request.POST.get('dept')
+        or request.GET.get('dept')
+        or str(request.session.get('crm_active_dept_id') or '')
+    ).strip()
+
+    selected_dept = None
+    if raw_dept.isdigit():
+        dept_id = int(raw_dept)
+        selected_dept = next((d for d in user_depts if d.id == dept_id), None)
+    elif raw_dept:
+        selected_dept = next((d for d in user_depts if d.code == raw_dept), None)
+
+    if selected_dept is None:
+        selected_dept = user_depts[0]
+
+    request.session['crm_active_dept_id'] = selected_dept.id
+    is_leader = user_is_crm_dept_leader(request.user, selected_dept)
+    return selected_dept, user_depts, is_leader
 
 
 @login_required
@@ -141,9 +176,21 @@ def crm_reports_view(request):
         end_date = today
         period_label = f"This Month ({start_date.strftime('%b %Y')})"
 
-    # Stages & categories
-    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
-    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    # Stages & categories (deduplicated across active departments)
+    all_stages = list(CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id'))
+    seen_stg = set()
+    stages_qs = []
+    for s in all_stages:
+        if s.code not in seen_stg:
+            seen_stg.add(s.code)
+            stages_qs.append(s)
+    all_cats = list(CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id'))
+    seen_cat = set()
+    categories_qs = []
+    for c in all_cats:
+        if c.code not in seen_cat:
+            seen_cat.add(c.code)
+            categories_qs.append(c)
     won_stage_codes = [s.code for s in stages_qs if s.is_won_stage] or ['won']
     lost_stage_codes = [s.code for s in stages_qs if s.is_lost_stage] or ['lost']
     closed_stage_codes = won_stage_codes + lost_stage_codes
@@ -416,17 +463,26 @@ def crm_pipeline_view(request):
 
     company = CompanyProfile.get_profile()
     today = timezone.now().date()
+    selected_dept, user_departments, is_dept_leader = _resolve_crm_department(request, company)
 
-    # Load dynamic categories and stages (auto-seed if empty)
-    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    # Load dynamic categories and stages scoped to active department (auto-seed if empty)
+    categories_qs = CRMLeadCategory.objects.filter(
+        company=company, department=selected_dept, is_active=True
+    ).order_by('display_order', 'id')
     if not categories_qs.exists():
-        get_or_create_default_crm_categories(company)
-        categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+        get_or_create_default_crm_categories(company, department=selected_dept)
+        categories_qs = CRMLeadCategory.objects.filter(
+            company=company, department=selected_dept, is_active=True
+        ).order_by('display_order', 'id')
 
-    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    stages_qs = CRMPipelineStage.objects.filter(
+        company=company, department=selected_dept, is_active=True
+    ).order_by('display_order', 'id')
     if not stages_qs.exists():
-        get_or_create_default_crm_stages(company)
-        stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+        get_or_create_default_crm_stages(company, department=selected_dept)
+        stages_qs = CRMPipelineStage.objects.filter(
+            company=company, department=selected_dept, is_active=True
+        ).order_by('display_order', 'id')
 
     closed_stages = [s.code for s in stages_qs if (s.is_won_stage or s.is_lost_stage)]
     if not closed_stages:
@@ -447,18 +503,22 @@ def crm_pipeline_view(request):
     search_q = request.GET.get('q', '').strip()
     view_mode = request.GET.get('view_mode', 'board').strip()
 
-    leads_qs = SalesLead.objects.filter(company=company, is_deleted=False).select_related('client', 'assigned_to', 'created_by', 'transfer_to', 'transfer_requested_by').prefetch_related('payments')
-    deleted_leads_count = SalesLead.objects.filter(company=company, is_deleted=True).count()
+    leads_qs = SalesLead.objects.filter(
+        company=company, department=selected_dept, is_deleted=False
+    ).select_related('client', 'assigned_to', 'created_by', 'transfer_to', 'transfer_requested_by', 'department').prefetch_related('payments')
+    deleted_leads_count = SalesLead.objects.filter(company=company, department=selected_dept, is_deleted=True).count()
 
-    # Only list staff users who actually have active leads assigned
+    # Only list staff users who actually have active leads assigned in this department
     all_staff_members = list(User.objects.filter(
         assigned_sales_leads__company=company,
+        assigned_sales_leads__department=selected_dept,
         assigned_sales_leads__is_deleted=False,
     ).distinct().order_by('first_name', 'username'))
 
     # Pending transfer count for current logged-in user
     pending_transfers_count = SalesLead.objects.filter(
         company=company,
+        department=selected_dept,
         is_deleted=False,
         transfer_to=request.user,
         transfer_status='pending'
@@ -602,6 +662,10 @@ def crm_pipeline_view(request):
         'selected_staff': selected_staff,
         'all_staff_members': all_staff_members,
         'can_view_all_leads': can_view_all_leads,
+        'selected_dept': selected_dept,
+        'user_departments': user_departments,
+        'is_dept_leader': is_dept_leader,
+        'can_open_crm_settings': bool(request.user.is_superuser or is_dept_leader),
         'pending_transfers_count': pending_transfers_count,
         'selected_category': selected_category,
         'selected_stage': selected_stage,
@@ -636,8 +700,13 @@ def crm_lead_create_view(request):
         return HttpResponseForbidden("Access denied.")
 
     company = CompanyProfile.get_profile()
-    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
-    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    selected_dept, _, _ = _resolve_crm_department(request, company)
+    categories_qs = CRMLeadCategory.objects.filter(
+        company=company, department=selected_dept, is_active=True
+    ).order_by('display_order', 'id')
+    stages_qs = CRMPipelineStage.objects.filter(
+        company=company, department=selected_dept, is_active=True
+    ).order_by('display_order', 'id')
 
     if request.method == 'POST':
         category = request.POST.get('category', '').strip()
@@ -799,6 +868,7 @@ def crm_lead_create_view(request):
 
         lead = SalesLead.objects.create(
             company=company,
+            department=selected_dept,
             title=title,
             category=category,
             client=client,
@@ -924,10 +994,11 @@ def crm_lead_detail_view(request, lead_id):
             customer_phone=lead.customer_phone
         ).exclude(id=lead.id).order_by('-created_at')[:6]
 
-    stages_qs = CRMPipelineStage.objects.filter(company=lead.company, is_active=True).order_by('display_order', 'id')
+    lead_dept = lead.department or get_or_create_default_crm_department(lead.company)
+    stages_qs = CRMPipelineStage.objects.filter(company=lead.company, department=lead_dept, is_active=True).order_by('display_order', 'id')
     if not stages_qs.exists():
-        get_or_create_default_crm_stages(lead.company)
-        stages_qs = CRMPipelineStage.objects.filter(company=lead.company, is_active=True).order_by('display_order', 'id')
+        get_or_create_default_crm_stages(lead.company, department=lead_dept)
+        stages_qs = CRMPipelineStage.objects.filter(company=lead.company, department=lead_dept, is_active=True).order_by('display_order', 'id')
 
     sticky_notes = list(lead.sticky_notes.select_related('created_by').order_by('-is_pinned', '-updated_at', '-id'))
     payments = list(lead.payments.select_related('created_by', 'financial_account').order_by('-payment_date', '-id'))
@@ -936,7 +1007,7 @@ def crm_lead_detail_view(request, lead_id):
 
     # Format requirements_data with schema labels if available
     specs_display = []
-    cat_obj = CRMLeadCategory.objects.filter(company=lead.company, code=lead.category).first() if lead.category else None
+    cat_obj = CRMLeadCategory.objects.filter(company=lead.company, department=lead_dept, code=lead.category).first() if lead.category else None
     schema_map = {f['key']: f for f in (cat_obj.fields_schema if cat_obj and cat_obj.fields_schema else [])}
 
     if lead.requirements_data and isinstance(lead.requirements_data, dict):
@@ -995,8 +1066,9 @@ def crm_lead_update_view(request, lead_id):
         messages.error(request, "Permission denied. You can only edit leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
     company = lead.company
-    categories_qs = CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
-    stages_qs = CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    lead_dept = lead.department or get_or_create_default_crm_department(company)
+    categories_qs = CRMLeadCategory.objects.filter(company=company, department=lead_dept, is_active=True).order_by('display_order', 'id')
+    stages_qs = CRMPipelineStage.objects.filter(company=company, department=lead_dept, is_active=True).order_by('display_order', 'id')
 
     if request.method == 'POST':
         lead.title = request.POST.get('title', lead.title).strip()
@@ -1216,7 +1288,8 @@ def crm_lead_stage_update_api(request, lead_id):
 
     new_stage = request.POST.get('stage', '').strip()
 
-    valid_stages = {s.code: s.name for s in CRMPipelineStage.objects.filter(company=lead.company, is_active=True)}
+    lead_dept = lead.department or get_or_create_default_crm_department(lead.company)
+    valid_stages = {s.code: s.name for s in CRMPipelineStage.objects.filter(company=lead.company, department=lead_dept, is_active=True)}
     if not valid_stages:
         valid_stages = dict(SalesLead.Stage.choices)
 
@@ -1874,37 +1947,85 @@ def crm_lead_permanent_delete_view(request, lead_id):
 @login_required
 def crm_settings_view(request):
     """
-    Executive CRM Configuration Center:
+    Executive CRM Configuration Center (Department-scoped):
     - Tab 1: Product Categories Management
     - Tab 2: Sales Pipeline Stages Management
+    - Tab 3: Departments Management (Superuser)
     """
-    if not _staff_check(request) or not user_has_staff_access(request.user, "crm_settings"):
-        return HttpResponseForbidden("Access denied. CRM Settings permission required.")
+    if not _staff_check(request):
+        return HttpResponseForbidden("Access denied. Staff privilege required.")
 
     company = CompanyProfile.get_profile()
-    get_or_create_default_crm_categories(company)
-    get_or_create_default_crm_stages(company)
+    selected_dept, user_departments, is_dept_leader = _resolve_crm_department(request, company)
+    leader_depts = [d for d in user_departments if user_is_crm_dept_leader(request.user, d)]
+    if not leader_depts and not request.user.is_superuser:
+        return HttpResponseForbidden("Access denied. Department Leader permission required.")
+
+    if not is_dept_leader and leader_depts:
+        selected_dept = leader_depts[0]
+        request.session['crm_active_dept_id'] = selected_dept.id
+        is_dept_leader = True
+
+    get_or_create_default_crm_categories(company, department=selected_dept)
+    get_or_create_default_crm_stages(company, department=selected_dept)
 
     active_tab = request.GET.get('tab', 'categories').strip()
+    if not request.user.is_superuser and active_tab in ('categories', 'departments', ''):
+        active_tab = 'stages'
 
-    categories = list(CRMLeadCategory.objects.filter(company=company).order_by('display_order', 'id'))
-    stages = list(CRMPipelineStage.objects.filter(company=company).order_by('display_order', 'id'))
+    if request.user.is_superuser:
+        categories = list(
+            CRMLeadCategory.objects.filter(company=company, department__isnull=False)
+            .select_related('department')
+            .order_by('department__display_order', 'display_order', 'id')
+        )
+        deleted_leads = list(
+            SalesLead.objects.filter(company=company, is_deleted=True)
+            .select_related('deleted_by', 'client', 'department')
+            .order_by('-deleted_at', '-id')
+        )
+    else:
+        categories = list(
+            CRMLeadCategory.objects.filter(company=company, department__in=leader_depts)
+            .select_related('department')
+            .order_by('department__display_order', 'display_order', 'id')
+        )
+        deleted_leads = list(
+            SalesLead.objects.filter(company=company, department__in=leader_depts, is_deleted=True)
+            .select_related('deleted_by', 'client', 'department')
+            .order_by('-deleted_at', '-id')
+        )
+
+    stages = list(CRMPipelineStage.objects.filter(company=company, department=selected_dept).order_by('display_order', 'id'))
 
     for cat in categories:
-        cat.lead_count = SalesLead.objects.filter(company=company, category=cat.code, is_deleted=False).count()
+        cat.lead_count = SalesLead.objects.filter(company=company, department=cat.department, category=cat.code, is_deleted=False).count()
 
     for stg in stages:
-        stg.lead_count = SalesLead.objects.filter(company=company, stage=stg.code, is_deleted=False).count()
+        stg.lead_count = SalesLead.objects.filter(company=company, department=selected_dept, stage=stg.code, is_deleted=False).count()
 
-    deleted_leads = list(
-        SalesLead.objects.filter(company=company, is_deleted=True)
-        .select_related('deleted_by', 'client')
-        .order_by('-deleted_at', '-id')
-    )
+    departments_list = []
+    if request.user.is_superuser:
+        all_depts = CRMDepartment.objects.filter(company=company).prefetch_related('memberships__user').order_by('display_order', 'id')
+        for d in all_depts:
+            memberships = list(d.memberships.all())
+            d.member_count = len(memberships)
+            d.leader_names = [m.user.get_full_name() or m.user.username for m in memberships if m.role == CRMDepartmentMember.ROLE_LEADER]
+            d.stage_count = CRMPipelineStage.objects.filter(company=company, department=d, is_active=True).count()
+            dept_cats = list(CRMLeadCategory.objects.filter(company=company, department=d, is_active=True).order_by('display_order', 'id'))
+            d.category_count = len(dept_cats)
+            d.category_codes_csv = ','.join(c.code for c in dept_cats)
+            d.category_names = [c.name for c in dept_cats]
+            d.lead_count = SalesLead.objects.filter(company=company, department=d, is_deleted=False).count()
+            departments_list.append(d)
 
     context = {
         'company': company,
         'active_tab': active_tab,
+        'selected_dept': selected_dept,
+        'leader_departments': leader_depts if not request.user.is_superuser else user_departments,
+        'departments_list': departments_list,
+        'builtin_category_templates': get_builtin_crm_category_templates(),
         'categories': categories,
         'categories_fields_json': json.dumps({cat.id: cat.fields_schema or [] for cat in categories}),
         'stages': stages,
@@ -1916,9 +2037,9 @@ def crm_settings_view(request):
 @login_required
 @require_POST
 def crm_category_fields_save_api(request, category_id):
-    """Save custom specification fields schema for a CRM category."""
-    if not _staff_check(request):
-        return JsonResponse({'error': 'Unauthorized'}, status=403)
+    """Save custom specification fields schema for a CRM category (Superuser only)."""
+    if not request.user.is_authenticated or not request.user.is_superuser:
+        return JsonResponse({'error': 'Superuser permission required'}, status=403)
 
     cat = get_object_or_404(CRMLeadCategory, id=category_id)
 
@@ -1956,11 +2077,13 @@ def crm_category_fields_save_api(request, category_id):
 @login_required
 @require_POST
 def crm_category_save_view(request):
-    """Create or update a CRM Product / Service Category."""
-    if not _staff_check(request):
-        return HttpResponseForbidden("Access denied.")
+    """Create or update a CRM Product / Service Category (Superuser only)."""
+    if not request.user.is_authenticated or not request.user.is_superuser:
+        return HttpResponseForbidden("Access denied. Superuser privilege required.")
 
     company = CompanyProfile.get_profile()
+    selected_dept, _, _ = _resolve_crm_department(request, company)
+
     category_id = request.POST.get('category_id', '').strip()
     name = request.POST.get('name', '').strip()
     code = request.POST.get('code', '').strip().lower().replace(' ', '_')
@@ -1970,7 +2093,7 @@ def crm_category_save_view(request):
 
     if not name:
         messages.error(request, "Category name is required.")
-        return redirect('/staff/crm/settings/?tab=categories')
+        return redirect(f'/staff/crm/settings/?tab=categories&dept={selected_dept.id}')
 
     try:
         order = int(order_val)
@@ -1982,6 +2105,8 @@ def crm_category_save_view(request):
 
     if category_id and category_id.isdigit():
         cat = get_object_or_404(CRMLeadCategory, id=int(category_id), company=company)
+        if not user_is_crm_dept_leader(request.user, cat.department):
+            return HttpResponseForbidden("Access denied.")
         cat.name = name
         cat.color = color
         cat.display_order = order
@@ -1989,36 +2114,58 @@ def crm_category_save_view(request):
         cat.save()
         messages.success(request, f"Category '{name}' updated successfully.")
     else:
+        target_dept = selected_dept
+        auto_create_dept = request.POST.get('auto_create_dept') == '1'
+        if auto_create_dept and request.user.is_superuser:
+            dept_base_code = code or slugify(name).replace('-', '_') or 'dept'
+            dept_code = dept_base_code
+            d_counter = 1
+            while CRMDepartment.objects.filter(company=company, code=dept_code).exists():
+                dept_code = f"{dept_base_code}_{d_counter}"
+                d_counter += 1
+            target_dept = CRMDepartment.objects.create(
+                company=company,
+                name=name,
+                code=dept_code,
+                color=color,
+                display_order=order,
+                is_active=is_active,
+            )
+            get_or_create_default_crm_stages(company, department=target_dept)
+
         base_code = code
         counter = 1
-        while CRMLeadCategory.objects.filter(company=company, code=code).exists():
+        while CRMLeadCategory.objects.filter(company=company, department=target_dept, code=code).exists():
             code = f"{base_code}_{counter}"
             counter += 1
 
+        tpl_match = next((t for t in get_builtin_crm_category_templates() if t['code'] == code or t['name'].lower() == name.lower()), None)
         CRMLeadCategory.objects.create(
             company=company,
+            department=target_dept,
             name=name,
             code=code,
             color=color,
             display_order=order,
             is_active=is_active,
+            fields_schema=tpl_match['fields_schema'] if tpl_match else [],
         )
         messages.success(request, f"Category '{name}' created successfully.")
 
-    return redirect('/staff/crm/settings/?tab=categories')
+    return redirect(f'/staff/crm/settings/?tab=categories&dept={selected_dept.id}')
 
 
 @login_required
 @require_POST
 def crm_category_delete_view(request, category_id):
-    """Delete a category if unused, or deactivate it if leads exist."""
-    if not _staff_check(request):
-        return HttpResponseForbidden("Access denied.")
+    """Delete a category if unused, or deactivate it if leads exist (Superuser only)."""
+    if not request.user.is_authenticated or not request.user.is_superuser:
+        return HttpResponseForbidden("Access denied. Superuser privilege required.")
 
     company = CompanyProfile.get_profile()
     cat = get_object_or_404(CRMLeadCategory, id=category_id, company=company)
 
-    lead_count = SalesLead.objects.filter(company=company, category=cat.code).count()
+    lead_count = SalesLead.objects.filter(company=company, department=cat.department, category=cat.code).count()
     if lead_count > 0:
         cat.is_active = False
         cat.save()
@@ -2027,7 +2174,8 @@ def crm_category_delete_view(request, category_id):
         cat.delete()
         messages.success(request, f"Category '{cat.name}' deleted successfully.")
 
-    return redirect('/staff/crm/settings/?tab=categories')
+    dept_q = f"&dept={cat.department_id}" if cat.department_id else ""
+    return redirect(f'/staff/crm/settings/?tab=categories{dept_q}')
 
 
 @login_required
@@ -2038,6 +2186,13 @@ def crm_stage_save_view(request):
         return HttpResponseForbidden("Access denied.")
 
     company = CompanyProfile.get_profile()
+    selected_dept, _, is_leader = _resolve_crm_department(request, company)
+    explicit_dept = (request.POST.get('dept') or '').strip()
+    if explicit_dept.isdigit() and int(explicit_dept) != selected_dept.id:
+        return HttpResponseForbidden("Access denied. You do not belong to this department.")
+    if not is_leader:
+        return HttpResponseForbidden("Access denied. Department Leader permission required.")
+
     stage_id = request.POST.get('stage_id', '').strip()
     name = request.POST.get('name', '').strip()
     code = request.POST.get('code', '').strip().lower().replace(' ', '_')
@@ -2048,7 +2203,7 @@ def crm_stage_save_view(request):
 
     if not name:
         messages.error(request, "Stage name is required.")
-        return redirect('/staff/crm/settings/?tab=stages')
+        return redirect(f'/staff/crm/settings/?tab=stages&dept={selected_dept.id}')
 
     try:
         order = int(order_val)
@@ -2063,10 +2218,12 @@ def crm_stage_save_view(request):
 
     if stage_id and stage_id.isdigit():
         stg = get_object_or_404(CRMPipelineStage, id=int(stage_id), company=company)
-        lead_count = SalesLead.objects.filter(company=company, stage=stg.code).count()
+        if not user_is_crm_dept_leader(request.user, stg.department):
+            return HttpResponseForbidden("Access denied.")
+        lead_count = SalesLead.objects.filter(company=company, department=stg.department, stage=stg.code).count()
         if lead_count > 0:
             messages.error(request, f"Stage '{stg.name}' cannot be edited because it is currently assigned to {lead_count} lead(s). Modifying stages in use is locked.")
-            return redirect('/staff/crm/settings/?tab=stages')
+            return redirect(f'/staff/crm/settings/?tab=stages&dept={selected_dept.id}')
 
         if stg.is_won_stage or stg.is_lost_stage:
             is_won = stg.is_won_stage
@@ -2084,12 +2241,13 @@ def crm_stage_save_view(request):
     else:
         base_code = code
         counter = 1
-        while CRMPipelineStage.objects.filter(company=company, code=code).exists():
+        while CRMPipelineStage.objects.filter(company=company, department=selected_dept, code=code).exists():
             code = f"{base_code}_{counter}"
             counter += 1
 
         CRMPipelineStage.objects.create(
             company=company,
+            department=selected_dept,
             name=name,
             code=code,
             color=color,
@@ -2100,7 +2258,7 @@ def crm_stage_save_view(request):
         )
         messages.success(request, f"Pipeline Stage '{name}' created successfully.")
 
-    return redirect('/staff/crm/settings/?tab=stages')
+    return redirect(f'/staff/crm/settings/?tab=stages&dept={selected_dept.id}')
 
 
 @login_required
@@ -2112,19 +2270,22 @@ def crm_stage_delete_view(request, stage_id):
 
     company = CompanyProfile.get_profile()
     stg = get_object_or_404(CRMPipelineStage, id=stage_id, company=company)
+    if not user_is_crm_dept_leader(request.user, stg.department):
+        return HttpResponseForbidden("Access denied. Department Leader permission required.")
 
+    dept_q = f"&dept={stg.department_id}" if stg.department_id else ""
     if stg.is_won_stage or stg.is_lost_stage:
         messages.error(request, f"Stage '{stg.name}' is a permanent deal closure status and cannot be deleted.")
-        return redirect('/staff/crm/settings/?tab=stages')
+        return redirect(f'/staff/crm/settings/?tab=stages{dept_q}')
 
-    lead_count = SalesLead.objects.filter(company=company, stage=stg.code).count()
+    lead_count = SalesLead.objects.filter(company=company, department=stg.department, stage=stg.code).count()
     if lead_count > 0:
         messages.error(request, f"Stage '{stg.name}' cannot be deleted because it is currently assigned to {lead_count} lead(s). Please move or reassign those leads before deleting this stage.")
     else:
         stg.delete()
         messages.success(request, f"Stage '{stg.name}' deleted successfully.")
 
-    return redirect('/staff/crm/settings/?tab=stages')
+    return redirect(f'/staff/crm/settings/?tab=stages{dept_q}')
 
 
 @login_required
@@ -2135,7 +2296,10 @@ def crm_stage_reorder_view(request, stage_id, direction):
 
     company = CompanyProfile.get_profile()
     stg = get_object_or_404(CRMPipelineStage, id=stage_id, company=company)
-    stages = list(CRMPipelineStage.objects.filter(company=company).order_by('display_order', 'id'))
+    if not user_is_crm_dept_leader(request.user, stg.department):
+        return HttpResponseForbidden("Access denied.")
+
+    stages = list(CRMPipelineStage.objects.filter(company=company, department=stg.department).order_by('display_order', 'id'))
 
     idx = None
     for i, s in enumerate(stages):
@@ -2161,7 +2325,125 @@ def crm_stage_reorder_view(request, stage_id, direction):
             stg.save()
             swap_stg.save()
 
-    return redirect('/staff/crm/settings/?tab=stages')
+    dept_q = f"&dept={stg.department_id}" if stg.department_id else ""
+    return redirect(f'/staff/crm/settings/?tab=stages{dept_q}')
+
+
+@login_required
+@require_POST
+def crm_department_save_view(request):
+    """Create or update a CRM Department (Superuser only) and seed default stages."""
+    if not request.user.is_authenticated or not request.user.is_superuser:
+        return HttpResponseForbidden("Access denied. Superuser privilege required.")
+
+    company = CompanyProfile.get_profile()
+    dept_id = request.POST.get('department_id', '').strip()
+    name = request.POST.get('name', '').strip()
+    color = request.POST.get('color', '#2563eb').strip() or '#2563eb'
+    order_val = request.POST.get('display_order', '0').strip()
+    is_active = request.POST.get('is_active', '1') == '1'
+
+    if not name:
+        messages.error(request, "Department name is required.")
+        return redirect('/staff/crm/settings/?tab=departments')
+
+    try:
+        order = int(order_val)
+    except Exception:
+        order = 0
+
+    selected_template = request.POST.get('category_template', '').strip()
+    custom_cat_name = request.POST.get('custom_category', '').strip()
+    if selected_template == '__custom__':
+        selected_templates = []
+        custom_cat_names = [custom_cat_name] if custom_cat_name else []
+    elif selected_template:
+        selected_templates = [selected_template]
+        custom_cat_names = []
+    else:
+        selected_templates = []
+        custom_cat_names = [custom_cat_name] if custom_cat_name else []
+
+    if dept_id and dept_id.isdigit():
+        dept = get_object_or_404(CRMDepartment, id=int(dept_id), company=company)
+        dept.name = name
+        dept.color = color
+        dept.display_order = order
+        dept.is_active = is_active
+        dept.save()
+        if selected_templates or custom_cat_names:
+            created_cats = seed_department_categories(
+                company, dept, selected_codes=selected_templates, custom_names=custom_cat_names
+            )
+            keep_ids = {c.id for c in created_cats[:1]}
+            for cat in CRMLeadCategory.objects.filter(company=company, department=dept).exclude(id__in=keep_ids):
+                has_leads = SalesLead.objects.filter(
+                    company=company, department=dept, category=cat.code, is_deleted=False
+                ).exists()
+                if has_leads:
+                    if cat.is_active:
+                        cat.is_active = False
+                        cat.save(update_fields=['is_active'])
+                else:
+                    cat.delete()
+        messages.success(request, f"Department '{name}' updated successfully.")
+    else:
+        base_code = slugify(name).replace('-', '_') or 'dept'
+        code = base_code
+        counter = 1
+        while CRMDepartment.objects.filter(company=company, code=code).exists():
+            code = f"{base_code}_{counter}"
+            counter += 1
+        dept = CRMDepartment.objects.create(
+            company=company,
+            name=name,
+            code=code,
+            color=color,
+            display_order=order,
+            is_active=is_active,
+        )
+        get_or_create_default_crm_stages(company, department=dept)
+        if selected_templates or custom_cat_names:
+            seed_department_categories(company, dept, selected_codes=selected_templates, custom_names=custom_cat_names)
+        else:
+            get_or_create_default_crm_categories(company, department=dept)
+        messages.success(request, f"Department '{name}' created with default Kanban stages.")
+
+    return redirect('/staff/crm/settings/?tab=departments')
+
+
+@login_required
+@require_POST
+def crm_department_delete_view(request, dept_id):
+    """Delete an unused CRM Department or deactivate it if it has leads."""
+    if not request.user.is_authenticated or not request.user.is_superuser:
+        return HttpResponseForbidden("Access denied.")
+
+    company = CompanyProfile.get_profile()
+    dept = get_object_or_404(CRMDepartment, id=dept_id, company=company)
+    other_active = CRMDepartment.objects.filter(company=company, is_active=True).exclude(id=dept.id).order_by('display_order', 'id')
+    if not other_active.exists():
+        messages.error(request, "At least one active CRM department is required.")
+        return redirect('/staff/crm/settings/?tab=departments')
+
+    was_default = dept.is_default
+    lead_count = SalesLead.objects.filter(company=company, department=dept).count()
+    if lead_count > 0:
+        dept.is_active = False
+        dept.is_default = False
+        dept.save(update_fields=['is_active', 'is_default'])
+        messages.warning(request, f"Department '{dept.name}' has {lead_count} lead(s), so it was deactivated instead of deleted.")
+    else:
+        dept_name = dept.name
+        dept.delete()
+        messages.success(request, f"Department '{dept_name}' deleted.")
+
+    if was_default:
+        replacement = other_active.first()
+        if replacement:
+            replacement.is_default = True
+            replacement.save(update_fields=['is_default'])
+    return redirect('/staff/crm/settings/?tab=departments')
 
 
 # ══════════════════════════════════════════════════════════════

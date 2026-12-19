@@ -6,15 +6,77 @@ from django.urls import reverse
 from django.utils import timezone
 
 
+class CRMDepartment(models.Model):
+    """
+    Department / Team section for Sales CRM (e.g. CCTV, Solar, Digital Marketing).
+    Each department has its own Kanban stages, categories, members, and designated leaders.
+    """
+    company = models.ForeignKey(
+        'job_tickets.CompanyProfile',
+        on_delete=models.CASCADE,
+        related_name='crm_departments'
+    )
+    code = models.CharField(max_length=64, db_index=True)
+    name = models.CharField(max_length=120)
+    color = models.CharField(max_length=32, default='#2563eb')
+    display_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    is_default = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['display_order', 'id']
+        unique_together = ('company', 'code')
+
+    def __str__(self):
+        return self.name
+
+
+class CRMDepartmentMember(models.Model):
+    """Membership & role (Member vs Leader) of a staff user in a CRMDepartment."""
+    ROLE_MEMBER = 'member'
+    ROLE_LEADER = 'leader'
+    ROLE_CHOICES = [
+        (ROLE_MEMBER, 'Member'),
+        (ROLE_LEADER, 'Leader (Settings)'),
+    ]
+
+    department = models.ForeignKey(
+        CRMDepartment,
+        on_delete=models.CASCADE,
+        related_name='memberships'
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='crm_department_memberships'
+    )
+    role = models.CharField(max_length=16, choices=ROLE_CHOICES, default=ROLE_MEMBER)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('department', 'user')
+
+    def __str__(self):
+        return f"{self.user.username} - {self.department.name} ({self.role})"
+
+
 class CRMLeadCategory(models.Model):
     """
     Configurable product/service categories (e.g. CCTV, Custom PC, Laptops, Networking, Solar, etc.)
-    Admin can create, rename, set color, reorder, or deactivate categories.
+    Admin or Department Leader can create, rename, set color, reorder, or deactivate categories.
     """
     company = models.ForeignKey(
         'job_tickets.CompanyProfile',
         on_delete=models.CASCADE,
         related_name='crm_categories'
+    )
+    department = models.ForeignKey(
+        CRMDepartment,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='categories'
     )
     code = models.CharField(max_length=64, db_index=True)
     name = models.CharField(max_length=120)
@@ -27,7 +89,7 @@ class CRMLeadCategory(models.Model):
 
     class Meta:
         ordering = ['display_order', 'id']
-        unique_together = ('company', 'code')
+        unique_together = ('company', 'department', 'code')
 
     def __str__(self):
         return self.name
@@ -36,12 +98,19 @@ class CRMLeadCategory(models.Model):
 class CRMPipelineStage(models.Model):
     """
     Configurable pipeline stages (e.g. New Lead, Survey, Quotation, In Progress, Won, Lost)
-    Admin can add new stages, re-order workflow, set closure flags (won/lost), change colors.
+    Admin or Department Leader can add new stages, re-order workflow, set closure flags (won/lost), change colors.
     """
     company = models.ForeignKey(
         'job_tickets.CompanyProfile',
         on_delete=models.CASCADE,
         related_name='crm_stages'
+    )
+    department = models.ForeignKey(
+        CRMDepartment,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='stages'
     )
     code = models.CharField(max_length=64, db_index=True)
     name = models.CharField(max_length=120)
@@ -55,14 +124,92 @@ class CRMPipelineStage(models.Model):
 
     class Meta:
         ordering = ['display_order', 'id']
-        unique_together = ('company', 'code')
+        unique_together = ('company', 'department', 'code')
 
     def __str__(self):
         return self.name
 
 
-def get_or_create_default_crm_categories(company):
-    """Ensure standard base categories exist for the company."""
+def get_or_create_default_crm_department(company):
+    """Ensure one CRM department exists per main category and return the default department."""
+    existing_depts = list(CRMDepartment.objects.filter(company=company).order_by('display_order', 'id'))
+    # If only the legacy single 'General / CCTV & Security' placeholder exists with 0 leads, replace it cleanly
+    if (
+        len(existing_depts) == 1
+        and existing_depts[0].code == 'general'
+        and existing_depts[0].name == 'General / CCTV & Security'
+        and not SalesLead.objects.filter(company=company).exists()
+    ):
+        existing_depts[0].delete()
+        existing_depts = []
+
+    if not existing_depts:
+        templates = get_builtin_crm_category_templates()
+        created_depts = []
+        for idx, tpl in enumerate(templates):
+            dept = CRMDepartment.objects.create(
+                company=company,
+                code=tpl['code'],
+                name=tpl['name'],
+                color=tpl['color'],
+                display_order=tpl['display_order'],
+                is_active=True,
+                is_default=(idx == 0),
+            )
+            get_or_create_default_crm_stages(company, department=dept)
+            seed_department_categories(company, dept, selected_codes=[tpl['code']])
+            created_depts.append(dept)
+        return created_depts[0]
+
+    default_dept = next((d for d in existing_depts if d.is_default and d.is_active), None)
+    if not default_dept:
+        default_dept = next((d for d in existing_depts if d.is_active), existing_depts[0])
+        if not default_dept.is_default:
+            default_dept.is_default = True
+            default_dept.save(update_fields=['is_default'])
+
+    # Backfill any unlinked legacy records into the default department
+    CRMLeadCategory.objects.filter(company=company, department__isnull=True).update(department=default_dept)
+    CRMPipelineStage.objects.filter(company=company, department__isnull=True).update(department=default_dept)
+    SalesLead.objects.filter(company=company, department__isnull=True).update(department=default_dept)
+    return default_dept
+
+
+def get_user_crm_departments(user, company):
+    """Return active CRM departments accessible by the user."""
+    default_dept = get_or_create_default_crm_department(company)
+    all_depts = CRMDepartment.objects.filter(company=company, is_active=True).order_by('display_order', 'id')
+    if user and user.is_superuser:
+        return list(all_depts)
+    if not user or not user.is_authenticated:
+        return []
+    user_depts = list(all_depts.filter(memberships__user=user).distinct())
+    if user_depts:
+        return user_depts
+    # Fallback for existing staff who have not yet been assigned to a specific department
+    return [default_dept]
+
+
+def user_is_crm_dept_leader(user, department):
+    """True if user is superuser or has CRM Settings access for the given CRMDepartment."""
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+    if not department:
+        return False
+    from job_tickets.access_control import user_has_staff_access
+
+    if not user_has_staff_access(user, 'crm_settings'):
+        return False
+    return CRMDepartmentMember.objects.filter(
+        department=department,
+        user=user,
+    ).exists()
+
+
+def get_builtin_crm_category_templates():
+    """Return built-in CRM category templates with their custom specification schemas."""
     cctv_schema = [
         {"key": "premises_type", "label": "Premises Type", "type": "select", "options": ["Residential (House/Villa)", "Retail Shop / Store", "Commercial Office", "Warehouse / Factory", "Apartment Complex"], "default": ""},
         {"key": "camera_tech", "label": "Technology", "type": "select", "options": ["HD Analog (AHD/TVI)", "IP PoE (Network)", "WiFi / 4G Wireless"], "default": ""},
@@ -94,37 +241,126 @@ def get_or_create_default_crm_categories(company):
         {"key": "router_switch", "label": "Switch / Router Requirement", "type": "text", "default": ""},
         {"key": "cable_requirement", "label": "Cable Type", "type": "select", "options": ["Cat6 UTP", "Cat6A Shielded", "Fiber Optic", "Outdoor Cat6"], "default": "Cat6 UTP"},
     ]
-
-    defaults = [
-        ('cctv', 'CCTV & Security', '#2563eb', 1, True, cctv_schema),
-        ('custom_pc', 'Custom Assembled PC', '#7c3aed', 2, True, pc_schema),
-        ('laptop', 'Laptops & Desktops', '#0284c7', 3, True, laptop_schema),
-        ('networking', 'Networking & Wi-Fi', '#059669', 4, False, networking_schema),
-        ('general', 'General Sales', '#64748b', 5, False, []),
+    return [
+        {'code': 'cctv', 'name': 'CCTV & Security', 'color': '#2563eb', 'display_order': 1, 'is_system': True, 'fields_schema': cctv_schema},
+        {'code': 'custom_pc', 'name': 'Custom Assembled PC', 'color': '#7c3aed', 'display_order': 2, 'is_system': True, 'fields_schema': pc_schema},
+        {'code': 'laptop', 'name': 'Laptops & Desktops', 'color': '#0284c7', 'display_order': 3, 'is_system': True, 'fields_schema': laptop_schema},
+        {'code': 'networking', 'name': 'Networking & Wi-Fi', 'color': '#059669', 'display_order': 4, 'is_system': False, 'fields_schema': networking_schema},
+        {'code': 'general', 'name': 'General Sales', 'color': '#64748b', 'display_order': 5, 'is_system': False, 'fields_schema': []},
     ]
-    categories = []
-    for code, name, color, order, is_sys, schema in defaults:
+
+
+def seed_department_categories(company, department, selected_codes=None, custom_names=None):
+    """Create selected built-in template categories and/or custom categories in a department."""
+    from django.utils.text import slugify
+
+    templates_by_code = {t['code']: t for t in get_builtin_crm_category_templates()}
+    created_or_updated = []
+    next_order = (
+        CRMLeadCategory.objects.filter(company=company, department=department).count() + 1
+    )
+
+    for code in (selected_codes or []):
+        tpl = templates_by_code.get(code)
+        if not tpl:
+            continue
         cat, created = CRMLeadCategory.objects.get_or_create(
             company=company,
-            code=code,
+            department=department,
+            code=tpl['code'],
             defaults={
-                'name': name,
-                'color': color,
-                'display_order': order,
-                'is_system': is_sys,
+                'name': tpl['name'],
+                'color': tpl['color'],
+                'display_order': tpl['display_order'],
+                'is_system': tpl['is_system'],
                 'is_active': True,
-                'fields_schema': schema,
-            }
+                'fields_schema': tpl['fields_schema'],
+            },
         )
-        if not created and not cat.fields_schema and schema:
-            cat.fields_schema = schema
-            cat.save(update_fields=['fields_schema'])
-        categories.append(cat)
-    return categories
+        if not created:
+            changed = False
+            if not cat.is_active:
+                cat.is_active = True
+                changed = True
+            if not cat.fields_schema and tpl['fields_schema']:
+                cat.fields_schema = tpl['fields_schema']
+                changed = True
+            if changed:
+                cat.save()
+        created_or_updated.append(cat)
+
+    for raw_name in (custom_names or []):
+        name = (raw_name or '').strip()
+        if not name:
+            continue
+        base_code = slugify(name).replace('-', '_') or 'category'
+        code = base_code
+        counter = 1
+        while CRMLeadCategory.objects.filter(company=company, department=department, code=code).exists():
+            # If a category with the same name already exists, reuse/activate it
+            existing = CRMLeadCategory.objects.filter(
+                company=company, department=department, name__iexact=name
+            ).first()
+            if existing:
+                if not existing.is_active:
+                    existing.is_active = True
+                    existing.save(update_fields=['is_active'])
+                created_or_updated.append(existing)
+                code = None
+                break
+            code = f"{base_code}_{counter}"
+            counter += 1
+        if code:
+            cat = CRMLeadCategory.objects.create(
+                company=company,
+                department=department,
+                code=code,
+                name=name,
+                color=department.color or '#2563eb',
+                display_order=next_order,
+                is_active=True,
+                fields_schema=[],
+            )
+            next_order += 1
+            created_or_updated.append(cat)
+
+    return created_or_updated
 
 
-def get_or_create_default_crm_stages(company):
-    """Ensure standard 6-stage sales pipeline exists for the company."""
+def get_or_create_default_crm_categories(company, department=None):
+    """Ensure at least one category exists for the company/department without duplicating all 5."""
+    if department is None:
+        department = get_or_create_default_crm_department(company)
+    existing = list(
+        CRMLeadCategory.objects.filter(company=company, department=department).order_by('display_order', 'id')
+    )
+    if existing:
+        return existing
+
+    templates_by_code = {t['code']: t for t in get_builtin_crm_category_templates()}
+    if department.code in templates_by_code:
+        return seed_department_categories(company, department, selected_codes=[department.code])
+
+    cat, _ = CRMLeadCategory.objects.get_or_create(
+        company=company,
+        department=department,
+        code='general',
+        defaults={
+            'name': f'{department.name} Inquiry',
+            'color': department.color or '#2563eb',
+            'display_order': 1,
+            'is_system': False,
+            'is_active': True,
+            'fields_schema': [],
+        },
+    )
+    return [cat]
+
+
+def get_or_create_default_crm_stages(company, department=None):
+    """Ensure standard 6-stage sales pipeline exists for the company/department."""
+    if department is None:
+        department = get_or_create_default_crm_department(company)
     defaults = [
         ('new', 'New Lead', '#0284c7', 1, False, False, True),
         ('requirements', 'Requirements / Survey', '#d97706', 2, False, False, True),
@@ -137,6 +373,7 @@ def get_or_create_default_crm_stages(company):
     for code, name, color, order, is_won, is_lost, is_sys in defaults:
         stg, _ = CRMPipelineStage.objects.get_or_create(
             company=company,
+            department=department,
             code=code,
             defaults={
                 'name': name,
@@ -190,6 +427,13 @@ class SalesLead(models.Model):
     company = models.ForeignKey(
         'job_tickets.CompanyProfile',
         on_delete=models.CASCADE,
+        related_name='sales_leads'
+    )
+    department = models.ForeignKey(
+        CRMDepartment,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
         related_name='sales_leads'
     )
     lead_code = models.CharField(max_length=32, unique=True, db_index=True)

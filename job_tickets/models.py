@@ -4003,10 +4003,17 @@ from .models_crm import (
     LeadActivityLog,
     LeadStickyNote,
     LeadCameraAnglePhoto,
+    CRMDepartment,
+    CRMDepartmentMember,
     CRMLeadCategory,
     CRMPipelineStage,
+    get_or_create_default_crm_department,
+    get_user_crm_departments,
+    user_is_crm_dept_leader,
     get_or_create_default_crm_categories,
     get_or_create_default_crm_stages,
+    get_builtin_crm_category_templates,
+    seed_department_categories,
 )
 from .models_whatsapp import (
     WhatsAppDeskThread,

@@ -116,6 +116,17 @@
             display: block !important;
         }
 
+        .sidebar-collapsed .sidebar-link .badge {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            line-height: 1 !important;
+            padding: 0 !important;
+        }
+        .sidebar-collapsed .sidebar-link .badge.d-none {
+            display: none !important;
+        }
+
         .sidebar-collapsed .sidebar-footer {
             padding: 0.75rem 0.4rem !important;
             display: flex !important;
@@ -494,7 +505,7 @@
                     <a class="sidebar-link {% if 'crm_' in request.resolver_match.url_name %}active{% endif %}"
                         href="{% url 'crm_pipeline' %}" data-tooltip="Sales CRM">
                         <i class="fa-solid fa-filter-circle-dollar text-primary"></i><span class="sidebar-link-label">Sales CRM</span>
-                        <span id="sidebar-crm-notif-badge" class="badge rounded-pill bg-danger ms-auto d-none" style="font-size: 0.65rem; display: none !important;"></span>
+                        <span id="sidebar-crm-notif-badge" class="badge rounded-pill bg-danger ms-auto d-none" style="font-size: 0.65rem;"></span>
                     </a>
                 </li>
                 {% endif %}
@@ -2727,14 +2738,13 @@
             function updateSidebarBadge(count) {
                 const badge = document.getElementById('sidebar-crm-notif-badge');
                 if (!badge) return;
+                badge.style.removeProperty('display');
                 if (count > 0) {
                     badge.textContent = count > 99 ? '99+' : String(count);
                     badge.classList.remove('d-none');
-                    badge.style.setProperty('display', 'inline-block', 'important');
                 } else {
                     badge.textContent = '';
                     badge.classList.add('d-none');
-                    badge.style.setProperty('display', 'none', 'important');
                 }
             }
 

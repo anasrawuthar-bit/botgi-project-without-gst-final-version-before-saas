@@ -91,6 +91,8 @@ urlpatterns = [
     path('staff/crm/settings/stages/save/', views.crm_stage_save_view, name='crm_stage_save'),
     path('staff/crm/settings/stages/<int:stage_id>/delete/', views.crm_stage_delete_view, name='crm_stage_delete'),
     path('staff/crm/settings/stages/<int:stage_id>/reorder/<str:direction>/', views.crm_stage_reorder_view, name='crm_stage_reorder'),
+    path('staff/crm/settings/departments/save/', views.crm_department_save_view, name='crm_department_save'),
+    path('staff/crm/settings/departments/<int:dept_id>/delete/', views.crm_department_delete_view, name='crm_department_delete'),
 
     path('job-created/<str:job_code>/', views.job_creation_success, name='job_creation_success'),
     path('staff/billing/<str:job_code>/', views.job_billing_staff, name='job_billing_staff'),

@@ -268,26 +268,38 @@
                                                                 {% if option.key == 'crm' %}
                                                                 {% with option_key=option.key %}
                                                                 <div class="form-check">
-                                                                    <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}_{{ member.id }}"
+                                                                    <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}_{{ member.id }}" data-crm-root
                                                                         {% if member.staff_access_keys and option_key in member.staff_access_keys %}checked{% endif %}>
                                                                     <label class="form-check-label" for="access_{{ option_key }}_{{ member.id }}">{{ option.label }}</label>
                                                                 </div>
                                                                 {% endwith %}
                                                                 {% endif %}
                                                                 {% endfor %}
-                                                                <div class="ms-3 mt-1">
+                                                                <div class="ms-3 mt-1" data-crm-subsection-group>
                                                                     <div class="small text-muted mb-1">CRM Sub-sections</div>
                                                                     {% for option in staff_crm_access_options %}
                                                                     {% if option.key != 'crm' %}
                                                                     {% with option_key=option.key %}
                                                                     <div class="form-check">
-                                                                        <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}_{{ member.id }}"
+                                                                        <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}_{{ member.id }}" data-crm-subsection
                                                                             {% if member.staff_access_keys and option_key in member.staff_access_keys %}checked{% endif %}>
                                                                         <label class="form-check-label" for="access_{{ option_key }}_{{ member.id }}">{{ option.label }}{% if option_key == 'crm_view_all' %} <span class="text-muted small">(Unchecked = My Leads only)</span>{% endif %}</label>
                                                                     </div>
                                                                     {% endwith %}
                                                                     {% endif %}
                                                                     {% endfor %}
+                                                                    {% if member.crm_dept_rows %}
+                                                                    <div class="small text-muted mt-2 mb-1">CRM Departments <span class="text-danger">*</span></div>
+                                                                    <div class="d-flex flex-column gap-1">
+                                                                        {% for row in member.crm_dept_rows %}
+                                                                        <div class="form-check mb-0 bg-light rounded px-2 py-1 border">
+                                                                            <input class="form-check-input ms-0 me-2" type="checkbox" name="crm_dept_{{ row.dept.id }}" id="crm_dept_{{ row.dept.id }}_{{ member.id }}" value="1" data-crm-subsection data-crm-dept {% if row.selected %}checked{% endif %}>
+                                                                            <label class="form-check-label small fw-semibold" for="crm_dept_{{ row.dept.id }}_{{ member.id }}">{{ row.dept.name }}</label>
+                                                                        </div>
+                                                                        {% endfor %}
+                                                                    </div>
+                                                                    <div class="text-danger small fw-semibold mt-1 d-none" data-crm-dept-error>Please select at least one CRM Department.</div>
+                                                                    {% endif %}
                                                                 </div>
                                                                 {% endif %}
                                                                 {% if staff_report_access_options %}
@@ -423,26 +435,38 @@
                                 {% if option.key == 'crm' %}
                                 {% with option_key=option.key %}
                                 <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}"
+                                    <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}" data-crm-root
                                         {% if selected_access_keys and option_key in selected_access_keys %}checked{% endif %}>
                                     <label class="form-check-label" for="access_{{ option_key }}">{{ option.label }}</label>
                                 </div>
                                 {% endwith %}
                                 {% endif %}
                                 {% endfor %}
-                                <div class="ms-3 mt-1">
+                                <div class="ms-3 mt-1" data-crm-subsection-group>
                                     <div class="small text-muted mb-1">CRM Sub-sections</div>
                                     {% for option in staff_crm_access_options %}
                                     {% if option.key != 'crm' %}
                                     {% with option_key=option.key %}
                                     <div class="form-check">
-                                        <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}"
+                                        <input class="form-check-input" type="checkbox" name="access_{{ option_key }}" id="access_{{ option_key }}" data-crm-subsection
                                             {% if selected_access_keys and option_key in selected_access_keys %}checked{% endif %}>
                                         <label class="form-check-label" for="access_{{ option_key }}">{{ option.label }}{% if option_key == 'crm_view_all' %} <span class="text-muted small">(Unchecked = My Leads only)</span>{% endif %}</label>
                                     </div>
                                     {% endwith %}
                                     {% endif %}
                                     {% endfor %}
+                                    {% if crm_departments %}
+                                    <div class="small text-muted mt-2 mb-1">CRM Departments <span class="text-danger">*</span></div>
+                                    <div class="d-flex flex-column gap-1">
+                                        {% for dept in crm_departments %}
+                                        <div class="form-check mb-0 bg-light rounded px-2 py-1 border">
+                                            <input class="form-check-input ms-0 me-2" type="checkbox" name="crm_dept_{{ dept.id }}" id="crm_dept_new_{{ dept.id }}" value="1" data-crm-subsection data-crm-dept>
+                                            <label class="form-check-label small fw-semibold" for="crm_dept_new_{{ dept.id }}">{{ dept.name }}</label>
+                                        </div>
+                                        {% endfor %}
+                                    </div>
+                                    <div class="text-danger small fw-semibold mt-1 d-none" data-crm-dept-error>Please select at least one CRM Department.</div>
+                                    {% endif %}
                                 </div>
                                 {% endif %}
                                 {% if staff_report_access_options %}
@@ -533,6 +557,30 @@ document.addEventListener('DOMContentLoaded', function () {
         const reportRoot = panel.querySelector('input[data-report-root]');
         const reportSubsections = panel.querySelectorAll('input[data-report-subsection]');
         const reportGroup = panel.querySelector('[data-report-subsection-group]');
+        const crmRoot = panel.querySelector('input[data-crm-root]');
+        const crmSubsections = panel.querySelectorAll('input[data-crm-subsection]');
+        const crmGroup = panel.querySelector('[data-crm-subsection-group]');
+        const crmDepts = panel.querySelectorAll('input[data-crm-dept]');
+        const crmDeptErr = panel.querySelector('[data-crm-dept-error]');
+
+        const applyCrmState = () => {
+            if (!crmRoot) {
+                return;
+            }
+            const enabled = crmRoot.checked && !crmRoot.disabled;
+            crmSubsections.forEach((input) => {
+                input.disabled = !enabled;
+                if (!enabled) {
+                    input.checked = false;
+                }
+            });
+            if (crmGroup) {
+                crmGroup.classList.toggle('opacity-50', !enabled);
+            }
+            if (crmDeptErr && !enabled) {
+                crmDeptErr.classList.add('d-none');
+            }
+        };
 
         const applyReportState = () => {
             if (!reportRoot) {
@@ -556,10 +604,36 @@ document.addEventListener('DOMContentLoaded', function () {
             panel.querySelectorAll('input, select, textarea, button').forEach((element) => {
                 element.disabled = !isStaff;
             });
+            applyCrmState();
             applyReportState();
         };
 
         select.addEventListener('change', applyState);
+        if (crmRoot) {
+            crmRoot.addEventListener('change', applyCrmState);
+        }
+        crmDepts.forEach((cb) => {
+            cb.addEventListener('change', () => {
+                if (crmDeptErr && Array.from(crmDepts).some((c) => c.checked)) {
+                    crmDeptErr.classList.add('d-none');
+                }
+            });
+        });
+        const formEl = container.closest('form') || container.querySelector('form');
+        if (formEl) {
+            formEl.addEventListener('submit', (e) => {
+                if (crmRoot && crmRoot.checked && !crmRoot.disabled && crmDepts.length > 0) {
+                    const anyDept = Array.from(crmDepts).some((c) => c.checked);
+                    if (!anyDept) {
+                        e.preventDefault();
+                        if (crmDeptErr) {
+                            crmDeptErr.classList.remove('d-none');
+                            crmDeptErr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                    }
+                }
+            });
+        }
         if (reportRoot) {
             reportRoot.addEventListener('change', applyReportState);
         }
@@ -582,6 +656,25 @@ document.addEventListener('DOMContentLoaded', function () {
             panel.querySelectorAll('input, select, textarea, button').forEach((element) => {
                 element.disabled = !isStaff;
             });
+            const crmRoot = panel.querySelector('input[data-crm-root]');
+            const crmSubsections = panel.querySelectorAll('input[data-crm-subsection]');
+            const crmGroup = panel.querySelector('[data-crm-subsection-group]');
+            const crmDeptErr = panel.querySelector('[data-crm-dept-error]');
+            if (crmRoot) {
+                const enabled = crmRoot.checked && !crmRoot.disabled;
+                crmSubsections.forEach((input) => {
+                    input.disabled = !enabled;
+                    if (!enabled) {
+                        input.checked = false;
+                    }
+                });
+                if (crmGroup) {
+                    crmGroup.classList.toggle('opacity-50', !enabled);
+                }
+                if (crmDeptErr) {
+                    crmDeptErr.classList.add('d-none');
+                }
+            }
             const reportRoot = panel.querySelector('input[data-report-root]');
             const reportSubsections = panel.querySelectorAll('input[data-report-subsection]');
             const reportGroup = panel.querySelector('[data-report-subsection-group]');

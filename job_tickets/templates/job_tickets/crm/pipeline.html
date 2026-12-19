@@ -244,10 +244,24 @@
 <div class="crm-wrapper">
     <!-- Header with KPIs & Actions -->
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
-        <div>
+        <div class="d-flex flex-wrap align-items-center gap-3">
             <h3 class="fw-bold mb-0 text-dark">
                 <i class="fa-solid fa-filter-circle-dollar text-primary me-2"></i>Sales CRM
             </h3>
+            {% if user_departments|length > 1 %}
+            <div class="btn-group border rounded-3 p-1 bg-white shadow-xs" role="group" aria-label="CRM Departments">
+                {% for dept in user_departments %}
+                <a href="?dept={{ dept.id }}{% if view_mode != 'board' %}&view_mode={{ view_mode }}{% endif %}"
+                   class="btn btn-sm {% if dept.id == selected_dept.id %}btn-primary fw-semibold{% else %}btn-light border-0 text-muted{% endif %}">
+                    {{ dept.name }}
+                </a>
+                {% endfor %}
+            </div>
+            {% elif selected_dept %}
+            <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2.5 py-1.5" style="font-size: 0.78rem;">
+                <i class="fa-solid fa-layer-group me-1"></i>{{ selected_dept.name }}
+            </span>
+            {% endif %}
         </div>
 
         <div class="d-flex align-items-center gap-2">
@@ -270,16 +284,16 @@
             </a>
             {% endif %}
 
-            {% if staff_access.crm_settings or staff_access.crm_delete %}
+            {% if can_open_crm_settings or staff_access.crm_delete %}
             <!-- Deleted Leads Archive Link -->
-            <a href="{% url 'crm_settings' %}?tab=archive" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="View Deleted Leads Archive">
+            <a href="{% url 'crm_settings' %}?tab=archive&dept={{ selected_dept.id }}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="View Deleted Leads Archive">
                 <i class="fa-solid fa-box-archive me-1 {% if deleted_leads_count > 0 %}text-danger{% else %}text-muted{% endif %}"></i>Deleted ({{ deleted_leads_count }})
             </a>
             {% endif %}
 
-            {% if staff_access.crm_settings %}
+            {% if can_open_crm_settings %}
             <!-- Settings Button -->
-            <a href="{% url 'crm_settings' %}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="Category & Pipeline Status Management">
+            <a href="{% url 'crm_settings' %}?dept={{ selected_dept.id }}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="Category & Pipeline Status Management">
                 <i class="fa-solid fa-sliders me-1"></i>Settings
             </a>
             {% endif %}
@@ -406,6 +420,7 @@
                 <!-- Left: Filter Pills for Category & Follow-up -->
                 <div class="col-xl-7 col-lg-12">
                     <div class="d-flex flex-wrap align-items-center gap-1.5">
+                        {% if categories|length > 1 %}
                         <span class="small fw-bold text-muted me-1">Category:</span>
                         <select name="category" id="crmCategorySelect" class="form-select form-select-sm" style="width: auto; min-width: 150px;" onchange="setFilter('category', this.value);">
                             <option value="all" {% if selected_category == 'all' %}selected{% endif %}>All Categories</option>
@@ -415,6 +430,7 @@
                         </select>
 
                         <div class="vr mx-1 d-none d-md-block" style="height: 20px;"></div>
+                        {% endif %}
 
                         <!-- Follow-up Quick Pills -->
                         <span class="small fw-bold text-muted me-1">Follow-up:</span>
@@ -792,10 +808,16 @@
             <form method="post" action="{% url 'crm_lead_create' %}" enctype="multipart/form-data">
                 {% csrf_token %}
                 <input type="hidden" name="client_id" id="modal-client-id" value="">
+                <input type="hidden" name="dept" value="{{ selected_dept.id }}">
 
                 <div class="modal-header border-bottom py-2.5 px-4 bg-light">
                     <div>
-                        <h5 class="modal-title fw-bold text-dark mb-0" id="newLeadModalLabel">New Sales Inquiry</h5>
+                        <h5 class="modal-title fw-bold text-dark mb-0" id="newLeadModalLabel">
+                            New Sales Inquiry
+                            {% if selected_dept %}
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-2" style="font-size: 0.72rem;">{{ selected_dept.name }}</span>
+                            {% endif %}
+                        </h5>
                         <span class="text-muted small">Record customer requirements and sales inquiry</span>
                     </div>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -833,6 +855,7 @@
 
                     <!-- Row 2: Category & Title -->
                     <div class="row g-2 mb-3">
+                        {% if categories|length > 1 %}
                         <div class="col-md-5">
                             <label class="form-label small fw-bold text-dark mb-1">Product Category <span class="text-muted fw-normal">(Optional)</span></label>
                             <select name="category" id="modal-category-select" class="form-select form-select-sm" onchange="renderCategorySpecs(this.value)">
@@ -846,6 +869,13 @@
                             <label class="form-label small fw-bold text-dark mb-1">Inquiry Title / Summary</label>
                             <input type="text" name="title" class="form-control form-control-sm" placeholder="Inquiry Title / Summary">
                         </div>
+                        {% else %}
+                        <input type="hidden" name="category" id="modal-category-select" value="{{ categories.0.code|default:'' }}">
+                        <div class="col-12">
+                            <label class="form-label small fw-bold text-dark mb-1">Inquiry Title / Summary</label>
+                            <input type="text" name="title" class="form-control form-control-sm" placeholder="Inquiry Title / Summary">
+                        </div>
+                        {% endif %}
                     </div>
 
                     <!-- Category-Specific Dynamic Specifications -->
