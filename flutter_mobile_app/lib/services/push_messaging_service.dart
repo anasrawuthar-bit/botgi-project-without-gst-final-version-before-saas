@@ -256,11 +256,13 @@ class PushMessagingService {
       }
 
       bool uploaded = false;
-      _tokenRefreshSub ??= FirebaseMessaging.instance.onRegistered.listen((newToken) {
-        final activeAuth = _attachedAuthService ?? authService;
+      // Django sends to registration tokens. Keep the same identifier on refresh.
+      // ignore: deprecated_member_use
+      _tokenRefreshSub ??= FirebaseMessaging.instance.onTokenRefresh.listen((newToken) {
+        final activeAuth = _attachedAuthService;
+        if (activeAuth == null) return;
         if (newToken.isNotEmpty && activeAuth.isAuthenticated) {
-          uploaded = true;
-          _persistAndUploadToken(activeAuth, newToken);
+          unawaited(_persistAndUploadToken(activeAuth, newToken));
         }
       });
 
@@ -339,6 +341,8 @@ class PushMessagingService {
     } catch (_) {}
   }
 
+  final chatUpdates = StreamController<int>.broadcast();
+
   Future<void> _handleForegroundMessage(RemoteMessage message) async {
     final data = normalizePayload(message.data);
     final eventId = (data['event_id'] ?? '').toString().trim();
@@ -354,6 +358,7 @@ class PushMessagingService {
     // Suppress redundant chat banner/sound if user is currently reading that exact conversation
     if (type == 'chat_message') {
       final targetChannelId = int.tryParse((data['channel_id'] ?? '').toString());
+      if (targetChannelId != null) chatUpdates.add(targetChannelId);
       if (targetChannelId != null &&
           targetChannelId == NotificationService.instance.activeChatChannelId) {
         _onForegroundEventRefresh?.call();

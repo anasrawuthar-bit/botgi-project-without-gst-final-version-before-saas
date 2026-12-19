@@ -141,7 +141,16 @@
             {% endif %}
         </div>
 
-        <div class="table-responsive">
+        <div class="d-flex gap-2 flex-wrap p-2">
+          <button class="btn btn-sm btn-outline-primary" id="boardToggle" aria-pressed="false">Board view</button>
+          <select class="form-select form-select-sm w-auto" id="periodFilter" aria-label="Due date">
+            <option value="">All dates</option><option>Overdue</option><option>Today</option><option>Upcoming</option><option>No date</option>
+          </select>
+          <button class="btn btn-sm btn-light" id="saveView">Save view</button>
+          <a class="btn btn-sm btn-light" id="savedView" hidden>Saved view</a>
+        </div>
+        <div id="workBoard" class="row g-2 p-2" hidden></div>
+        <div class="table-responsive" id="workTable">
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
@@ -155,7 +164,7 @@
                 </thead>
                 <tbody id="taskTableBody">
                     {% for task in tasks %}
-                    <tr class="task-priority-row clickable-row" id="task-row-{{ task.id }}" data-href="{% url 'task_detail' task.id %}">
+                    <tr class="task-priority-row clickable-row" data-due="{{ task.due_date|date:'c' }}" id="task-row-{{ task.id }}" data-href="{% url 'task_detail' task.id %}">
                         <td class="ps-4">
                             {% if task.priority == 'urgent' %}
                                 <span class="badge bg-danger"><i class="fas fa-bolt me-1"></i>Urgent</span>
@@ -389,6 +398,43 @@
     let reconnectTimeout = null;
     let reconnectDelay = 2000;
 
+    (() => {
+      const toggle=document.getElementById('boardToggle'), period=document.getElementById('periodFilter'), board=document.getElementById('workBoard'),table=document.getElementById('workTable'),rows=document.getElementById('taskTableBody');
+      const key='work-view-{{ request.user.pk }}-{{ request.current_workspace.pk }}',saved=document.getElementById('savedView');
+      const params=new URLSearchParams(location.search);
+      let active=params.get('view')==='board';
+      period.value=params.get('period')||'';
+      function draw(){
+        board.hidden=!active;table.hidden=active;toggle.textContent=active?'List view':'Board view';toggle.setAttribute('aria-pressed',String(active));
+        const groups=new Map(), now=new Date();
+        for(const row of rows.querySelectorAll('tr[data-href]')){
+          const status=row.cells[5].textContent.trim(), due=new Date(row.dataset.due);
+          const bucket=isNaN(due)?'No date':due<now?'Overdue':due.toDateString()===now.toDateString()?'Today':'Upcoming';
+          row.hidden=!!period.value && (bucket!==period.value || (bucket==='Overdue' && ['Done','Cancelled'].includes(status)));
+          if(row.hidden||!active)continue;
+          if(!groups.has(status))groups.set(status,[]);
+          const card=document.createElement('a');
+          card.className='card p-3 mb-2 text-decoration-none text-body shadow-sm';
+          card.href=row.dataset.href;
+          for(const index of [1,2,3,4,0]){
+            const line=document.createElement(index===1?'strong':'small');
+            line.textContent=row.cells[index].textContent.trim().replace(/\s+/g,' ');
+            card.append(line);
+          }
+          groups.get(status).push(card);
+        }
+        board.replaceChildren();
+        for(const [name,cards] of groups){
+          const column=document.createElement('section'),heading=document.createElement('h6');
+          column.className='col-12 col-md-4';heading.textContent=name+' · '+cards.length;column.append(heading,...cards);board.append(column);
+        }
+        if(active&&!groups.size)board.textContent='No tasks match these filters.';
+      }
+      toggle.onclick=()=>{active=!active;draw()};period.onchange=draw;
+      function restore(){const value=localStorage.getItem(key);if(value?.startsWith('?')){saved.href=value;saved.hidden=false}}
+      document.getElementById('saveView').onclick=()=>{params.set('period',period.value);params.set('view',active?'board':'list');localStorage.setItem(key,'?'+params);restore()};
+      new MutationObserver(draw).observe(rows,{childList:true,subtree:true});draw();restore();
+    })();
     function playAlarmTone() {
         if (window.ZynDeskAlarm) {
             window.ZynDeskAlarm.playTune(false);

@@ -3,6 +3,7 @@ import os
 import threading
 
 from django.conf import settings
+from django.db import transaction, connections
 from django.contrib.auth.models import User
 from django.db.models import Q
 from django.utils import timezone
@@ -91,6 +92,8 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
             .filter(user_id__in=user_ids, is_active=True)
             .select_related('user')
         )
+        if workspace_id:
+            tokens_qs = tokens_qs.filter(workspace_id=workspace_id)
         token_rows = list(tokens_qs)
         if not token_rows:
             return
@@ -182,12 +185,13 @@ def send_push_to_users(
     if not clean_ids:
         return
 
-    t = threading.Thread(
-        target=_send_fcm_worker,
-        args=(clean_ids, title, body, data, channel_id, sound, high_priority, collapse_key, workspace_id),
-        daemon=True,
-    )
-    t.start()
+    def deliver():
+        try:
+            _send_fcm_worker(clean_ids, title, body, data, channel_id, sound, high_priority, collapse_key, workspace_id)
+        finally:
+            connections.close_all()
+
+    transaction.on_commit(lambda: threading.Thread(target=deliver, daemon=True).start(), robust=True)
 
 
 def dispatch_chat_message_push(chat_msg):
@@ -200,7 +204,7 @@ def dispatch_chat_message_push(chat_msg):
         if not channel or not sender:
             return
 
-        if channel.channel_type == ChatChannel.CHANNEL_TYPE_DIRECT:
+        if channel.is_private or channel.channel_type == ChatChannel.CHANNEL_TYPE_DIRECT:
             recipient_ids = list(
                 ChannelMember.objects
                 .filter(channel=channel)
@@ -211,14 +215,15 @@ def dispatch_chat_message_push(chat_msg):
         else:
             # Workspace group chat: notify all active users with tokens in this workspace except sender
             tok_qs = MobileDeviceToken.objects.filter(is_active=True).exclude(user=sender)
-            if channel.workspace_id:
-                tok_qs = tok_qs.filter(Q(workspace_id=channel.workspace_id) | Q(workspace__isnull=True))
+            tok_qs = tok_qs.filter(workspace_id=channel.workspace_id)
             recipient_ids = list(tok_qs.values_list('user_id', flat=True).distinct())
             title = f"{sender.get_full_name() or sender.username} • {channel.name}"
 
         if not recipient_ids:
             return
 
+        muted = set(ChannelMember.objects.filter(channel=channel, muted=True).values_list('user_id', flat=True))
+        recipient_ids = [uid for uid in recipient_ids if uid not in muted]
         msg_type = chat_msg.message_type
         if msg_type == 'voice':
             body = '🎤 Sent a voice message'
@@ -281,8 +286,7 @@ def dispatch_task_push(task, *, event_type='task_assigned', actor=None):
             recipient_ids = [task.assigned_to.user_id]
         elif task.is_open_to_all:
             tok_qs = MobileDeviceToken.objects.filter(is_active=True)
-            if task.workspace_id:
-                tok_qs = tok_qs.filter(Q(workspace_id=task.workspace_id) | Q(workspace__isnull=True))
+            tok_qs = tok_qs.filter(workspace_id=task.workspace_id)
             recipient_ids = list(tok_qs.values_list('user_id', flat=True).distinct())
 
         if actor and actor.id in recipient_ids and len(recipient_ids) > 1:

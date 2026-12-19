@@ -52,6 +52,50 @@ class MobileTeamChatApiTests(TestCase):
         self.headers_user1 = {'HTTP_AUTHORIZATION': f'Bearer {self.token_user1}'}
         self.headers_user2 = {'HTTP_AUTHORIZATION': f'Bearer {self.token_user2}'}
 
+    def test_mobile_chat_reply_round_trip(self):
+        channel = ChatChannel.get_or_create_workspace_group()
+        original = ChatMessage.objects.create(channel=channel, sender=self.user1, text_content='Please check this device')
+        url = reverse('mobile_api_chat_send_message', kwargs={'channel_id': channel.id})
+        response = self.client_http.post(
+            url,
+            data=json.dumps({'text': 'I will check it', 'reply_to_id': original.id}),
+            content_type='application/json',
+            **self.headers_user2,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['message']['reply_to']['id'], original.id)
+        fetch_url = reverse('mobile_api_chat_messages', kwargs={'channel_id': channel.id})
+        messages = self.client_http.get(fetch_url, **self.headers_user1).json()['messages']
+        reply = next(message for message in messages if message['id'] == response.json()['message']['id'])
+        self.assertEqual(reply['reply_to']['text_content'], 'Please check this device')
+
+    def test_saved_search_and_mute_are_personal(self):
+        channel = ChatChannel.get_or_create_workspace_group()
+        msg = ChatMessage.objects.create(channel=channel, sender=self.user2, text_content='Find charger')
+        url = f'/api/mobile/work/chat/{channel.pk}/'
+        self.assertTrue(self.client_http.post(url, {'id': msg.pk}, content_type='application/json', **self.headers_user1).json()['saved'])
+        self.assertTrue(self.client_http.post(url, {'muted': True}, content_type='application/json', **self.headers_user1).json()['muted'])
+        self.assertEqual(len(self.client_http.get(url+'?mode=saved', **self.headers_user1).json()['messages']), 1)
+        results = self.client_http.get('/api/mobile/work/search/0/?q=charger', **self.headers_user1).json()['results']
+        self.assertEqual(results[0]['id'], msg.pk)
+        msg.deleted_for_users.add(self.user1)
+        self.assertFalse(self.client_http.get(url+'?mode=search&q=charger', **self.headers_user1).json()['messages'])
+
+    def test_checklist_sync(self):
+        from .models import Task
+        task = Task.objects.create(title='Inspect', created_by=self.user1, assigned_to=self.tech_profile)
+        url = f'/api/mobile/work/task/{task.pk}/'
+        item = self.client_http.post(url, {'label': 'Test battery'}, content_type='application/json', **self.headers_user1).json()['items'][0]
+        self.client_http.post(url, {'id': item['id'], 'done': True}, content_type='application/json', **self.headers_user1)
+        task.refresh_from_db()
+        self.assertTrue(task.checklist[0]['done'])
+        outsider = User.objects.create_user(username='unassigned')
+        headers = {'HTTP_AUTHORIZATION': 'Bearer ' + issue_mobile_jwt(outsider)}
+        self.assertEqual(self.client_http.get(url, **headers).status_code, 403)
+        self.assertEqual(self.client_http.post(url, {'label': 'Other'}, content_type='application/json', **headers).status_code, 403)
+        self.client_http.force_login(self.user1)
+        self.assertEqual(self.client_http.get(f'/api/work/task/{task.pk}/').json()['items'], task.checklist)
+
     def test_mobile_chat_channels_list(self):
         url = reverse('mobile_api_chat_channels')
         response = self.client_http.get(url, **self.headers_user1)

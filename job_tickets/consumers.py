@@ -455,6 +455,27 @@ class TechnicianTaskDashboardConsumer(WebsocketConsumer):
         self.send(text_data=json.dumps(event))
 
 
+class ConversationConsumer(WebsocketConsumer):
+    def connect(self):
+        from .models import ChatChannel
+        from .views.team_chat_views import _has_channel_access
+        user = _authenticate_websocket_user(self.scope)
+        channel = ChatChannel.objects.filter(pk=self.scope['url_route']['kwargs']['channel_id']).first()
+        if not user or not channel or not _active_membership(user, channel.workspace_id) or not _has_channel_access(channel, user):
+            self.close(code=4403)
+            return
+        self.room = f'conversation.{channel.pk}'
+        async_to_sync(self.channel_layer.group_add)(self.room, self.channel_name)
+        self.accept()
+
+    def conversation_changed(self, event):
+        self.send(text_data='refresh')
+
+    def disconnect(self, code):
+        if hasattr(self, 'room'):
+            async_to_sync(self.channel_layer.group_discard)(self.room, self.channel_name)
+
+
 class FallbackRejectConsumer(WebsocketConsumer):
     """Silently closes unrecognized WebSocket connections (such as Next.js HMR or bot probes)."""
 

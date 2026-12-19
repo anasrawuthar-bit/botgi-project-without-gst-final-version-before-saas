@@ -217,6 +217,7 @@ class TasksService {
   Future<TaskModel> createTask({
     required String title,
     String description = '',
+    int? sourceMessageId,
     String priority = 'medium',
     String? dueDate,
     int? assignedToId,
@@ -234,6 +235,7 @@ class TasksService {
     final payload = <String, dynamic>{
       'title': title,
       'description': description,
+      'source_message_id': ?sourceMessageId,
       'priority': priority,
     };
     if (dueDate != null && dueDate.isNotEmpty) payload['due_date'] = dueDate;

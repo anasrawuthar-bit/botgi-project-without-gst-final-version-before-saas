@@ -1,0 +1,39 @@
+<details class="card p-3 mb-3" id="workSteps">
+  <summary class="fw-semibold">Checklist <span id="stepCount"></span></summary>
+  <details><summary>Task recap</summary><div class="small" style="white-space:pre-line" id="stepRecap"></div></details>
+  <blockquote id="stepSource" class="small border-start border-primary ps-2 text-break" hidden></blockquote>
+  <div class="mt-2" id="stepRows"></div>
+  <form class="d-flex gap-2 mt-2">{% csrf_token %}<input class="form-control" required maxlength="200" placeholder="Add a step" aria-label="New step"><button class="btn btn-primary">Add</button></form>
+  <small role="status"></small>
+</details>
+<script>
+(()=>{
+ const panel=document.getElementById('workSteps'), form=panel.querySelector('form'), input=form.querySelector('.form-control'), status=panel.querySelector('small');
+ async function sync(body){
+   panel.inert=true;
+   try{
+     const res=await fetch('/api/work/task/{{ task.id }}/',body?{method:'POST',headers:{'X-CSRFToken':form.elements.csrfmiddlewaretoken.value,'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+     if(!res.ok)throw Error();
+     const {items,recap,source}=await res.json();
+     const quote=panel.querySelector('#stepSource');
+     quote.hidden=!source;quote.textContent=source?'From @'+source.name+' · '+source.text:'';
+     panel.querySelector('#stepRecap').textContent=recap.join('\n');
+     status.textContent='';
+     if(body?.label)input.value='';
+     panel.querySelector('#stepCount').textContent=items.filter(i=>i.done).length+' / '+items.length;
+     panel.querySelector('#stepRows').replaceChildren(...items.map(i=>{
+       const row=document.createElement('div'),label=document.createElement('label'),box=document.createElement('input'),remove=document.createElement('button');
+       row.className='d-flex align-items-center justify-content-between gap-2 border-bottom py-1';
+       box.type='checkbox';box.checked=i.done;box.className='form-check-input me-2';
+       box.onchange=()=>{box.checked=i.done;sync({id:i.id,done:!i.done})};
+       label.append(box,document.createTextNode(i.label));label.className=i.done?'text-decoration-line-through text-muted':'text-break';
+       remove.className='btn btn-sm btn-light';remove.textContent='Remove';remove.onclick=()=>sync({id:i.id,remove:true});
+       row.append(label,remove);return row;
+     }));
+   }catch{status.textContent='Checklist unavailable. Reopen to retry.'}
+   finally{panel.inert=false}
+ }
+ panel.ontoggle=()=>{if(panel.open)sync()};
+ form.onsubmit=e=>{e.preventDefault();if(input.value.trim())sync({label:input.value.trim()})};
+})();
+</script>

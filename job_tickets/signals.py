@@ -251,6 +251,14 @@ def send_fcm_on_chat_message(sender, instance, created, **kwargs):
     """Dispatch FCM push notification whenever a non-system team/DM chat message is saved."""
     if not created:
         return
+    def refresh():
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+        layer = get_channel_layer()
+        if layer:
+            async_to_sync(layer.group_send)(f'conversation.{instance.channel_id}', {'type': 'conversation.changed'})
+
+    transaction.on_commit(refresh, robust=True)
     if instance.message_type == ChatMessage.MSG_SYSTEM:
         return
 

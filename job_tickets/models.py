@@ -1619,6 +1619,7 @@ class Task(models.Model):
         default=STATUS_OPEN,
         db_index=True,
     )
+    checklist = models.JSONField(default=list, blank=True)
     task_code = models.CharField(
         max_length=32,
         blank=True,
@@ -2030,6 +2031,7 @@ class ChannelMember(models.Model):
     """Member participation and read receipt tracking in a chat channel."""
     channel = models.ForeignKey(ChatChannel, on_delete=models.CASCADE, related_name='members')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='chat_memberships')
+    muted = models.BooleanField(default=False)
     last_read_message_id = models.BigIntegerField(default=0)
     last_read_at = models.DateTimeField(default=timezone.now)
 
@@ -2109,6 +2111,7 @@ class ChatMessage(models.Model):
         blank=True,
         related_name='deleted_chat_messages',
     )
+    saved_by = models.ManyToManyField(User, blank=True, related_name='saved_chat_messages')
     deleted_for_users = models.ManyToManyField(
         User,
         blank=True,

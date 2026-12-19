@@ -82,6 +82,20 @@ def _has_channel_access(channel, user):
     return ChannelMember.objects.filter(channel=channel, user=user).exists()
 
 
+def task_source(payload, user, workspace):
+    raw = payload.get('source_message_id')
+    if not raw:
+        return None
+    if not str(raw).isdigit():
+        raise ValueError('Invalid message')
+    msg = ChatMessage.objects.select_related('channel').filter(
+        pk=raw, channel__workspace=workspace, is_deleted_for_everyone=False
+    ).exclude(deleted_for_users=user).first()
+    if not msg or not _has_channel_access(msg.channel, user):
+        raise ValueError('Message unavailable')
+    return msg
+
+
 def _serialize_message(msg, current_user, member_read_map=None):
     """Format chat message into JSON-compatible dictionary."""
     sender_name = msg.sender.get_full_name() or msg.sender.username
@@ -1033,7 +1047,11 @@ def task_create_chat_api(request):
     """
     try:
         workspace = get_current_workspace(request)
-        if not workspace:
+        try:
+            source = task_source(request.POST, request.user, workspace)
+        except ValueError:
+            return JsonResponse({'ok': False, 'error': 'Message unavailable'}, status=400)
+        if not workspace and not source:
             workspace = CompanyWorkspace.objects.filter(status=CompanyWorkspace.STATUS_ACTIVE).first()
 
         title = (request.POST.get('title') or '').strip()
@@ -1144,13 +1162,14 @@ def task_create_chat_api(request):
             }
         )
 
-        channel = ChatChannel.get_or_create_workspace_group(workspace)
+        channel = source.channel if source else ChatChannel.get_or_create_workspace_group(workspace)
         assignee_str = f"to @{assigned_user.username}" if assigned_user else "to [Open Pool]"
         job_str = f" (Job: {job_reference.job_code})" if job_reference else ""
         ChatMessage.objects.create(
             channel=channel,
             sender=request.user,
             message_type=ChatMessage.MSG_TASK_CARD,
+            reply_to=source,
             text_content=f"📋 New Task Assigned {assignee_str}: #{task.task_code} - {task.title}{job_str}",
             linked_task=task,
         )
@@ -1216,6 +1235,7 @@ def _serialize_task_for_dashboard(t, current_user):
         'has_alarm': t.has_alarm,
         'alarm_time_str': alarm_str,
         'due_date_str': due_str,
+        'due_iso': t.due_date.isoformat() if t.due_date else '',
         'created_by_name': t.created_by.username if t.created_by else 'System',
         'assigned_name': t.get_assigned_name(),
         'assigned_user_id': assigned_user.id if assigned_user else None,

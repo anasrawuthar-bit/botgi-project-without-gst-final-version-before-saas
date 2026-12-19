@@ -89,7 +89,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      NotificationService.instance.clearDeliveredNotifications();
+      if (PushMessagingService.instance.lastSyncStatus != 'Registered on server') {
+        unawaited(PushMessagingService.instance.syncTokenWithBackend(widget.authService));
+      }
     }
   }
 
@@ -110,8 +112,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _initNotifications() async {
-    await NotificationService.instance.init();
-    await NotificationService.instance.clearDeliveredNotifications();
+    try {
+      await NotificationService.instance.init();
+    } catch (error) {
+      debugPrint('Local notification setup failed: $error');
+    }
+    if (!mounted) return;
     PushMessagingService.instance.attachSession(
       widget.authService,
       onForegroundEventRefresh: () {

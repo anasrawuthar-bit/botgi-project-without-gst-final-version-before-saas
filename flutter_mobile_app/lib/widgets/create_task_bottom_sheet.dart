@@ -10,17 +10,23 @@ class CreateTaskBottomSheet extends StatefulWidget {
     super.key,
     required this.tasksService,
     this.initialTitle,
+    this.initialDescription,
+    this.sourceMessageId,
     this.initialIsOpenPool = false,
   });
 
   final TasksService tasksService;
   final String? initialTitle;
+  final String? initialDescription;
+  final int? sourceMessageId;
   final bool initialIsOpenPool;
 
   static Future<TaskModel?> show(
     BuildContext context, {
     required TasksService tasksService,
     String? initialTitle,
+    String? initialDescription,
+    int? sourceMessageId,
     bool initialIsOpenPool = false,
   }) {
     return showModalBottomSheet<TaskModel>(
@@ -35,6 +41,8 @@ class CreateTaskBottomSheet extends StatefulWidget {
         child: CreateTaskBottomSheet(
           tasksService: tasksService,
           initialTitle: initialTitle,
+          initialDescription: initialDescription,
+          sourceMessageId: sourceMessageId,
           initialIsOpenPool: initialIsOpenPool,
         ),
       ),
@@ -61,6 +69,7 @@ class _CreateTaskBottomSheetState extends State<CreateTaskBottomSheet> {
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.initialTitle ?? '');
+    _descController.text = widget.initialDescription ?? '';
     _isOpenToAll = widget.initialIsOpenPool;
   }
 
@@ -130,6 +139,7 @@ class _CreateTaskBottomSheetState extends State<CreateTaskBottomSheet> {
       final task = await widget.tasksService.createTask(
         title: _titleController.text.trim(),
         description: _descController.text.trim(),
+        sourceMessageId: widget.sourceMessageId,
         priority: _priority,
         isOpenToAll: _isOpenToAll,
         hasAlarm: _hasAlarm,
@@ -324,6 +334,14 @@ class _CreateTaskBottomSheetState extends State<CreateTaskBottomSheet> {
             ],
             const SizedBox(height: 10),
 
+            Wrap(children:[
+              TextButton(onPressed:_dueDate?.subtract(const Duration(minutes:30)).isAfter(DateTime.now())==true?()=>setState((){
+                _hasAlarm=true;_alarmTime=_dueDate!.subtract(const Duration(minutes:30));
+              }):null,child:const Text('30 min before due')),
+              TextButton(onPressed:()=>setState((){
+                final now=DateTime.now();_hasAlarm=true;_alarmTime=DateTime(now.year,now.month,now.day+1,9);
+              }),child:const Text('Tomorrow 9 AM')),
+            ]),
             // Due Date Picker Button
             InkWell(
               onTap: _pickDueDate,

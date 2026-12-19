@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../widgets/work_tools.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -235,6 +236,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           _buildHeaderCard(_task!),
                           const SizedBox(height: 12),
                           _buildAlarmCard(_task!),
+                          WorkChecklist(widget.tasksService.authService, widget.taskId),
                           const SizedBox(height: 12),
                           if (_task!.jobReference != null) ...[
                             _buildLinkedJobBanner(_task!),

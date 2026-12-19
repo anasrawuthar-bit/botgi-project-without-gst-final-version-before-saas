@@ -2642,6 +2642,11 @@ def mobile_api_tasks(request):
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
             payload = request.POST
 
+        from .team_chat_views import task_source
+        try:
+            source = task_source(payload, user, workspace)
+        except ValueError:
+            return JsonResponse({'error': 'Message unavailable'}, status=400)
         title = (payload.get('title') or '').strip()
         if not title:
             return JsonResponse({'error': 'missing_title', 'message': 'Task title is required.'}, status=400)
@@ -2748,7 +2753,9 @@ def mobile_api_tasks(request):
 
         # Post Task Card into Chat
         try:
-            if is_private_chat:
+            if source:
+                channel = source.channel
+            elif is_private_chat:
                 channel = ChatChannel.get_or_create_task_channel(task)
             else:
                 channel = ChatChannel.get_or_create_workspace_group(workspace)
@@ -2756,6 +2763,7 @@ def mobile_api_tasks(request):
                 channel=channel,
                 sender=user,
                 message_type=ChatMessage.MSG_TASK_CARD,
+                reply_to=source,
                 text_content=f"📋 New Task Created: #{task.task_code} - {task.title}",
                 linked_task=task,
             )
@@ -2806,7 +2814,7 @@ def mobile_api_tasks(request):
                 Q(assigned_to=user.technician_profile) | Q(assigned_to__user=user)
             )
         else:
-            base_qs = scope_to_workspace(Task.objects.all(), workspace).filter(assigned_to__user=user)
+            base_qs = scope_to_workspace(Task.objects.all(), workspace).filter(Q(assigned_to__user=user) | Q(assigned_user=user))
     else:
         base_qs = scope_to_workspace(Task.objects.all(), workspace)
 
@@ -2826,7 +2834,7 @@ def mobile_api_tasks(request):
         ).count()
     else:
         my_tasks_count = workspace_all.filter(
-            assigned_to__user=user,
+            Q(assigned_to__user=user) | Q(assigned_user=user),
             status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS]
         ).count()
 
@@ -2857,6 +2865,9 @@ def mobile_api_tasks(request):
         qs = qs.filter(
             Q(title__icontains=q) |
             Q(description__icontains=q) |
+            Q(task_code__icontains=q) |
+            Q(job_reference__customer_name__icontains=q) |
+            Q(job_reference__device_type__icontains=q) |
             Q(job_reference__job_code__icontains=q)
         )
 
@@ -3766,6 +3777,7 @@ def mobile_api_chat_messages(request, channel_id):
         'channel_name': channel.get_display_name_for(user),
         'channel_type': channel.channel_type,
         'messages': messages_data,
+        'member_reads': list(member_read_map.values()),
         'deleted_message_ids': deleted_ids,
         'hidden_message_ids': hidden_ids,
         'count': len(messages_data),

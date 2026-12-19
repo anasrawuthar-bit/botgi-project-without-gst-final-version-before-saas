@@ -13,6 +13,9 @@ import '../widgets/app_error_view.dart';
 import '../widgets/app_snackbar.dart';
 import 'chat_conversation_screen.dart';
 import 'tasks_screen.dart';
+import 'task_detail_screen.dart';
+import 'job_detail_screen.dart';
+import '../widgets/work_tools.dart';
 
 class TeamChatScreen extends StatefulWidget {
   const TeamChatScreen({
@@ -144,6 +147,32 @@ class _TeamChatScreenState extends State<TeamChatScreen>
     _loadChannels(silent: true);
   }
 
+  Future<void> _searchWork() async {
+    Future<Map<String,dynamic>>? search;
+    final result=await showDialog<Map<String,dynamic>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>AlertDialog(
+      title:const Text('Search workspace'),
+      content:SizedBox(width:420,height:360,child:Column(children:[
+        TextField(autofocus:true,textInputAction:TextInputAction.search,decoration:const InputDecoration(hintText:'Chat, task, job or customer'),
+          onSubmitted:(q)=>update(()=>search=workRequest(widget.authService,'search/0',query:{'q':q}))),
+        if(search!=null)Expanded(child:FutureBuilder<Map<String,dynamic>>(future:search,builder:(ctx,s){
+          if(s.hasError)return const Center(child:Text('Search failed. Try again.'));
+          if(s.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
+          final rows=s.data!['results'] as List;
+          if(rows.isEmpty)return const Center(child:Text('No matches'));
+          return ListView(children:[for(final row in rows)ListTile(title:Text(row['label'],maxLines:2,overflow:TextOverflow.ellipsis),
+            subtitle:Text(row['kind']),onTap:()=>Navigator.pop(ctx,row))]);
+        })),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))])));
+    if(!mounted||result==null)return;
+    if(result['kind']=='Chat'){
+      _openConversation(ChatChannelModel(id:result['channel'],name:result['name'],partnerName:result['name'],channelType:result['type'],isPrivate:result['private']));
+    }else if(result['kind']=='Task'&&widget.tasksService!=null){
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>TaskDetailScreen(taskId:result['id'],tasksService:widget.tasksService!,jobsService:widget.jobsService)));
+    }else if(result['kind']=='Job'&&widget.jobsService!=null){
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>JobDetailScreen(jobCode:result['code'],jobsService:widget.jobsService!,tasksService:widget.tasksService)));
+    }
+  }
+
   void _showNewChatBottomSheet() {
     final members = _channelsData?.teamMembers ?? [];
     showModalBottomSheet(
@@ -209,6 +238,7 @@ class _TeamChatScreenState extends State<TeamChatScreen>
           ],
         ),
         actions: [
+          IconButton(tooltip:'Search workspace',onPressed:_searchWork,icon:const Icon(Icons.search)),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Refresh',

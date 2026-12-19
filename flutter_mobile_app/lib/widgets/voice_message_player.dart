@@ -68,6 +68,7 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
     super.dispose();
   }
 
+  double _rate=1;
   Future<void> _togglePlayPause() async {
     try {
       if (_playerState == PlayerState.playing) {
@@ -75,6 +76,7 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
       } else {
         setState(() => _isLoading = true);
         await _player.play(UrlSource(widget.url));
+        await _player.setPlaybackRate(_rate);
         if (mounted) setState(() => _isLoading = false);
       }
     } catch (_) {
@@ -103,6 +105,10 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          InkWell(onTap:(){
+            setState(()=>_rate=_rate==2?1:_rate+.5);
+            if(isPlaying)_player.setPlaybackRate(_rate);
+          },child:Padding(padding:const EdgeInsets.symmetric(vertical:12,horizontal:4),child:Text('$_rate×',style:TextStyle(color:primaryColor)))),
           // Play / Pause / Loading button
           InkWell(
             onTap: _isLoading ? null : _togglePlayPause,

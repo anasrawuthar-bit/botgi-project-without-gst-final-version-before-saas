@@ -155,6 +155,22 @@ class ChatMessageTaskCardModel {
   }
 }
 
+class ChatReplyModel {
+  const ChatReplyModel({required this.id, required this.senderName, required this.text, required this.fileName});
+
+  final int id;
+  final String senderName;
+  final String text;
+  final String fileName;
+
+  factory ChatReplyModel.fromJson(Map<String, dynamic> json) => ChatReplyModel(
+    id: json['id'] as int? ?? 0,
+    senderName: (json['sender_name'] ?? 'User').toString(),
+    text: (json['text_content'] ?? '').toString(),
+    fileName: (json['file_name'] ?? '').toString(),
+  );
+}
+
 class ChatMessageModel {
   final int id;
   final int senderId;
@@ -173,6 +189,7 @@ class ChatMessageModel {
   final bool canDeleteEveryone;
   final List<String> mentions;
   final bool isMentioned;
+  final ChatReplyModel? replyTo;
 
   const ChatMessageModel({
     required this.id,
@@ -192,6 +209,7 @@ class ChatMessageModel {
     this.canDeleteEveryone = false,
     this.mentions = const [],
     this.isMentioned = false,
+    this.replyTo,
   });
 
   bool get isVoice =>
@@ -237,6 +255,9 @@ class ChatMessageModel {
       canDeleteEveryone: json['can_delete_everyone'] == true,
       mentions: (json['mentions'] as List? ?? []).map((e) => e.toString()).toList(),
       isMentioned: json['is_mentioned'] == true,
+      replyTo: json['reply_to'] is Map<String, dynamic>
+          ? ChatReplyModel.fromJson(json['reply_to'] as Map<String, dynamic>)
+          : null,
     );
   }
 }

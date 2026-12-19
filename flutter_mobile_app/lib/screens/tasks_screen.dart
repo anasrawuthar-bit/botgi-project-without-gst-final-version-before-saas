@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
 
@@ -58,6 +59,35 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
 
   TaskListResponse? _cachedResponse;
   bool _isSyncing = false;
+  int _generation = 0;
+  String _due = 'All dates';
+  bool _board = false;
+  String get _viewKey => 'work-view-${widget.tasksService.authService.currentUser?['id'] ?? widget.tasksService.authService.accessToken.hashCode}';
+
+  Future<void> _viewAction(String action) async {
+    if(action=='board'){setState(()=>_board=!_board);return;}
+    final prefs=await SharedPreferences.getInstance();
+    if(!mounted)return;
+    if(action=='save'){
+      await prefs.setStringList(_viewKey,[_currentBucket.name,_priorityFilter,_due,_searchController.text,_board.toString()]);
+      if(mounted)AppSnackbar.showInfo(context,'Saved on this device');
+      return;
+    }
+    final view=prefs.getStringList(_viewKey);
+    if(view==null||view.length!=5){AppSnackbar.showInfo(context,'Save a view first');return;}
+    setState((){
+      _currentBucket=TaskBucket.values.byName(view[0]);_priorityFilter=view[1];_due=view[2];
+      _searchController.text=view[3];_board=view[4]=='true';
+    });
+    _loadTasks();
+  }
+
+  String _period(TaskModel task, DateTime now) {
+    final due = DateTime.tryParse(task.dueDateIso)?.toLocal();
+    if (task.isOverdue || (due != null && due.isBefore(now))) return 'Overdue';
+    if (due == null) return 'No date';
+    return DateUtils.isSameDay(due, now) ? 'Today' : 'Upcoming';
+  }
   String? _errorMessage;
   Object? _lastError;
 
@@ -200,7 +230,9 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
   }
 
   Future<void> _loadTasks({bool silent = false}) async {
+    final generation = ++_generation;
     final startedAt = DateTime.now();
+    if (!silent) _cachedResponse = null;
     _syncFiltersWithBucket();
     final cached = widget.tasksService.getCachedTasksWithMetrics(
       status: _statusFilter,
@@ -240,7 +272,7 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
         poolOnly: _showPool,
         createdByMe: _createdByMe,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _cachedResponse = res;
         _metrics = res.metrics;
@@ -256,6 +288,7 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
         }
       }
       if (!mounted) return;
+      if (generation != _generation) return;
       final msg = TasksService.formatError(e);
       setState(() {
         _isSyncing = false;
@@ -333,7 +366,7 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
     final buckets = [
       (
         bucket: TaskBucket.myTasks,
-        title: 'My Tasks',
+        title: 'My Work',
         icon: Icons.assignment_ind_rounded,
         count: _metrics.myTasks > 0 ? _metrics.myTasks : _metrics.active,
         color: const Color(0xFF2563EB),
@@ -377,6 +410,7 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
               if (_currentBucket != b.bucket) {
                 setState(() {
                   _currentBucket = b.bucket;
+                  _due = 'All dates';
                 });
                 _loadTasks();
               }
@@ -478,6 +512,11 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
               onSubmitted: (_) => _loadTasks(),
             ),
           ),
+          PopupMenuButton<String>(tooltip:'Work views',onSelected:_viewAction,itemBuilder:(_)=>[
+            PopupMenuItem(value:'board',child:Text(_board?'List view':'Board view')),
+            const PopupMenuItem(value:'save',child:Text('Save view')),
+            const PopupMenuItem(value:'restore',child:Text('Restore saved view')),
+          ]),
           const SizedBox(width: 8),
           PopupMenuButton<String>(
             icon: Container(
@@ -576,7 +615,16 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
       );
     }
 
-    var tasks = _cachedResponse?.tasks ?? [];
+    final now = DateTime.now();
+    var tasks = [...?_cachedResponse?.tasks];
+    if (_currentBucket != TaskBucket.completed) {
+      if (_due != 'All dates') tasks.removeWhere((t) => _period(t, now) != _due);
+      tasks.sort((a,b) {
+        final x = DateTime.tryParse(a.dueDateIso);
+        final y = DateTime.tryParse(b.dueDateIso);
+        return x == null ? (y == null ? a.id.compareTo(b.id) : 1) : (y == null ? -1 : x.compareTo(y));
+      });
+    }
     if (_currentBucket == TaskBucket.openPool) {
       // In Open Pool, never show claimed or assigned tasks
       tasks = tasks.where((t) => t.isClaimable && t.assignedTo.isEmpty && t.claimedAt.isEmpty).toList();
@@ -616,6 +664,18 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
       );
     }
 
+    if(_board){
+      final columns=<String,List<TaskModel>>{};
+      for(final task in tasks){(columns[task.statusDisplay]??=[]).add(task);}
+      return ListView(scrollDirection:Axis.horizontal,children:[
+        for(final entry in columns.entries)SizedBox(width:MediaQuery.sizeOf(context).width.clamp(300,420).toDouble()*.9,
+          child:Column(children:[
+            ListTile(title:Text(entry.key),trailing:Text('${entry.value.length}')),
+            Expanded(child:ListView.builder(padding:const EdgeInsets.fromLTRB(10,0,10,90),itemCount:entry.value.length,
+              itemBuilder:(_,i)=>Padding(padding:const EdgeInsets.only(bottom:10),child:_buildTaskCard(entry.value[i])))),
+          ])),
+      ]);
+    }
     return RefreshIndicator(
       onRefresh: () async => _loadTasks(silent: true),
       child: ListView.separated(
@@ -624,7 +684,11 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
         separatorBuilder: (context, index) => const SizedBox(height: 10),
         itemBuilder: (context, index) {
           final task = tasks[index];
-          return _buildTaskCard(task);
+          if (_currentBucket == TaskBucket.completed || index > 0 && _period(tasks[index-1], now) == _period(task, now)) return _buildTaskCard(task);
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_period(task, now), style: Theme.of(context).textTheme.titleMedium)),
+            _buildTaskCard(task),
+          ]);
         },
       ),
     );
@@ -653,6 +717,11 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
 
         // Search Bar & Priority Filter
         _buildSearchAndFilterBar(),
+        if (_currentBucket != TaskBucket.completed)
+          SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(children: [for (final label in ['All dates','Overdue','Today','Upcoming','No date'])
+              Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(label: Text(label), selected: _due == label,
+                onSelected: (_) => setState(() => _due = label)))])),
 
         // Task List
         Expanded(

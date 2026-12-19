@@ -3,7 +3,11 @@ from django.urls import path
 from . import views
 from . import whatsapp_views
 
+from .views import collaboration
+
 urlpatterns = [
+    path('api/work/<str:kind>/<int:pk>/', collaboration.web),
+    path('api/mobile/work/<str:kind>/<int:pk>/', collaboration.mobile),
     # Public-facing views
     path('', views.home, name='home'),
     path('login/', views.login_view, name='login'),

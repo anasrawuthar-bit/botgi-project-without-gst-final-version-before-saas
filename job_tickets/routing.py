@@ -5,6 +5,7 @@ from . import consumers
 
 # A list of all WebSocket URL patterns your app supports
 websocket_urlpatterns = [
+    re_path(r'^ws/chat/(?P<channel_id>\d+)/$', consumers.ConversationConsumer.as_asgi()),
     # 1. Job-specific status for client/detail pages
     re_path(r'ws/job_status/(?P<job_code>\w+)/$', consumers.JobStatusConsumer.as_asgi()),
     

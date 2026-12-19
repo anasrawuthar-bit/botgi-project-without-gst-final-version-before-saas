@@ -1159,6 +1159,16 @@ html.init-task-view #chatSidebar {
                     </div>
                 </div>
 
+                <div class="d-flex gap-1 p-2 border-bottom">
+                  <input id="findChat" type="search" placeholder="Find messages or files" class="form-control form-control-sm" aria-label="Search conversation">
+                  <button class="btn btn-sm btn-light" onclick="findMessages('search')">Find</button>
+                  <button class="btn btn-sm btn-light" onclick="searchWork()">All</button>
+                  <button class="btn btn-sm btn-light" onclick="findMessages('saved')">Saved</button>
+                  <button class="btn btn-sm btn-light" onclick="findMessages('summary')" title="Highlights from the last 100 text messages">Recap</button>
+                  <button class="btn btn-sm btn-light" onclick="findMessages('mentions')">@Me</button>
+                  <button class="btn btn-sm btn-light" id="muteChat" onclick="chatPreference({muted:!chatMuted})">Mute</button>
+                </div>
+                <div id="chatMatches" class="overflow-auto" style="max-height:32%" hidden></div>
                 <!-- Messages Stream -->
                 <div class="chat-messages-area" id="chatMessagesArea">
                     <div class="text-center py-4 text-muted small chat-spinner-wrap" id="chat-loading-spinner">
@@ -1264,7 +1274,10 @@ html.init-task-view #chatSidebar {
             <div id="view-my-tasks" class="d-none flex-column h-100 task-view-container">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 pb-2 border-bottom">
                     <div>
-                        <h4 class="fw-bold text-dark mb-0.5">My Assigned Tasks</h4>
+                        <h4 class="fw-bold text-dark mb-0.5">My Work</h4>
+                        <select id="myPeriod" aria-label="Due date" class="form-select form-select-sm w-auto mt-2" onchange="filterTaskGrid(null,'my-tasks-list','my-priority-filter')">
+                          <option value="">All dates</option><option>Overdue</option><option>Today</option><option>Upcoming</option><option>No date</option>
+                        </select>
                         <p class="text-muted small mb-0">Tasks specifically assigned to you or claimed by you from the pool.</p>
                     </div>
                     <div class="d-flex align-items-center gap-2 ms-auto">
@@ -1284,7 +1297,7 @@ html.init-task-view #chatSidebar {
 
                 <div class="row g-3 row-cols-1 row-cols-md-2 row-cols-xl-3" id="my-tasks-list">
                     {% for t in my_tasks %}
-                    <div class="col" id="task-card-item-{{ t.id }}" data-search-text="{{ t.task_code|lower }} {{ t.title|lower }} {{ t.description|lower }} {% if t.job_reference %}{{ t.job_reference.job_code|lower }} {{ t.job_reference.customer_name|lower }}{% endif %}" data-priority="{{ t.priority }}">
+                    <div class="col" id="task-card-item-{{ t.id }}" data-due="{{ t.due_date|date:'c' }}" data-search-text="{{ t.task_code|lower }} {{ t.title|lower }} {{ t.description|lower }} {% if t.job_reference %}{{ t.job_reference.job_code|lower }} {{ t.job_reference.customer_name|lower }}{% endif %}" data-priority="{{ t.priority }}">
                         <div class="card h-100 task-board-card p-3 shadow-2xs" onclick="openTaskDetailModal({{ t.id }})">
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle fw-bold" style="font-size: 0.82rem;">{{ t.task_code|default:t.id }}</span>
@@ -1784,6 +1797,8 @@ html.init-task-view #chatSidebar {
                         <div class="col-6">
                             <label class="form-label small fw-bold text-dark mb-1">Due Date</label>
                             <input type="datetime-local" name="due_date" class="form-control form-control-sm">
+                            <button class="btn btn-sm btn-light" type="button" onclick="quickReminder(this.form,30)">30 min before due</button>
+                            <button class="btn btn-sm btn-light" type="button" onclick="quickReminder(this.form,0)">Tomorrow 9 AM</button>
                         </div>
                     </div>
 
@@ -2047,6 +2062,7 @@ html.init-task-view #chatSidebar {
 
 <script>
 let currentChannelId = {{ group_channel.id }};
+{% include 'job_tickets/_chat_tools.js' %}
 let currentActiveMode = 'chat';
 let lastMessageId = 0;
 let lastRenderedDateKey = '';  // Track last date separator rendered, format: 'YYYY-MM-DD'
@@ -2361,7 +2377,7 @@ function renderTaskCardHtml(t, tabType) {
     const searchText = `${(t.task_code || '').toLowerCase()} ${(t.title || '').toLowerCase()} ${(t.description || '').toLowerCase()} ${t.job_reference ? ((t.job_reference.job_code || '') + ' ' + (t.job_reference.customer_name || '')).toLowerCase() : ''}`;
 
     return `
-        <div class="col" id="task-card-item-${t.id}" data-search-text="${escapeHtml(searchText)}" data-priority="${t.priority}">
+        <div class="col" id="task-card-item-${t.id}" data-due="${escapeHtml(t.due_iso || '')}" data-search-text="${escapeHtml(searchText)}" data-priority="${t.priority}">
             <div class="card h-100 task-board-card p-3 shadow-2xs" onclick="openTaskDetailModal(${t.id})">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <span class="badge bg-primary-subtle text-primary border border-primary-subtle fw-bold" style="font-size: 0.82rem;">${escapeHtml(t.task_code)}</span>
@@ -2415,6 +2431,7 @@ function refreshTasksData() {
                     `;
                 } else {
                     container.innerHTML = t.items.map(item => renderTaskCardHtml(item, t.tabType)).join('');
+                    if(t.listId==='my-tasks-list')filterTaskGrid(null,t.listId,'my-priority-filter');
                 }
             });
 
@@ -2591,6 +2608,11 @@ function switchViewMode(mode) {
 
 function selectChannel(channelId, channelName, isPrivate, channelType) {
     currentChannelId = channelId;
+    sourceMessages.clear();
+    connectConversation();
+    matchesPanel.replaceChildren();matchesPanel.hidden=true;
+    composer.value=sessionStorage.getItem(draftKey())||'';
+    clearPendingFile();chatMuted=false;chatPreference();
     lastMessageId = 0;
     lastRenderedDateKey = '';
     cancelReply();
@@ -2642,11 +2664,12 @@ function openDirectMessage(userId, userName) {
 }
 
 function loadMessages(forceScroll) {
+    const requestedChannel=currentChannelId;
     fetch('/api/chat/' + currentChannelId + '/messages/?after_id=' + lastMessageId)
         .then(res => res.json())
         .then(data => {
             const area = document.getElementById('chatMessagesArea');
-            if (!area) return;
+            if (!area || requestedChannel!==currentChannelId) return;
 
             // Remove any and all loading spinners
             const spinner = document.getElementById('chat-loading-spinner');
@@ -2682,9 +2705,9 @@ function loadMessages(forceScroll) {
                     }
                 });
 
-                if (triggerChime) {
+                if (!chatMuted && triggerChime) {
                     playMentionChime();
-                } else if (triggerIncomingSound) {
+                } else if (!chatMuted && triggerIncomingSound) {
                     playIncomingMessageChime();
                 }
 
@@ -3191,6 +3214,7 @@ function renderMessageBubble(msg, container) {
     const div = document.createElement('div');
     div.id = 'chat-msg-' + msg.id;
     div.dataset.messageId = msg.id;
+    if(!msg.is_deleted)sourceMessages.set(msg.id,msg);
 
     if (msg.message_type === 'system') {
         div.className = 'chat-bubble bubble-system';
@@ -3262,6 +3286,11 @@ function renderMessageBubble(msg, container) {
                 <div>${actionBtnHtml}</div>
             </div>
         `;
+        if(msg.reply_to){
+          const quote=document.createElement('button');quote.className='btn btn-sm btn-light text-truncate w-100';
+          quote.textContent='↩ '+msg.reply_to.sender_name+' · '+(msg.reply_to.text_content||msg.reply_to.file_name);
+          quote.onclick=e=>{e.stopPropagation();scrollToMessage(msg.reply_to.id)};div.prepend(quote);
+        }
         container.appendChild(div);
         return;
     }
@@ -3273,6 +3302,8 @@ function renderMessageBubble(msg, container) {
 
     let actionsHtml = `
         <div class="chat-bubble-actions">
+            <button type="button" class="bubble-action-btn" onclick="chatPreference({id:${msg.id}})" title="Save / unsave"><i class="fa-regular fa-bookmark"></i></button>
+            <button type="button" class="bubble-action-btn" onclick="taskFromMessage(${msg.id})" title="Create task from message"><i class="fa-solid fa-list-check"></i></button>
             <button type="button" class="bubble-action-btn" onclick="event.stopPropagation(); startReply(${msg.id}, '${safeSenderName}', '${safeSnippet}')" title="Reply">
                 <i class="fa-solid fa-reply"></i>
             </button>
@@ -3328,6 +3359,7 @@ function renderMessageBubble(msg, container) {
             ${!msg.is_me ? `<div class="sender-label mb-1" style="color: #6366f1; font-weight: 700;">${escapeHtml(msg.sender_name)}</div>` : ''}
             ${replyQuoteHtml}
             <div class="voice-player-row">
+                <button type="button" class="btn btn-sm btn-light" onclick="const a=document.getElementById('${audioId}');a.playbackRate=a.playbackRate===2?1:a.playbackRate+.5;this.textContent=a.playbackRate+'×'">1×</button>
                 <button type="button" class="voice-play-btn" id="playbtn-${audioId}" onclick="togglePlayVoice('${audioId}')" title="Play Voice Note">
                     <i class="fa-solid fa-play" id="icon-${audioId}" style="margin-left: 2px;"></i>
                 </button>
@@ -3530,24 +3562,34 @@ function handleSendMessage(e) {
         formData.append('media_file', selectedFile);
     }
 
-    input.value = '';
-    clearPendingFile();
-    cancelReply();
-    scrollToBottom(true);
+    const channel=currentChannelId, pending=selectedFile, reply=document.getElementById('replyToIdInput').value;
+    if(input.readOnly)return;
+    input.readOnly=true;
 
-    fetch('/api/chat/' + currentChannelId + '/send/', {
-        method: 'POST',
-        body: formData
+    const progress=document.createElement('progress');
+    progress.className='w-100';progress.max=1;
+    if(pending)input.closest('form').before(progress);
+    new Promise((resolve,reject)=>{
+        const xhr=new XMLHttpRequest();
+        xhr.open('POST','/api/chat/'+channel+'/send/');
+        xhr.upload.onprogress=e=>{if(e.lengthComputable)progress.value=e.loaded/e.total};
+        xhr.timeout=120000;xhr.onerror=xhr.ontimeout=xhr.onabort=reject;
+        xhr.onload=()=>{try{resolve(JSON.parse(xhr.responseText))}catch(e){reject(e)}};
+        xhr.send(formData);
     })
-    .then(res => res.json())
     .then(data => {
         if (data.ok) {
+            if(channel!==currentChannelId)return;
+            if(input.value.trim()===text){input.value='';sessionStorage.removeItem(draftKey())}
+            if(selectedFile===pending)clearPendingFile();
+            if(document.getElementById('replyToIdInput').value===reply)cancelReply();
             loadMessages('smooth');
         } else {
             showToast(data.error || 'Failed to send message.', 'error');
         }
     })
-    .catch(err => console.error('Error sending message:', err));
+    .catch(()=>showToast('Send failed. Press send to retry.','error'))
+    .finally(()=>{input.readOnly=false;progress.remove()});
 }
 
 function triggerFileUpload(acceptPattern) {
@@ -3631,24 +3673,31 @@ function stopAndSendVoiceRecording() {
     const durationSec = Math.max(1, Math.floor((Date.now() - recordStartTime) / 1000));
     clearInterval(recordTimerInterval);
 
+    const voiceChannel=currentChannelId;
     mediaRecorder.onstop = () => {
+        mediaRecorder.stream.getTracks().forEach(track=>track.stop());
         const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
         const formData = new FormData();
         formData.append('message_type', 'voice');
         formData.append('media_file', audioBlob, 'voice_note_' + Date.now() + '.webm');
         formData.append('duration_seconds', durationSec);
 
-        fetch('/api/chat/' + currentChannelId + '/send/', {
-            method: 'POST',
-            body: formData
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.ok) {
-                loadMessages('smooth');
-            }
-        })
-        .catch(err => console.error('Error uploading voice note:', err));
+        const dialog=document.createElement('dialog'),audio=document.createElement('audio'),send=document.createElement('button'),discard=document.createElement('button');
+        dialog.className='border-0 rounded-4 shadow p-3';
+        audio.controls=true;audio.src=URL.createObjectURL(audioBlob);
+        send.className='btn btn-primary';send.textContent='Send voice note';
+        discard.className='btn btn-light';discard.textContent='Discard';
+        discard.onclick=()=>dialog.close();
+        dialog.onclose=()=>{audio.pause();URL.revokeObjectURL(audio.src);dialog.remove()};
+        send.onclick=async()=>{
+          send.disabled=true;audio.pause();
+          try{
+            const res=await fetch('/api/chat/'+voiceChannel+'/send/',{method:'POST',headers:{'X-CSRFToken':document.querySelector('[name=csrfmiddlewaretoken]').value},body:formData});
+            if(!(await res.json()).ok)throw Error();
+            dialog.close();if(currentChannelId===voiceChannel)loadMessages('smooth');
+          }catch{send.disabled=false;send.textContent='Retry upload'}
+        };
+        dialog.append(audio,document.createElement('br'),discard,send);document.body.append(dialog);dialog.showModal();
     };
 
     mediaRecorder.stop();
@@ -4268,6 +4317,7 @@ function handleCreateTask(e) {
     const form = e.target;
     const formData = new FormData(form);
 
+    if(form.dataset.source)formData.set('source_message_id',form.dataset.source);
     const btn = document.getElementById('btnSubmitTask');
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1.5"></span>Creating...';
@@ -4334,7 +4384,10 @@ function filterTaskGrid(query, containerId, prioritySelectId) {
         const matchesQuery = !q || cardText.includes(q);
         const matchesPriority = !priorityVal || cardPriority === priorityVal;
 
-        if (matchesQuery && matchesPriority) {
+        const period=containerId==='my-tasks-list'?document.getElementById('myPeriod').value:'';
+        const due=new Date(card.dataset.due),now=new Date();
+        const bucket=isNaN(due)?'No date':due<now?'Overdue':due.toDateString()===now.toDateString()?'Today':'Upcoming';
+        if (matchesQuery && matchesPriority && (!period || bucket===period)) {
             card.classList.remove('d-none');
             visibleCount++;
         } else {
