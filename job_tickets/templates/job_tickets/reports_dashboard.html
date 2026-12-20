@@ -384,7 +384,7 @@
                 <div class="kpi-tile border-start border-3 {% if financial_summary.period_net_profit >= 0 %}border-success{% else %}border-danger{% endif %}">
                     <div class="d-flex justify-content-between align-items-center">
                         <span class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Net Profit</span>
-                        <span class="badge bg-success-subtle text-success border border-success-subtle">{{ financial_summary.overall_margin|floatformat:1 }}% Margin</span>
+                        <span class="badge {% if financial_summary.period_net_profit >= 0 %}bg-success-subtle text-success border border-success-subtle{% else %}bg-danger-subtle text-danger border border-danger-subtle{% endif %}">{{ financial_summary.net_profit_margin|default_if_none:financial_summary.overall_margin|floatformat:1 }}% Margin</span>
                     </div>
                     <div class="h4 fw-bold {% if financial_summary.period_net_profit >= 0 %}text-success{% else %}text-danger{% endif %} mb-0 mt-1">&#8377;{{ financial_summary.period_net_profit|floatformat:2 }}</div>
                 </div>
@@ -415,7 +415,7 @@
                             <th scope="col" class="ps-3">Category</th>
                             <th scope="col" class="text-end">Revenue</th>
                             <th scope="col" class="text-end">Recorded Cost</th>
-                            <th scope="col" class="text-end pe-3">Gross Margin</th>
+                            <th scope="col" class="text-end pe-3">Profit / Margin</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -466,7 +466,7 @@
                         <tr>
                             <th scope="row" class="ps-3">
                                 Totals
-                                <span class="badge bg-success ms-1" style="font-size: 0.72rem;">{{ financial_summary.overall_margin|floatformat:1 }}% Margin</span>
+                                <span class="badge {% if financial_summary.period_net_profit >= 0 %}bg-success{% else %}bg-danger{% endif %} ms-1" style="font-size: 0.72rem;">{{ financial_summary.net_profit_margin|default_if_none:financial_summary.overall_margin|floatformat:1 }}% Margin</span>
                             </th>
                             <td class="text-end text-dark">&#8377;{{ financial_summary.overall_revenue|floatformat:2 }}</td>
                             <td class="text-end text-danger">&#8377;{{ financial_summary.period_total_expenses|default:financial_summary.overall_expense|floatformat:2 }}</td>
@@ -475,6 +475,12 @@
                     </tfoot>
                 </table>
             </div>
+            {% if financial_summary.period_unclosed_job_expenses > 0 %}
+            <div class="card-footer bg-light py-2 px-3 small text-muted border-top">
+                <i class="fa-solid fa-circle-info me-1"></i>
+                Note: &#8377;{{ financial_summary.period_unclosed_job_expenses|floatformat:2 }} in direct job expenses dated in this period on jobs not closed in the selected period are excluded from these totals.
+            </div>
+            {% endif %}
         </div>
     </section>
     {% endif %}

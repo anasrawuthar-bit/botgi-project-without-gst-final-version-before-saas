@@ -330,7 +330,7 @@
             </div>
             <div class="d-flex align-items-center gap-1.5 me-2">
                 <span class="rounded-circle d-inline-block" style="width: 10px; height: 10px; background-color: #ef4444;"></span>
-                <span class="text-secondary">Direct Costs (COGS):</span>
+                <span class="text-secondary">Direct Costs (COGS + Job Exp):</span>
                 <strong class="text-danger">&#8377;{{ overall_expense|floatformat:2 }}</strong>
             </div>
             <div class="d-flex align-items-center gap-1.5 me-2">
@@ -341,7 +341,7 @@
             <div class="d-flex align-items-center gap-1.5 ms-auto">
                 <span class="rounded-circle d-inline-block" style="width: 10px; height: 10px; background-color: #059669;"></span>
                 <span class="text-secondary">True Net Profit:</span>
-                <strong class="text-success">&#8377;{{ period_net_profit|floatformat:2 }} ({{ overall_margin|floatformat:1 }}% Margin)</strong>
+                <strong class="{% if period_net_profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ period_net_profit|floatformat:2 }} ({{ net_profit_margin|default_if_none:overall_margin|floatformat:1 }}% Margin)</strong>
             </div>
         </div>
 
@@ -367,7 +367,7 @@
                             <th>Block</th>
                             <th>Basis</th>
                             <th class="text-end">Revenue</th>
-                            <th class="text-end">Expense (COGS)</th>
+                            <th class="text-end">Expense</th>
                             <th class="text-end">Profit</th>
                         </tr>
                     </thead>
@@ -417,15 +417,21 @@
                         <tr class="fw-bold table-light border-top border-2">
                             <td colspan="2">
                                 Totals ({{ jobs_closed_count }} Closed Jobs{% if direct_stock_sales_count %} + {{ direct_stock_sales_count }} Retail Sales{% endif %})
-                                <span class="badge bg-success ms-1" style="font-size: 0.72rem;">{{ overall_margin|floatformat:1 }}% Margin</span>
+                                <span class="badge {% if period_net_profit >= 0 %}bg-success{% else %}bg-danger{% endif %} ms-1" style="font-size: 0.72rem;">{{ net_profit_margin|default_if_none:overall_margin|floatformat:1 }}% Margin</span>
                             </td>
                             <td class="text-end text-dark">&#8377;{{ overall_revenue|floatformat:2 }}</td>
                             <td class="text-end text-danger">&#8377;{{ period_total_expenses|default:overall_expense|floatformat:2 }}</td>
-                            <td class="text-end text-success fs-6">&#8377;{{ period_net_profit|floatformat:2 }}</td>
+                            <td class="text-end {% if period_net_profit >= 0 %}text-success{% else %}text-danger{% endif %} fs-6">&#8377;{{ period_net_profit|floatformat:2 }}</td>
                         </tr>
                     </tfoot>
                 </table>
             </div>
+            {% if period_unclosed_job_expenses > 0 %}
+            <div class="small text-muted mt-2">
+                <i class="fas fa-info-circle me-1"></i>
+                Note: &#8377;{{ period_unclosed_job_expenses|floatformat:2 }} in direct job expenses dated in this period on jobs not closed in the selected period are excluded from these totals.
+            </div>
+            {% endif %}
         </div>
     </div>
 
@@ -533,10 +539,10 @@
                         <strong>Count:</strong> (Fresh: {{ current_month_in_closed_count }}) + (Backlog: {{ previous_month_in_closed_count }}) = <strong>{{ jobs_closed_count }} Total Closed Jobs</strong>
                     </div>
                     <div class="font-monospace small text-dark mb-1">
-                        <strong>Revenue:</strong> (Fresh: &#8377;{{ current_month_in_closed_revenue|floatformat:2 }}) + (Backlog: &#8377;{{ previous_month_in_closed_revenue|floatformat:2 }}) = <strong>&#8377;{{ overall_revenue|floatformat:2 }}</strong>
+                        <strong>Revenue:</strong> (Fresh: &#8377;{{ current_month_in_closed_revenue|floatformat:2 }}) + (Backlog: &#8377;{{ previous_month_in_closed_revenue|floatformat:2 }}){% if direct_stock_sales_revenue %} + (Direct Retail: &#8377;{{ direct_stock_sales_revenue|floatformat:2 }}){% endif %} = <strong>&#8377;{{ overall_revenue|floatformat:2 }}</strong>
                     </div>
                     <div class="font-monospace small text-muted">
-                        <strong>Parts &amp; Service:</strong> Parts: &#8377;{{ total_closed_spare_revenue|floatformat:2 }} + Service: &#8377;{{ total_closed_service_revenue|floatformat:2 }} = <strong>&#8377;{{ overall_revenue|floatformat:2 }}</strong>
+                        <strong>Parts &amp; Service:</strong> Parts: &#8377;{{ total_closed_spare_revenue|floatformat:2 }} + Service: &#8377;{{ total_closed_service_revenue|floatformat:2 }}{% if total_discounts %} - Discount: &#8377;{{ total_discounts|floatformat:2 }}{% endif %} = <strong>&#8377;{{ overall_revenue|floatformat:2 }}</strong>
                     </div>
                 </div>
                 <div class="col-lg-4 text-lg-end no-print">
@@ -1126,32 +1132,36 @@ document.addEventListener('DOMContentLoaded', function() {
                 labels = [
                     'Parts Inventory COGS',
                     'Vendor Outsourced Payables',
+                    'Direct Job Expenses',
                     'Shop Overhead Expenses',
                     'Customer Discounts Conceded'
                 ];
                 values = [
                     Number(catData.stock_cogs || 0),
                     Number(catData.vendor_expense || 0),
+                    Number(catData.direct_job_expenses || 0),
                     Number(catData.overhead_expenses || 0),
                     Number(catData.discounts || 0)
                 ];
                 bgColors = [
                     'rgba(249, 115, 22, 0.85)',
                     'rgba(180, 83, 9, 0.85)',
+                    'rgba(217, 119, 6, 0.85)',
                     'rgba(239, 68, 68, 0.85)',
                     'rgba(244, 63, 94, 0.85)'
                 ];
-                borderColors = ['#ea580c', '#92400e', '#dc2626', '#e11d48'];
+                borderColors = ['#ea580c', '#92400e', '#b45309', '#dc2626', '#e11d48'];
                 types = [
                     'Direct Cost Outflow (Parts cost basis / COGS)',
                     'Direct Cost Outflow (External vendor cost)',
+                    'Direct Cost Outflow (Job-linked expenses on closed jobs)',
                     'Operating Outflow (Shop rent, utilities & bills)',
                     'Revenue Deduction (Discounts granted to customers)'
                 ];
             } else if (mode === 'summary') {
                 labels = [
                     'Total Net Revenue',
-                    'Direct Job Costs (COGS)',
+                    'Direct Costs (COGS + Job Exp)',
                     'Shop Overhead Expenses',
                     'True Net Operating Profit'
                 ];
@@ -1170,7 +1180,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 borderColors = ['#0284c7', '#dc2626', '#d97706', '#059669'];
                 types = [
                     'Topline Realized Revenue',
-                    'Direct COGS & Vendor Payables',
+                    'Direct COGS, Vendor Payables & Closed-Job Direct Expenses',
                     'Operational Overhead Expenses',
                     'Net Bottom-line Profitability'
                 ];
@@ -1183,6 +1193,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     'Vendor Outsourced Revenue',
                     'Parts Inventory COGS',
                     'Vendor Payables (Cost)',
+                    'Direct Job Expenses',
                     'Customer Discounts',
                     'Shop Overhead Expenses',
                     'True Net Operating Profit'
@@ -1194,6 +1205,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     Number(catData.vendor_revenue || 0),
                     Number(catData.stock_cogs || 0),
                     Number(catData.vendor_expense || 0),
+                    Number(catData.direct_job_expenses || 0),
                     Number(catData.discounts || 0),
                     Number(catData.overhead_expenses || 0),
                     Number(catData.net_profit || 0)
@@ -1205,6 +1217,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     'rgba(245, 158, 11, 0.85)',  // Amber
                     'rgba(249, 115, 22, 0.85)',  // Orange
                     'rgba(180, 83, 9, 0.85)',   // Brown
+                    'rgba(217, 119, 6, 0.85)',   // Dark Amber
                     'rgba(244, 63, 94, 0.85)',   // Rose
                     'rgba(239, 68, 68, 0.85)',   // Red
                     'rgba(5, 150, 105, 0.95)'    // Deep Emerald (Profit)
@@ -1216,6 +1229,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     '#d97706',
                     '#ea580c',
                     '#92400e',
+                    '#b45309',
                     '#e11d48',
                     '#dc2626',
                     '#047857'
@@ -1227,6 +1241,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     'Revenue Inflow (Vendor services billed to clients)',
                     'Direct Cost Outflow (Parts acquisition cost)',
                     'Direct Cost Outflow (Outsourced vendor fee)',
+                    'Direct Cost Outflow (Job-linked expenses on closed jobs)',
                     'Revenue Deduction (Customer discounts)',
                     'Operating Outflow (Shop rent, bills & overhead)',
                     'Bottom-line Net Profit'

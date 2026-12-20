@@ -179,6 +179,18 @@
                     <th>Total Discount</th>
                     <td class="text-end">&#8377;{{ total_discounts|floatformat:2 }}</td>
                 </tr>
+                <tr>
+                    <th>Direct Job Expenses (Closed Jobs)</th>
+                    <td class="text-end">&#8377;{{ closed_job_expenses|default:"0.00"|floatformat:2 }}</td>
+                    <th>Shop Overhead Expenses (Period)</th>
+                    <td class="text-end">&#8377;{{ period_overhead_expenses|default:"0.00"|floatformat:2 }}</td>
+                </tr>
+                <tr>
+                    <th>Total Cost &amp; Operating Expenses</th>
+                    <td class="text-end">&#8377;{{ period_total_expenses|default:overall_expense|floatformat:2 }}</td>
+                    <th>Net Operating Profit ({{ net_profit_margin|default_if_none:overall_margin|floatformat:2 }}%)</th>
+                    <td class="text-end">&#8377;{{ period_net_profit|floatformat:2 }}</td>
+                </tr>
             </tbody>
         </table>
 
@@ -211,13 +223,18 @@
                     <td class="text-end">{% if period_overhead_expenses > 0 %}- &#8377;{{ period_overhead_expenses|floatformat:2 }}{% else %}&#8377;0.00{% endif %}</td>
                 </tr>
                 <tr>
-                    <th colspan="2">Totals (Net Operating Profit)</th>
+                    <th colspan="2">Totals (Net Operating Profit &middot; {{ net_profit_margin|default_if_none:overall_margin|floatformat:1 }}% Margin)</th>
                     <th class="text-end">&#8377;{{ overall_revenue|floatformat:2 }}</th>
                     <th class="text-end">&#8377;{{ period_total_expenses|default:overall_expense|floatformat:2 }}</th>
                     <th class="text-end">&#8377;{{ period_net_profit|floatformat:2 }}</th>
                 </tr>
             </tbody>
         </table>
+        {% if period_unclosed_job_expenses > 0 %}
+        <div style="font-size: 9px; color: #64748b; margin-top: 4px; margin-bottom: 10px;">
+            Note: &#8377;{{ period_unclosed_job_expenses|floatformat:2 }} in direct job expenses dated in this period on jobs not closed in the selected period are excluded from these totals.
+        </div>
+        {% endif %}
 
         <div class="pdf-section-title">Stock Sales Snapshot</div>
         <table class="pdf-table">

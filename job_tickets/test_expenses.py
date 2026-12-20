@@ -1,13 +1,16 @@
+from datetime import date, datetime, time
 from decimal import Decimal
+import json
 from django.contrib.auth.models import Group, User
-from django.test import TestCase
+from django.template.loader import render_to_string
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from .access_control import apply_staff_access
 from .models import (
-    CompanyUserMembership, CompanyWorkspace, Expense, JobTicket,
-    ServiceLog, TechnicianProfile,
+    CompanyUserMembership, CompanyWorkspace, Expense, InventoryBill, InventoryEntry,
+    InventoryParty, JobTicket, Product, ServiceLog, SpecializedService, TechnicianProfile, Vendor,
 )
 from .views.helpers import get_monthly_summary_context, report_date_bounds
 
@@ -238,9 +241,532 @@ class ExpenseSystemTests(TestCase):
         )
 
         self.assertEqual(ctx.get('period_overhead_expenses'), Decimal('600.00'))
-        # Revenue: 2000 (500 parts + 1500 labor), overall expense: 0, overall profit: 2000
-        # True net profit after shop overhead (600) = 2000 - 600 = 1400
-        self.assertEqual(ctx.get('period_net_profit'), Decimal('1400.00'))
+        self.assertEqual(ctx.get('closed_job_expenses'), Decimal('200.00'))
+        # Revenue: 2000 (500 parts + 1500 labor), closed job direct expense: 200, overall profit: 1800
+        # Total cost & operating expenses: 200 + 600 = 800
+        # True net profit after shop overhead (600) = 2000 - 200 - 600 = 1200
+        self.assertEqual(ctx.get('overall_expense'), Decimal('200.00'))
+        self.assertEqual(ctx.get('overall_profit'), Decimal('1800.00'))
+        self.assertEqual(ctx.get('period_total_expenses'), Decimal('800.00'))
+        self.assertEqual(ctx.get('period_net_profit'), Decimal('1200.00'))
+        self.assertEqual(ctx.get('net_profit_margin'), Decimal('60.00'))
+
+    def test_financial_summary_repro_open_vs_closed_and_outputs(self):
+        """Regression test for QA repro GI-261220-001 (1-31 Dec)."""
+        apply_staff_access(self.user, {'staff_dashboard', 'expense_management', 'reports_dashboard', 'reports_financial'})
+        self.client.force_login(self.user)
+
+        period_start = date(2026, 12, 1)
+        period_end = date(2026, 12, 31)
+        start_dt, end_dt = report_date_bounds(period_start, period_end)
+
+        # Direct retail stock sale in Dec: Revenue 300, COGS 200, Margin 100
+        party = InventoryParty.objects.create(
+            workspace=self.workspace,
+            name='QA Retail Customer',
+            party_type='customer',
+            phone='9000000099',
+        )
+        bill = InventoryBill.objects.create(
+            workspace=self.workspace,
+            bill_number='BILL-QA-REPRO-001',
+            entry_type='sale',
+            entry_date=date(2026, 12, 15),
+            invoice_number='BILL-QA-REPRO-001',
+            party=party,
+            created_by=self.user,
+        )
+        product = Product.objects.create(
+            workspace=self.workspace,
+            name='QA Repro Stock Item',
+            sku='QA-REPRO-001',
+            unit_price=Decimal('300.00'),
+            cost_price=Decimal('200.00'),
+            stock_quantity=10,
+        )
+        InventoryEntry.objects.create(
+            workspace=self.workspace,
+            bill=bill,
+            entry_number='SE-QA-REPRO-001',
+            entry_type='sale',
+            entry_date=date(2026, 12, 15),
+            invoice_number='BILL-QA-REPRO-001',
+            party=party,
+            product=product,
+            quantity=1,
+            unit_price=Decimal('300.00'),
+            taxable_amount=Decimal('300.00'),
+            total_amount=Decimal('300.00'),
+            stock_before=10,
+            stock_after=9,
+            created_by=self.user,
+        )
+
+        # Job GI-261220-001 (initially Open) with Vendor 350/200 and direct job expense 125
+        vendor = Vendor.objects.create(workspace=self.workspace, name='QA Vendor')
+        qa_job = JobTicket.objects.create(
+            workspace=self.workspace,
+            job_code='GI-261220-001',
+            customer_name='QA Customer',
+            customer_phone='9000000001',
+            device_type='Laptop',
+            reported_issue='Motherboard',
+            status='In Progress',
+            assigned_to=self.tech_profile,
+        )
+        SpecializedService.objects.create(
+            job_ticket=qa_job,
+            vendor=vendor,
+            status='Returned from Vendor',
+            vendor_cost=Decimal('200.00'),
+            client_charge=Decimal('350.00'),
+        )
+        Expense.objects.create(
+            workspace=self.workspace,
+            job_ticket=qa_job,
+            title='Direct Job Courier',
+            amount=Decimal('125.00'),
+            category=Expense.CATEGORY_TRAVEL,
+            expense_date=date(2026, 12, 20),
+            recorded_by=self.user,
+        )
+
+        # --- Case 1: Job is OPEN ---
+        open_ctx = get_monthly_summary_context(
+            start_dt, end_dt, period_start.isoformat(), period_end.isoformat(),
+            workspace=self.workspace,
+        )
+        self.assertEqual(open_ctx['stock_sales_income'], Decimal('300.00'))
+        self.assertEqual(open_ctx['stock_sales_cogs'], Decimal('200.00'))
+        self.assertEqual(open_ctx['stock_sales_profit'], Decimal('100.00'))
+        self.assertEqual(open_ctx['overall_revenue'], Decimal('300.00'))
+        self.assertEqual(open_ctx['closed_job_expenses'], Decimal('0.00'))
+        self.assertEqual(open_ctx['period_unclosed_job_expenses'], Decimal('125.00'))
+        self.assertEqual(open_ctx['overall_expense'], Decimal('200.00'))
+        self.assertEqual(open_ctx['period_total_expenses'], Decimal('200.00'))
+        self.assertEqual(open_ctx['period_net_profit'], Decimal('100.00'))
+        self.assertEqual(
+            open_ctx['overall_revenue'] - open_ctx['period_total_expenses'],
+            open_ctx['period_net_profit'],
+        )
+        open_chart = json.loads(open_ctx['financial_streams_chart_json'])
+        self.assertEqual(open_chart['total_expenses'], 200.0)
+        self.assertEqual(open_chart['net_profit'], 100.0)
+        self.assertEqual(open_chart['direct_job_expenses'], 0.0)
+
+        # Verify exact wording for open/unclosed job expense in HTML
+        open_dash = self.client.get(reverse('reports_dashboard'), {
+            'tab': 'financial',
+            'start_date': period_start.isoformat(),
+            'end_date': period_end.isoformat(),
+        })
+        self.assertEqual(open_dash.status_code, 200)
+        self.assertContains(
+            open_dash,
+            'dated in this period on jobs not closed in the selected period are excluded from these totals.',
+        )
+
+        # --- Case 2: Job is CLOSED ---
+        closed_dt = timezone.make_aware(datetime.combine(date(2026, 12, 22), time(12, 0)))
+        qa_job.status = 'Closed'
+        qa_job.closed_at = closed_dt
+        qa_job.save()
+
+        closed_ctx = get_monthly_summary_context(
+            start_dt, end_dt, period_start.isoformat(), period_end.isoformat(),
+            workspace=self.workspace,
+        )
+        self.assertEqual(closed_ctx['stock_sales_income'], Decimal('300.00'))
+        self.assertEqual(closed_ctx['stock_sales_cogs'], Decimal('200.00'))
+        self.assertEqual(closed_ctx['vendor_revenue'], Decimal('350.00'))
+        self.assertEqual(closed_ctx['vendor_expense'], Decimal('200.00'))
+        self.assertEqual(closed_ctx['closed_job_expenses'], Decimal('125.00'))
+        self.assertEqual(closed_ctx['period_unclosed_job_expenses'], Decimal('0.00'))
+        self.assertEqual(closed_ctx['overall_revenue'], Decimal('650.00'))
+        self.assertEqual(closed_ctx['overall_expense'], Decimal('525.00'))
+        self.assertEqual(closed_ctx['period_total_expenses'], Decimal('525.00'))
+        self.assertEqual(closed_ctx['period_net_profit'], Decimal('125.00'))
+        self.assertEqual(
+            closed_ctx['overall_revenue'] - closed_ctx['period_total_expenses'],
+            closed_ctx['period_net_profit'],
+        )
+        self.assertEqual(
+            closed_ctx['previous_month_in_closed_expense'] + closed_ctx['current_month_in_closed_expense'],
+            Decimal('325.00'),
+        )
+
+        # Verify block sum matches totals with no double-counting
+        block_expenses = sum((b['expense'] for b in closed_ctx['closed_financial_blocks']), Decimal('0.00'))
+        self.assertEqual(block_expenses, closed_ctx['overall_expense'])
+
+        # Verify dashboard HTML
+        dash_resp = self.client.get(reverse('reports_dashboard'), {
+            'tab': 'financial',
+            'start_date': period_start.isoformat(),
+            'end_date': period_end.isoformat(),
+        })
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertContains(dash_resp, 'Direct Job Expenses')
+        self.assertContains(dash_resp, '650.00')
+        self.assertContains(dash_resp, '525.00')
+        self.assertContains(dash_resp, '125.00')
+
+        # Verify printable HTML report & reconciliation formula includes Direct Retail
+        print_resp = self.client.get(reverse('print_monthly_summary_report'), {
+            'start_date': period_start.isoformat(),
+            'end_date': period_end.isoformat(),
+        })
+        self.assertEqual(print_resp.status_code, 200)
+        self.assertContains(print_resp, 'Direct Job Expenses')
+        self.assertContains(print_resp, 'Direct Retail: &#8377;300.00')
+        self.assertContains(print_resp, '650.00')
+        self.assertContains(print_resp, '525.00')
+        self.assertContains(print_resp, '125.00')
+
+        # Verify PDF template rendering
+        pdf_req = RequestFactory().get('/')
+        pdf_req.user = self.user
+        pdf_html = render_to_string('job_tickets/print_monthly_summary_pdf.html', closed_ctx, request=pdf_req)
+        self.assertIn('Direct Job Expenses (Closed Jobs)', pdf_html)
+        self.assertIn('Total Cost &amp; Operating Expenses', pdf_html)
+        self.assertIn('650.00', pdf_html)
+        self.assertIn('525.00', pdf_html)
+        self.assertIn('125.00', pdf_html)
+
+        # Verify CSV export
+        csv_resp = self.client.get(reverse('export_monthly_summary_csv'), {
+            'start_date': period_start.isoformat(),
+            'end_date': period_end.isoformat(),
+        })
+        self.assertEqual(csv_resp.status_code, 200)
+        csv_body = csv_resp.content.decode()
+        self.assertIn('Closed Revenue,650.00', csv_body)
+        self.assertIn('Closed Expense,525.00', csv_body)
+        self.assertIn('Closed Job Direct Expenses,125.00', csv_body)
+        self.assertIn('Total Cost & Operating Expenses,525.00', csv_body)
+        self.assertIn('True Net Operating Profit,125.00', csv_body)
+        self.assertIn('Direct Job Expenses,Job-linked expenses on closed jobs,0.00,125.00,-125.00', csv_body)
+
+    def test_financial_summary_discounts_overhead_prior_job_expense_and_returns(self):
+        """Verify matching principle, discounts, overhead, and stock sale returns all reconcile."""
+        period_start = date(2026, 12, 1)
+        period_end = date(2026, 12, 31)
+        start_dt, end_dt = report_date_bounds(period_start, period_end)
+
+        party = InventoryParty.objects.create(
+            workspace=self.workspace,
+            name='Return Customer',
+            party_type='customer',
+            phone='9000000098',
+        )
+        sale_bill = InventoryBill.objects.create(
+            workspace=self.workspace,
+            bill_number='BILL-RET-SALE-001',
+            entry_type='sale',
+            entry_date=date(2026, 12, 10),
+            invoice_number='BILL-RET-SALE-001',
+            party=party,
+            created_by=self.user,
+        )
+        return_bill = InventoryBill.objects.create(
+            workspace=self.workspace,
+            bill_number='BILL-RET-001',
+            entry_type='sale_return',
+            entry_date=date(2026, 12, 12),
+            invoice_number='BILL-RET-001',
+            party=party,
+            created_by=self.user,
+        )
+        product = Product.objects.create(
+            workspace=self.workspace,
+            name='Returnable Cable',
+            sku='RET-CBL-01',
+            unit_price=Decimal('300.00'),
+            cost_price=Decimal('200.00'),
+            stock_quantity=10,
+        )
+        # Sale of 2 units = 600 revenue / 400 COGS
+        InventoryEntry.objects.create(
+            workspace=self.workspace,
+            bill=sale_bill,
+            entry_number='SE-RET-001',
+            entry_type='sale',
+            entry_date=date(2026, 12, 10),
+            invoice_number='BILL-RET-SALE-001',
+            party=party,
+            product=product,
+            quantity=2,
+            unit_price=Decimal('300.00'),
+            taxable_amount=Decimal('600.00'),
+            total_amount=Decimal('600.00'),
+            stock_before=10,
+            stock_after=8,
+            created_by=self.user,
+        )
+        # Sale return of 1 unit = -300 revenue / -200 COGS -> net Stock Sales 300/200/100
+        InventoryEntry.objects.create(
+            workspace=self.workspace,
+            bill=return_bill,
+            entry_number='SR-RET-001',
+            entry_type='sale_return',
+            entry_date=date(2026, 12, 12),
+            invoice_number='BILL-RET-001',
+            party=party,
+            product=product,
+            quantity=1,
+            unit_price=Decimal('300.00'),
+            taxable_amount=Decimal('300.00'),
+            total_amount=Decimal('300.00'),
+            stock_before=8,
+            stock_after=9,
+            created_by=self.user,
+        )
+
+        # Job closed in Dec with customer discount 50 and direct job expense dated in Nov (prior month)
+        closed_dt = timezone.make_aware(datetime.combine(date(2026, 12, 18), time(15, 0)))
+        job = JobTicket.objects.create(
+            workspace=self.workspace,
+            job_code='GI-261218-002',
+            customer_name='Discount Customer',
+            customer_phone='9000000002',
+            device_type='Desktop',
+            reported_issue='PSU replacement',
+            status='Closed',
+            discount_amount=Decimal('50.00'),
+            closed_at=closed_dt,
+            assigned_to=self.tech_profile,
+        )
+        ServiceLog.objects.create(
+            job_ticket=job,
+            description='PSU Labor',
+            part_cost=Decimal('0.00'),
+            service_charge=Decimal('500.00'),
+        )
+        # Prior-month direct job expense matched to Dec close period
+        Expense.objects.create(
+            workspace=self.workspace,
+            job_ticket=job,
+            title='Nov Courier for Dec Job',
+            amount=Decimal('75.00'),
+            category=Expense.CATEGORY_TRAVEL,
+            expense_date=date(2026, 11, 28),
+            recorded_by=self.user,
+        )
+        # Shop overhead in Dec = 100
+        Expense.objects.create(
+            workspace=self.workspace,
+            title='Dec Utilities',
+            amount=Decimal('100.00'),
+            category=Expense.CATEGORY_UTILITIES,
+            expense_date=date(2026, 12, 5),
+            recorded_by=self.user,
+        )
+
+        ctx = get_monthly_summary_context(
+            start_dt, end_dt, period_start.isoformat(), period_end.isoformat(),
+            workspace=self.workspace,
+        )
+        # Revenue: 300 (net stock sales) + 500 (service) - 50 (discount) = 750
+        self.assertEqual(ctx['overall_revenue'], Decimal('750.00'))
+        # Closed job expense includes Nov-dated 75; overall_expense = 200 (stock COGS) + 75 = 275
+        self.assertEqual(ctx['closed_job_expenses'], Decimal('75.00'))
+        self.assertEqual(ctx['overall_expense'], Decimal('275.00'))
+        self.assertEqual(ctx['overall_profit'], Decimal('475.00'))
+        # Period total expenses = 275 + 100 (overhead) = 375
+        self.assertEqual(ctx['period_total_expenses'], Decimal('375.00'))
+        # Net profit = 750 - 375 = 375 (50.00% margin)
+        self.assertEqual(ctx['period_net_profit'], Decimal('375.00'))
+        self.assertEqual(ctx['net_profit_margin'], Decimal('50.00'))
+        self.assertEqual(
+            ctx['overall_revenue'] - ctx['period_total_expenses'],
+            ctx['period_net_profit'],
+        )
+
+    def test_financial_summary_zero_net_margin_preserved(self):
+        """A zero net_profit_margin must render as 0.0%/0.00%, not fall back to overall_margin."""
+        apply_staff_access(self.user, {'staff_dashboard', 'expense_management', 'reports_dashboard', 'reports_financial'})
+        self.client.force_login(self.user)
+
+        period_start = date(2026, 12, 1)
+        period_end = date(2026, 12, 31)
+        start_dt, end_dt = report_date_bounds(period_start, period_end)
+
+        closed_dt = timezone.make_aware(datetime.combine(date(2026, 12, 10), time(12, 0)))
+        job = JobTicket.objects.create(
+            workspace=self.workspace,
+            job_code='GI-261210-ZERO',
+            customer_name='Zero Margin Customer',
+            customer_phone='9000000010',
+            device_type='Laptop',
+            reported_issue='Software tune-up',
+            status='Closed',
+            closed_at=closed_dt,
+            assigned_to=self.tech_profile,
+        )
+        ServiceLog.objects.create(
+            job_ticket=job,
+            description='OS Install',
+            part_cost=Decimal('0.00'),
+            service_charge=Decimal('500.00'),
+        )
+        # Overhead exactly equals gross profit -> net profit = 0, net margin = 0.00%, overall_margin = 100.00%
+        Expense.objects.create(
+            workspace=self.workspace,
+            title='December Rent Share',
+            amount=Decimal('500.00'),
+            category=Expense.CATEGORY_RENT,
+            expense_date=date(2026, 12, 5),
+            recorded_by=self.user,
+        )
+
+        ctx = get_monthly_summary_context(
+            start_dt, end_dt, period_start.isoformat(), period_end.isoformat(),
+            workspace=self.workspace,
+        )
+        self.assertEqual(ctx['overall_revenue'], Decimal('500.00'))
+        self.assertEqual(ctx['overall_profit'], Decimal('500.00'))
+        self.assertEqual(ctx['overall_margin'], Decimal('100.00'))
+        self.assertEqual(ctx['period_net_profit'], Decimal('0.00'))
+        self.assertEqual(ctx['net_profit_margin'], Decimal('0.00'))
+
+        # Dashboard HTML
+        dash_resp = self.client.get(reverse('reports_dashboard'), {
+            'tab': 'financial',
+            'start_date': period_start.isoformat(),
+            'end_date': period_end.isoformat(),
+        })
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertContains(dash_resp, '0.0% Margin')
+        self.assertNotContains(dash_resp, '100.0% Margin')
+
+        # Print HTML
+        print_resp = self.client.get(reverse('print_monthly_summary_report'), {
+            'start_date': period_start.isoformat(),
+            'end_date': period_end.isoformat(),
+        })
+        self.assertEqual(print_resp.status_code, 200)
+        self.assertContains(print_resp, '0.0% Margin')
+        self.assertNotContains(print_resp, '100.0% Margin')
+
+        # PDF HTML
+        pdf_req = RequestFactory().get('/')
+        pdf_req.user = self.user
+        pdf_html = render_to_string('job_tickets/print_monthly_summary_pdf.html', ctx, request=pdf_req)
+        self.assertIn('Net Operating Profit (0.00%)', pdf_html)
+        self.assertIn('0.0% Margin', pdf_html)
+        self.assertNotIn('100.0% Margin', pdf_html)
+
+        # CSV
+        csv_resp = self.client.get(reverse('export_monthly_summary_csv'), {
+            'start_date': period_start.isoformat(),
+            'end_date': period_end.isoformat(),
+        })
+        self.assertEqual(csv_resp.status_code, 200)
+        csv_body = csv_resp.content.decode()
+        self.assertIn('Overall Margin %,100.00', csv_body)
+        self.assertIn('Net Operating Margin %,0.00', csv_body)
+
+    def test_financial_summary_cross_period_job_expenses(self):
+        """Expenses before close month and after closure in another period follow closed-job matching."""
+        apply_staff_access(self.user, {'staff_dashboard', 'expense_management', 'reports_dashboard', 'reports_financial'})
+        self.client.force_login(self.user)
+
+        nov_start, nov_end = report_date_bounds(date(2026, 11, 1), date(2026, 11, 30))
+        dec_start, dec_end = report_date_bounds(date(2026, 12, 1), date(2026, 12, 31))
+
+        # Job A: closed in Dec, direct expense ₹80 dated in Nov (before close month)
+        job_a = JobTicket.objects.create(
+            workspace=self.workspace,
+            job_code='GI-261215-JOBA',
+            customer_name='Customer A',
+            customer_phone='9000000021',
+            device_type='Laptop',
+            reported_issue='Hinge',
+            status='Closed',
+            closed_at=timezone.make_aware(datetime.combine(date(2026, 12, 15), time(12, 0))),
+            assigned_to=self.tech_profile,
+        )
+        ServiceLog.objects.create(
+            job_ticket=job_a,
+            description='Hinge Repair',
+            part_cost=Decimal('0.00'),
+            service_charge=Decimal('300.00'),
+        )
+        Expense.objects.create(
+            workspace=self.workspace,
+            job_ticket=job_a,
+            title='Nov Advance Courier (Job A)',
+            amount=Decimal('80.00'),
+            category=Expense.CATEGORY_TRAVEL,
+            expense_date=date(2026, 11, 25),
+            recorded_by=self.user,
+        )
+
+        # Job B: closed in Nov, post-closure expense ₹60 recorded in Dec
+        job_b = JobTicket.objects.create(
+            workspace=self.workspace,
+            job_code='GI-261120-JOBB',
+            customer_name='Customer B',
+            customer_phone='9000000022',
+            device_type='Desktop',
+            reported_issue='Power',
+            status='Closed',
+            closed_at=timezone.make_aware(datetime.combine(date(2026, 11, 20), time(12, 0))),
+            assigned_to=self.tech_profile,
+        )
+        ServiceLog.objects.create(
+            job_ticket=job_b,
+            description='Power Repair',
+            part_cost=Decimal('0.00'),
+            service_charge=Decimal('400.00'),
+        )
+        Expense.objects.create(
+            workspace=self.workspace,
+            job_ticket=job_b,
+            title='Dec Post-Closure Warranty Courier (Job B)',
+            amount=Decimal('60.00'),
+            category=Expense.CATEGORY_TRAVEL,
+            expense_date=date(2026, 12, 8),
+            recorded_by=self.user,
+        )
+
+        nov_ctx = get_monthly_summary_context(nov_start, nov_end, '2026-11-01', '2026-11-30', workspace=self.workspace)
+        dec_ctx = get_monthly_summary_context(dec_start, dec_end, '2026-12-01', '2026-12-31', workspace=self.workspace)
+
+        # Nov historical report matches Job B's post-closure ₹60 expense, excludes Job A's Nov-dated ₹80
+        self.assertEqual(nov_ctx['overall_revenue'], Decimal('400.00'))
+        self.assertEqual(nov_ctx['closed_job_expenses'], Decimal('60.00'))
+        self.assertEqual(nov_ctx['period_unclosed_job_expenses'], Decimal('80.00'))
+        self.assertEqual(nov_ctx['period_total_expenses'], Decimal('60.00'))
+        self.assertEqual(nov_ctx['period_net_profit'], Decimal('340.00'))
+
+        # Dec report matches Job A's Nov-dated ₹80 expense, excludes Job B's Dec-dated ₹60 post-closure expense
+        self.assertEqual(dec_ctx['overall_revenue'], Decimal('300.00'))
+        self.assertEqual(dec_ctx['closed_job_expenses'], Decimal('80.00'))
+        self.assertEqual(dec_ctx['period_unclosed_job_expenses'], Decimal('60.00'))
+        self.assertEqual(dec_ctx['period_total_expenses'], Decimal('80.00'))
+        self.assertEqual(dec_ctx['period_net_profit'], Decimal('220.00'))
+
+        # Arithmetic verification across rows & totals for both months
+        for ctx in (nov_ctx, dec_ctx):
+            row_rev = sum((b['revenue'] for b in ctx['closed_financial_blocks']), Decimal('0.00'))
+            row_exp = sum((b['expense'] for b in ctx['closed_financial_blocks']), Decimal('0.00'))
+            self.assertEqual(row_rev, ctx['overall_revenue'])
+            self.assertEqual(row_exp + ctx['period_overhead_expenses'], ctx['period_total_expenses'])
+            self.assertEqual(ctx['overall_revenue'] - ctx['period_total_expenses'], ctx['period_net_profit'])
+
+        # Precise wording across HTML, print, PDF, CSV for Dec report
+        expected_note = '60.00 in direct job expenses dated in this period on jobs not closed in the selected period are excluded from these totals.'
+        dash_resp = self.client.get(reverse('reports_dashboard'), {'tab': 'financial', 'start_date': '2026-12-01', 'end_date': '2026-12-31'})
+        self.assertContains(dash_resp, expected_note)
+        print_resp = self.client.get(reverse('print_monthly_summary_report'), {'start_date': '2026-12-01', 'end_date': '2026-12-31'})
+        self.assertContains(print_resp, expected_note)
+        pdf_req = RequestFactory().get('/')
+        pdf_req.user = self.user
+        pdf_html = render_to_string('job_tickets/print_monthly_summary_pdf.html', dec_ctx, request=pdf_req)
+        self.assertIn(expected_note, pdf_html)
+        csv_resp = self.client.get(reverse('export_monthly_summary_csv'), {'start_date': '2026-12-01', 'end_date': '2026-12-31'})
+        self.assertIn('Job Expenses Dated in Period (Jobs Not Closed in Selected Period; Excluded from P&L),60.00', csv_resp.content.decode())
 
 
 class FeedbackCenterTests(TestCase):

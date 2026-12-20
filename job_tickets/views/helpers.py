@@ -1106,6 +1106,12 @@ def get_monthly_summary_context(
         closed_vendor_revenue = closed_vendor_services.aggregate(
             total=Coalesce(Sum('client_charge', output_field=DecimalField()), Decimal('0.00'))
         )['total']
+        closed_job_exp = scope_to_workspace(
+            Expense.objects.filter(job_ticket__in=jobs_queryset),
+            workspace,
+        ).aggregate(
+            total=Coalesce(Sum('amount', output_field=DecimalField()), Decimal('0.00'))
+        )['total']
         closed_discount = _sum_job_discounts(jobs_queryset)
         closed_spare_revenue = closed_service_parts + closed_stock_sales['total_revenue']
         closed_labor_revenue = closed_service_labor + closed_vendor_revenue
@@ -1114,7 +1120,7 @@ def get_monthly_summary_context(
             closed_gross_revenue,
             closed_discount,
         )
-        closed_expense = closed_stock_sales['total_cogs'] + closed_vendor_expense
+        closed_expense = closed_stock_sales['total_cogs'] + closed_vendor_expense + closed_job_exp
         closed_profit = closed_revenue - closed_expense
         return {
             'count': jobs_queryset.count(),
@@ -1122,6 +1128,7 @@ def get_monthly_summary_context(
             'expense': closed_expense,
             'profit': closed_profit,
             'discount': closed_discount,
+            'job_expenses': closed_job_exp,
             'spare_revenue': closed_spare_revenue,
             'service_revenue': closed_labor_revenue,
             'gross_revenue': closed_gross_revenue,
@@ -1287,17 +1294,25 @@ def get_monthly_summary_context(
     )['total']
     vendor_profit = vendor_revenue - vendor_expense
 
+    # Direct Job Expenses on jobs closed in this period (matched to job close period)
+    closed_job_expenses = scope_to_workspace(
+        Expense.objects.filter(job_ticket__in=monthly_closed_jobs),
+        workspace,
+    ).aggregate(
+        total=Coalesce(Sum('amount', output_field=DecimalField()), Decimal('0.00'))
+    )['total']
+
     total_discounts = _sum_job_discounts(monthly_closed_jobs)
     closed_gross_revenue = service_revenue + stock_sales_income + vendor_revenue
     overall_revenue = _net_amount_after_discount(
         closed_gross_revenue,
         total_discounts,
     )
-    overall_expense = service_expense + stock_sales_cogs + vendor_expense
+    overall_expense = service_expense + stock_sales_cogs + vendor_expense + closed_job_expenses
     overall_profit = overall_revenue - overall_expense
     overall_margin = (overall_profit / overall_revenue * 100) if overall_revenue > 0 else Decimal('0.00')
 
-    # Period Expenses (Direct Job Costs & Shop Overhead)
+    # Period Expenses (Shop Overhead & Period-dated Job Expenses for informational visibility)
     scoped_expenses = scope_to_workspace(Expense.objects.all(), workspace).filter(
         expense_date__gte=period_start_date,
         expense_date__lt=period_end_date,
@@ -1305,11 +1320,18 @@ def get_monthly_summary_context(
     period_job_expenses = scoped_expenses.filter(job_ticket__isnull=False).aggregate(
         total=Coalesce(Sum('amount', output_field=DecimalField()), Decimal('0.00'))
     )['total']
+    period_unclosed_job_expenses = (
+        scoped_expenses.filter(job_ticket__isnull=False)
+        .exclude(job_ticket__in=monthly_closed_jobs)
+        .aggregate(total=Coalesce(Sum('amount', output_field=DecimalField()), Decimal('0.00')))['total']
+    )
     period_overhead_expenses = scoped_expenses.filter(job_ticket__isnull=True).aggregate(
         total=Coalesce(Sum('amount', output_field=DecimalField()), Decimal('0.00'))
     )['total']
-    period_total_expenses = period_job_expenses + period_overhead_expenses
+    # Total combined cost & operating expenses matching closed revenue + direct retail sales + period overhead
+    period_total_expenses = overall_expense + period_overhead_expenses
     period_net_profit = overall_profit - period_overhead_expenses
+    net_profit_margin = (period_net_profit / overall_revenue * 100) if overall_revenue > 0 else Decimal('0.00')
 
     closed_financial_blocks = [
         {
@@ -1330,7 +1352,7 @@ def get_monthly_summary_context(
         },
         {
             'label': 'Stock Sales',
-            'note': 'Product sale lines from closed jobs',
+            'note': 'Product sale lines from closed jobs & direct retail sales',
             'revenue': stock_sales_income,
             'expense': stock_sales_cogs,
             'profit': stock_sales_profit,
@@ -1342,6 +1364,15 @@ def get_monthly_summary_context(
             'revenue': vendor_revenue,
             'expense': vendor_expense,
             'profit': vendor_profit,
+            'is_discount': False,
+        },
+        {
+            'label': 'Direct Job Expenses',
+            'note': 'Job-linked expenses on closed jobs',
+            'revenue': Decimal('0.00'),
+            'expense': closed_job_expenses,
+            'profit': -closed_job_expenses,
+            'profit_abs': closed_job_expenses,
             'is_discount': False,
         },
         {
@@ -1455,15 +1486,18 @@ def get_monthly_summary_context(
         'repair_parts_income': service_parts_revenue,
 
         # Expense Management Metrics
+        'closed_job_expenses': closed_job_expenses,
         'period_job_expenses': period_job_expenses,
+        'period_unclosed_job_expenses': period_unclosed_job_expenses,
         'period_overhead_expenses': period_overhead_expenses,
         'period_total_expenses': period_total_expenses,
         'period_net_profit': period_net_profit,
+        'net_profit_margin': net_profit_margin,
 
         # Chart Streams Data
         'stock_purchases_total': stock_purchases_total,
         'total_graph_revenue': service_parts_revenue + service_labor_revenue + stock_sales_income + vendor_revenue,
-        'total_graph_outflow': stock_purchases_total + period_overhead_expenses + vendor_expense,
+        'total_graph_outflow': stock_purchases_total + closed_job_expenses + period_overhead_expenses + vendor_expense,
         'financial_streams_chart_json': json.dumps({
             'service_parts': float(service_parts_revenue),
             'service_labor': float(service_labor_revenue),
@@ -1472,6 +1506,7 @@ def get_monthly_summary_context(
             'stock_purchases': float(stock_purchases_total),
             'vendor_revenue': float(vendor_revenue),
             'vendor_expense': float(vendor_expense),
+            'direct_job_expenses': float(closed_job_expenses),
             'discounts': float(total_discounts),
             'expenses': float(period_overhead_expenses),
             'overhead_expenses': float(period_overhead_expenses),
@@ -1479,7 +1514,7 @@ def get_monthly_summary_context(
             'total_net_revenue': float(overall_revenue),
             'total_expenses': float(period_total_expenses),
             'net_profit': float(period_net_profit),
-            'margin_pct': float(overall_margin or Decimal('0.0')),
+            'margin_pct': float(net_profit_margin if net_profit_margin is not None else Decimal('0.0')),
         }),
 
         # Liquidity & Financial Accounts Summary

@@ -1352,6 +1352,7 @@ def export_monthly_summary_csv(request):
     writer.writerow(['Closed Job Financial Summary'])
     writer.writerow(['Closed Revenue', money(context['overall_revenue'])])
     writer.writerow(['Closed Expense', money(context['overall_expense'])])
+    writer.writerow(['Closed Job Direct Expenses', money(context.get('closed_job_expenses', Decimal('0.00')))])
     writer.writerow(['Closed Profit', money(context['overall_profit'])])
     writer.writerow(['Overall Margin %', f"{(context['overall_margin'] or Decimal('0.00')):.2f}"])
     writer.writerow(['Gross Revenue Before Discount', money(context['closed_gross_revenue'])])
@@ -1360,7 +1361,13 @@ def export_monthly_summary_csv(request):
     writer.writerow(['Closed Bill Paid', money(context['closed_receivable_paid'])])
     writer.writerow(['Closed Bill Balance', money(context['closed_receivable_balance'])])
     writer.writerow(['Shop Overhead Expenses (Period)', money(context.get('period_overhead_expenses', Decimal('0.00')))])
+    writer.writerow(['Total Cost & Operating Expenses', money(context.get('period_total_expenses', context['overall_expense']))])
+    writer.writerow(['Job Expenses Dated in Period (Jobs Not Closed in Selected Period; Excluded from P&L)', money(context.get('period_unclosed_job_expenses', Decimal('0.00')))])
     writer.writerow(['True Net Operating Profit', money(context.get('period_net_profit', context['overall_profit']))])
+    net_margin_val = context.get('net_profit_margin')
+    if net_margin_val is None:
+        net_margin_val = context.get('overall_margin')
+    writer.writerow(['Net Operating Margin %', f"{(net_margin_val if net_margin_val is not None else Decimal('0.00')):.2f}"])
     writer.writerow([])
 
     writer.writerow(['Closed Job Financial Blocks'])
