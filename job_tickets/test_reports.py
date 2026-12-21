@@ -222,7 +222,7 @@ class ReportConsistencyTests(TestCase):
 
     def test_dashboard_tabs_render_with_shared_period_and_financial_exports(self):
         self.client.force_login(self.admin)
-        for tab, heading in [('overview', "Today's activity"), ('financial', 'Financial Summary'),
+        for tab, heading in [('overview', "Today's Activity"), ('financial', 'Financial Summary'),
                              ('technician', 'Technician performance'), ('vendor', 'Vendor performance')]:
             response = self.client.get(reverse('reports_dashboard'), {
                 'tab': tab, 'start_date': self.today.isoformat(), 'end_date': self.today.isoformat(),
@@ -258,7 +258,7 @@ class ReportConsistencyTests(TestCase):
         request = self.request(tab='financial')
         request.user = user
         response = report_views.reports_dashboard(request)
-        self.assertContains(response, "Today's activity")
+        self.assertContains(response, "Today's Activity")
         self.assertNotContains(response, 'Revenue after discounts')
         self.assertNotContains(response, 'Export CSV')
 
@@ -835,7 +835,7 @@ class TechnicianDashboardStockAndQualityTests(TestCase):
         self.assertEqual(response.status_code, 200)
 
         content = response.content.decode('utf-8')
-        self.assertIn("Today's activity", content)
+        self.assertIn("Today's Activity", content)
         self.assertIn("Stock Sales", content)
         self.assertIn("Retail / OTC", content)
         self.assertIn("Direct over-the-counter retail inventory product sales made today", content)

@@ -242,22 +242,13 @@
 
 {% block content %}
 <div class="crm-wrapper">
-    <!-- Header with KPIs & Actions -->
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
-        <div class="d-flex flex-wrap align-items-center gap-3">
+    <!-- Header Row 1: Title + Primary Actions -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2.5">
+        <div class="d-flex align-items-center gap-2.5">
             <h3 class="fw-bold mb-0 text-dark">
                 <i class="fa-solid fa-filter-circle-dollar text-primary me-2"></i>Sales CRM
             </h3>
-            {% if user_departments|length > 1 %}
-            <div class="btn-group border rounded-3 p-1 bg-white shadow-xs" role="group" aria-label="CRM Departments">
-                {% for dept in user_departments %}
-                <a href="?dept={{ dept.id }}{% if view_mode != 'board' %}&view_mode={{ view_mode }}{% endif %}"
-                   class="btn btn-sm {% if dept.id == selected_dept.id %}btn-primary fw-semibold{% else %}btn-light border-0 text-muted{% endif %}">
-                    {{ dept.name }}
-                </a>
-                {% endfor %}
-            </div>
-            {% elif selected_dept %}
+            {% if user_departments|length == 1 and selected_dept %}
             <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2.5 py-1.5" style="font-size: 0.78rem;">
                 <i class="fa-solid fa-layer-group me-1"></i>{{ selected_dept.name }}
             </span>
@@ -265,39 +256,6 @@
         </div>
 
         <div class="d-flex align-items-center gap-2">
-            <!-- View Mode Switcher -->
-            <div class="btn-group view-switcher border rounded-3 p-1 bg-white shadow-xs" role="group">
-                <a href="?view_mode=board{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
-                   class="btn btn-sm {% if view_mode == 'board' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
-                    <i class="fa-solid fa-table-columns me-1"></i>Board View
-                </a>
-                <a href="?view_mode=list{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
-                   class="btn btn-sm {% if view_mode == 'list' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
-                    <i class="fa-solid fa-list-ul me-1"></i>List View
-                </a>
-            </div>
-
-            {% if staff_access.crm_reports %}
-            <!-- Reports & Analytics Button -->
-            <a href="{% url 'crm_reports' %}" class="btn btn-sm btn-outline-primary fw-semibold px-2.5" title="View CRM Reports & Staff Performance">
-                <i class="fa-solid fa-chart-line me-1"></i>Reports &amp; Analytics
-            </a>
-            {% endif %}
-
-            {% if can_open_crm_settings or staff_access.crm_delete %}
-            <!-- Deleted Leads Archive Link -->
-            <a href="{% url 'crm_settings' %}?tab=archive&dept={{ selected_dept.id }}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="View Deleted Leads Archive">
-                <i class="fa-solid fa-box-archive me-1 {% if deleted_leads_count > 0 %}text-danger{% else %}text-muted{% endif %}"></i>Deleted ({{ deleted_leads_count }})
-            </a>
-            {% endif %}
-
-            {% if can_open_crm_settings %}
-            <!-- Settings Button -->
-            <a href="{% url 'crm_settings' %}?dept={{ selected_dept.id }}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5" title="Category & Pipeline Status Management">
-                <i class="fa-solid fa-sliders me-1"></i>Settings
-            </a>
-            {% endif %}
-
             <!-- Sales CRM Notifications Bell -->
             <div class="dropdown" id="crmNotifDropdownWrap">
                 <button type="button" class="btn btn-sm btn-outline-secondary position-relative fw-semibold px-2.5" id="crmNotifDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Sales CRM Notifications">
@@ -326,6 +284,57 @@
             <button type="button" class="btn btn-primary btn-sm fw-semibold shadow-xs px-3" data-bs-toggle="modal" data-bs-target="#newLeadModal">
                 + New Inquiry
             </button>
+        </div>
+    </div>
+
+    <!-- Header Row 2: Department Tabs + View Switch & Compact Utility Actions -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div class="d-flex align-items-center" style="max-width: 100%; overflow-x: auto;">
+            {% if user_departments|length > 1 %}
+            <div class="btn-group border rounded-3 p-1 bg-white shadow-xs flex-nowrap" role="group" aria-label="CRM Departments">
+                {% for dept in user_departments %}
+                <a href="?dept={{ dept.id }}{% if view_mode != 'board' %}&view_mode={{ view_mode }}{% endif %}"
+                   class="btn btn-sm text-nowrap {% if dept.id == selected_dept.id %}btn-primary fw-semibold{% else %}btn-light border-0 text-muted{% endif %}">
+                    {{ dept.name }}
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-1.5 ms-auto">
+            <!-- View Mode Switcher -->
+            <div class="btn-group view-switcher border rounded-3 p-1 bg-white shadow-xs" role="group">
+                <a href="?view_mode=board{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                   class="btn btn-sm text-nowrap {% if view_mode == 'board' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
+                    <i class="fa-solid fa-table-columns me-1"></i>Board View
+                </a>
+                <a href="?view_mode=list{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                   class="btn btn-sm text-nowrap {% if view_mode == 'list' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
+                    <i class="fa-solid fa-list-ul me-1"></i>List View
+                </a>
+            </div>
+
+            {% if staff_access.crm_reports %}
+            <!-- Reports & Analytics Button -->
+            <a href="{% url 'crm_reports' %}" class="btn btn-sm btn-outline-primary fw-semibold px-2.5 text-nowrap" title="View CRM Reports & Staff Performance">
+                <i class="fa-solid fa-chart-line me-1"></i>Reports
+            </a>
+            {% endif %}
+
+            {% if can_open_crm_settings or staff_access.crm_delete %}
+            <!-- Deleted Leads Archive Link -->
+            <a href="{% url 'crm_settings' %}?tab=archive&dept={{ selected_dept.id }}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5 text-nowrap" title="View Deleted Leads Archive">
+                <i class="fa-solid fa-box-archive me-1 {% if deleted_leads_count > 0 %}text-danger{% else %}text-muted{% endif %}"></i>Deleted ({{ deleted_leads_count }})
+            </a>
+            {% endif %}
+
+            {% if can_open_crm_settings %}
+            <!-- Settings Button -->
+            <a href="{% url 'crm_settings' %}?dept={{ selected_dept.id }}" class="btn btn-sm btn-outline-secondary fw-semibold px-2.5 text-nowrap" title="Category & Pipeline Status Management">
+                <i class="fa-solid fa-sliders me-1"></i>Settings
+            </a>
+            {% endif %}
         </div>
     </div>
 

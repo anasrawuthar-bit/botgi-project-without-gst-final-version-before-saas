@@ -377,7 +377,7 @@
             <div class="col-md-4">
                 <div class="kpi-tile border-start border-3 border-danger">
                     <div class="small text-muted fw-semibold text-uppercase" style="font-size: 0.72rem;">Total Cost &amp; Operating Expenses</div>
-                    <div class="h4 fw-bold text-danger mb-0 mt-1">&#8377;{{ financial_summary.period_total_expenses|default:financial_summary.overall_expense|floatformat:2 }}</div>
+                    <div class="h4 fw-bold text-danger mb-0 mt-1">&#8377;{{ financial_summary.period_total_expenses|default_if_none:financial_summary.overall_expense|floatformat:2 }}</div>
                 </div>
             </div>
             <div class="col-md-4">
@@ -469,7 +469,7 @@
                                 <span class="badge {% if financial_summary.period_net_profit >= 0 %}bg-success{% else %}bg-danger{% endif %} ms-1" style="font-size: 0.72rem;">{{ financial_summary.net_profit_margin|default_if_none:financial_summary.overall_margin|floatformat:1 }}% Margin</span>
                             </th>
                             <td class="text-end text-dark">&#8377;{{ financial_summary.overall_revenue|floatformat:2 }}</td>
-                            <td class="text-end text-danger">&#8377;{{ financial_summary.period_total_expenses|default:financial_summary.overall_expense|floatformat:2 }}</td>
+                            <td class="text-end text-danger">&#8377;{{ financial_summary.period_total_expenses|default_if_none:financial_summary.overall_expense|floatformat:2 }}</td>
                             <td class="text-end pe-3 fs-6 {% if financial_summary.period_net_profit >= 0 %}text-success{% else %}text-danger{% endif %}">&#8377;{{ financial_summary.period_net_profit|floatformat:2 }}</td>
                         </tr>
                     </tfoot>

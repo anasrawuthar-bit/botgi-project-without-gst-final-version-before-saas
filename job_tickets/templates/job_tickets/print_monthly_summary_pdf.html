@@ -187,7 +187,7 @@
                 </tr>
                 <tr>
                     <th>Total Cost &amp; Operating Expenses</th>
-                    <td class="text-end">&#8377;{{ period_total_expenses|default:overall_expense|floatformat:2 }}</td>
+                    <td class="text-end">&#8377;{{ period_total_expenses|default_if_none:overall_expense|floatformat:2 }}</td>
                     <th>Net Operating Profit ({{ net_profit_margin|default_if_none:overall_margin|floatformat:2 }}%)</th>
                     <td class="text-end">&#8377;{{ period_net_profit|floatformat:2 }}</td>
                 </tr>
@@ -225,7 +225,7 @@
                 <tr>
                     <th colspan="2">Totals (Net Operating Profit &middot; {{ net_profit_margin|default_if_none:overall_margin|floatformat:1 }}% Margin)</th>
                     <th class="text-end">&#8377;{{ overall_revenue|floatformat:2 }}</th>
-                    <th class="text-end">&#8377;{{ period_total_expenses|default:overall_expense|floatformat:2 }}</th>
+                    <th class="text-end">&#8377;{{ period_total_expenses|default_if_none:overall_expense|floatformat:2 }}</th>
                     <th class="text-end">&#8377;{{ period_net_profit|floatformat:2 }}</th>
                 </tr>
             </tbody>

@@ -517,6 +517,34 @@ def reports_chart_data(request):
             q &= Q(status=status_filter)
         return q
 
+    workspace = getattr(request, 'current_workspace', None)
+
+    def _bucket_costs(bucket_start, bucket_end, jobs_qs):
+        vendor_qs = SpecializedService.objects.filter(job_ticket__in=jobs_qs)
+        vendor_exp = sum_vendor_net_cost(vendor_qs)
+        stock_cogs = ProductSale.objects.filter(job_ticket__in=jobs_qs).aggregate(
+            total=Coalesce(Sum('line_cost', output_field=DecimalField()), Decimal('0.00'))
+        )['total']
+        job_exp = scope_to_workspace(
+            Expense.objects.filter(job_ticket__in=jobs_qs),
+            workspace,
+        ).aggregate(
+            total=Coalesce(Sum('amount', output_field=DecimalField()), Decimal('0.00'))
+        )['total']
+        b_start_date = bucket_start.date() if hasattr(bucket_start, 'date') else bucket_start
+        b_end_date = bucket_end.date() if hasattr(bucket_end, 'date') else bucket_end
+        overhead_exp = scope_to_workspace(
+            Expense.objects.filter(
+                job_ticket__isnull=True,
+                expense_date__gte=b_start_date,
+                expense_date__lt=b_end_date,
+            ),
+            workspace,
+        ).aggregate(
+            total=Coalesce(Sum('amount', output_field=DecimalField()), Decimal('0.00'))
+        )['total']
+        return vendor_exp, stock_cogs, job_exp, overhead_exp
+
     # Iterate month-by-month from start_of_period (inclusive) to end_of_period (exclusive)
     monthly = []
     current = start_of_period
@@ -528,17 +556,18 @@ def reports_chart_data(request):
             next_month = month_start.replace(year=month_start.year + 1, month=1, day=1)
         else:
             next_month = month_start.replace(month=month_start.month + 1, day=1)
+        bucket_end = min(next_month, end_of_period)
 
         # Get jobs for this month using vendor concept
         monthly_jobs_list = get_jobs_for_report_period(
             month_start,
-            min(next_month, end_of_period),
+            bucket_end,
             status_filter,
-            workspace=getattr(request, 'current_workspace', None),
+            workspace=workspace,
         )
         jobs_qs = scope_to_workspace(
             JobTicket.objects,
-            getattr(request, 'current_workspace', None),
+            workspace,
         ).filter(id__in=[job.id for job in monthly_jobs_list])
         jobs_count = len(monthly_jobs_list)
 
@@ -548,8 +577,8 @@ def reports_chart_data(request):
         discount_total = _sum_job_discounts(jobs_qs)
         total_income = _net_amount_after_discount(parts_total + service_total, discount_total)
 
-        vendor_qs = SpecializedService.objects.filter(job_ticket__in=jobs_qs)
-        vendor_expense = sum_vendor_net_cost(vendor_qs)
+        vendor_expense, stock_cogs, job_expenses, overhead_expenses = _bucket_costs(month_start, bucket_end, jobs_qs)
+        total_expense = vendor_expense + stock_cogs + job_expenses + overhead_expenses
 
         monthly.append({
             'label': month_start.strftime('%Y-%m'),
@@ -559,7 +588,11 @@ def reports_chart_data(request):
             'discount_total': float(discount_total),
             'total_income': float(total_income),
             'vendor_expense': float(vendor_expense),
-            'net_profit': float(total_income - vendor_expense),
+            'stock_cogs': float(stock_cogs),
+            'job_expenses': float(job_expenses),
+            'overhead_expenses': float(overhead_expenses),
+            'total_expense': float(total_expense),
+            'net_profit': float(total_income - total_expense),
         })
 
         current = next_month
@@ -571,17 +604,19 @@ def reports_chart_data(request):
     for yr in range(start_year, end_year + 1):
         y_start = timezone.make_aware(datetime(yr, 1, 1))
         y_end = timezone.make_aware(datetime(yr + 1, 1, 1))
-        
+        bucket_start = max(y_start, start_of_period)
+        bucket_end = min(y_end, end_of_period)
+
         # Get jobs for this year using vendor concept
         yearly_jobs_list = get_jobs_for_report_period(
-            max(y_start, start_of_period),
-            min(y_end, end_of_period),
+            bucket_start,
+            bucket_end,
             status_filter,
-            workspace=getattr(request, 'current_workspace', None),
+            workspace=workspace,
         )
         jobs_qs = scope_to_workspace(
             JobTicket.objects,
-            getattr(request, 'current_workspace', None),
+            workspace,
         ).filter(id__in=[job.id for job in yearly_jobs_list])
         jobs_count = len(yearly_jobs_list)
 
@@ -591,8 +626,8 @@ def reports_chart_data(request):
         discount_total = _sum_job_discounts(jobs_qs)
         total_income = _net_amount_after_discount(parts_total + service_total, discount_total)
 
-        vendor_qs = SpecializedService.objects.filter(job_ticket__in=jobs_qs)
-        vendor_expense = sum_vendor_net_cost(vendor_qs)
+        vendor_expense, stock_cogs, job_expenses, overhead_expenses = _bucket_costs(bucket_start, bucket_end, jobs_qs)
+        total_expense = vendor_expense + stock_cogs + job_expenses + overhead_expenses
 
         yearly.append({
             'year': yr,
@@ -600,7 +635,11 @@ def reports_chart_data(request):
             'discount_total': float(discount_total),
             'total_income': float(total_income),
             'vendor_expense': float(vendor_expense),
-            'net_profit': float(total_income - vendor_expense),
+            'stock_cogs': float(stock_cogs),
+            'job_expenses': float(job_expenses),
+            'overhead_expenses': float(overhead_expenses),
+            'total_expense': float(total_expense),
+            'net_profit': float(total_income - total_expense),
         })
 
     return JsonResponse({'monthly': monthly, 'yearly': yearly})

@@ -242,12 +242,14 @@ html.init-task-view #chatSidebar {
     overflow-anchor: auto;
 }
 
-#chatScrollBottomBtn {
+#chatScrollBottomBtn,
+#chatJumpMentionBtn {
     transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
-#chatScrollBottomBtn:hover {
+#chatScrollBottomBtn:hover,
+#chatJumpMentionBtn:hover {
     transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.12) !important;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.16) !important;
 }
 
 /* ── Chat Bubble Action Toolbar & Micro-interactions ── */
@@ -1176,6 +1178,12 @@ html.init-task-view #chatSidebar {
                         <div>Loading conversation history...</div>
                     </div>
                 </div>
+
+                <!-- Floating Jump to @Mention Button -->
+                <button type="button" id="chatJumpMentionBtn" class="btn btn-primary border-0 rounded-circle shadow-sm position-absolute d-none align-items-center justify-content-center fw-bold" style="width: 38px; height: 38px; right: 24px; bottom: 132px; z-index: 15; font-size: 1rem;" onclick="jumpToNextMention()" title="Jump to @mention">
+                    @
+                    <span id="jumpMentionBadge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger border border-light" style="font-size: 0.62rem; min-width: 18px; padding: 2px 5px;">0</span>
+                </button>
 
                 <!-- Floating Scroll to Bottom Button -->
                 <button type="button" id="chatScrollBottomBtn" class="btn btn-white border rounded-circle shadow-sm position-absolute d-none align-items-center justify-content-center" style="width: 38px; height: 38px; right: 24px; bottom: 85px; z-index: 15; background: #ffffff; color: #2563eb;" onclick="scrollToBottom(true)" title="Scroll to bottom">
@@ -2306,6 +2314,7 @@ function initChatScrollListener() {
                 if (dot) dot.classList.add('d-none');
             }
         }
+        pruneVisibleMentions();
     }, { passive: true });
 }
 
@@ -2491,6 +2500,7 @@ document.addEventListener('DOMContentLoaded', function () {
     updateAudioStatusDisplay();
     initChatScrollListener();
     initMentionAutocomplete();
+    document.addEventListener('click', ensureChatNotificationPermission, { once: true });
 
     // Show pending toast across page reload if present
     const pendingToastStr = sessionStorage.getItem('pending_toast');
@@ -2615,6 +2625,7 @@ function selectChannel(channelId, channelName, isPrivate, channelType) {
     clearPendingFile();chatMuted=false;chatPreference();
     lastMessageId = 0;
     lastRenderedDateKey = '';
+    resetMentionJumpQueue();
     cancelReply();
 
     document.querySelectorAll('.channel-item').forEach(el => el.classList.remove('active'));
@@ -2663,6 +2674,113 @@ function openDirectMessage(userId, userName) {
         .catch(err => console.error('DM error:', err));
 }
 
+let mentionJumpQueue = [];
+
+function resetMentionJumpQueue() {
+    mentionJumpQueue = [];
+    updateJumpMentionButton();
+}
+
+function updateJumpMentionButton() {
+    const btn = document.getElementById('chatJumpMentionBtn');
+    const badge = document.getElementById('jumpMentionBadge');
+    if (!btn || !badge) return;
+    const count = mentionJumpQueue.length;
+    if (count > 0) {
+        badge.textContent = count > 99 ? '99+' : String(count);
+        btn.classList.remove('d-none');
+        btn.classList.add('d-flex');
+    } else {
+        btn.classList.add('d-none');
+        btn.classList.remove('d-flex');
+    }
+}
+
+function isChatMessageVisibleInArea(msgId) {
+    const area = document.getElementById('chatMessagesArea');
+    const el = document.getElementById('chat-msg-' + msgId);
+    if (!area || !el) return false;
+    const areaRect = area.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    return elRect.bottom > areaRect.top + 8 && elRect.top < areaRect.bottom - 8;
+}
+
+function pruneVisibleMentions() {
+    if (!mentionJumpQueue.length) return;
+    const next = mentionJumpQueue.filter(id => {
+        const el = document.getElementById('chat-msg-' + id);
+        if (!el) return false;
+        return !isChatMessageVisibleInArea(id);
+    });
+    if (next.length !== mentionJumpQueue.length) {
+        mentionJumpQueue = next;
+        updateJumpMentionButton();
+    }
+}
+
+function jumpToNextMention() {
+    while (mentionJumpQueue.length > 0) {
+        const targetId = mentionJumpQueue.pop();
+        const el = document.getElementById('chat-msg-' + targetId);
+        if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.classList.remove('msg-quote-highlight');
+            void el.offsetWidth;
+            el.classList.add('msg-quote-highlight');
+            setTimeout(() => el.classList.remove('msg-quote-highlight'), 1900);
+            updateJumpMentionButton();
+            return;
+        }
+    }
+    updateJumpMentionButton();
+}
+
+function ensureChatNotificationPermission() {
+    if (!('Notification' in window) || !window.isSecureContext) return;
+    if (Notification.permission === 'default') {
+        try {
+            Notification.requestPermission().catch(() => {});
+        } catch (_) {}
+    }
+}
+
+function maybeShowBrowserChatNotification(msgList) {
+    if (!msgList || !msgList.length) return;
+    if (chatMuted) return;
+    // Never disturb when the user is actively viewing this chat tab
+    if (!document.hidden && document.hasFocus()) return;
+    if (!('Notification' in window) || !window.isSecureContext) return;
+    if (Notification.permission !== 'granted') return;
+
+    const latest = msgList[msgList.length - 1];
+    const sender = latest.sender_name || latest.sender_username || 'Team Member';
+    const rawBody = (latest.body || latest.content || '').trim();
+    let body = rawBody;
+    if (!body) {
+        if (latest.message_type === 'image' || latest.file_type === 'image') body = 'Sent a photo';
+        else if (latest.message_type === 'audio' || latest.file_type === 'audio') body = 'Sent a voice note';
+        else if (latest.file_url || latest.attachment_url) body = 'Sent an attachment';
+        else body = 'New message';
+    }
+    if (msgList.length > 1) {
+        body = `${msgList.length} new messages — ${body}`;
+    }
+
+    const title = latest.is_mentioned ? `${sender} mentioned you` : sender;
+    try {
+        const notif = new Notification(title, {
+            body: body.slice(0, 140),
+            icon: '/static/img/logo.png',
+            tag: `zyndesk-chat-${currentChannelId}`,
+            renotify: true,
+        });
+        notif.onclick = function () {
+            try { window.focus(); } catch (_) {}
+            notif.close();
+        };
+    } catch (_) {}
+}
+
 function loadMessages(forceScroll) {
     const requestedChannel=currentChannelId;
     fetch('/api/chat/' + currentChannelId + '/messages/?after_id=' + lastMessageId)
@@ -2690,17 +2808,24 @@ function loadMessages(forceScroll) {
                 let hasNew = false;
                 let triggerChime = false;
                 let triggerIncomingSound = false;
+                const notifyMessages = [];
                 data.messages.forEach(msg => {
                     if (msg.id > lastMessageId) {
                         lastMessageId = msg.id;
                         renderMessageBubble(msg, area);
                         hasNew = true;
+                        if (!msg.is_me && msg.message_type !== 'system' && msg.is_mentioned) {
+                            if (!mentionJumpQueue.includes(msg.id)) {
+                                mentionJumpQueue.push(msg.id);
+                            }
+                        }
                         if (!wasInitialLoad && !msg.is_me && msg.message_type !== 'system') {
                             if (msg.is_mentioned) {
                                 triggerChime = true;
                             } else {
                                 triggerIncomingSound = true;
                             }
+                            notifyMessages.push(msg);
                         }
                     }
                 });
@@ -2709,6 +2834,10 @@ function loadMessages(forceScroll) {
                     playMentionChime();
                 } else if (!chatMuted && triggerIncomingSound) {
                     playIncomingMessageChime();
+                }
+
+                if (notifyMessages.length > 0) {
+                    maybeShowBrowserChatNotification(notifyMessages);
                 }
 
                 if (hasNew) {
@@ -2722,6 +2851,8 @@ function loadMessages(forceScroll) {
                             if (dot) dot.classList.remove('d-none');
                         }
                     }
+                    setTimeout(pruneVisibleMentions, 250);
+                    updateJumpMentionButton();
                 }
             } else if (lastMessageId === 0 && area.children.length === 0) {
                 const notice = document.createElement('div');
@@ -3303,7 +3434,6 @@ function renderMessageBubble(msg, container) {
     let actionsHtml = `
         <div class="chat-bubble-actions">
             <button type="button" class="bubble-action-btn" onclick="chatPreference({id:${msg.id}})" title="Save / unsave"><i class="fa-regular fa-bookmark"></i></button>
-            <button type="button" class="bubble-action-btn" onclick="taskFromMessage(${msg.id})" title="Create task from message"><i class="fa-solid fa-list-check"></i></button>
             <button type="button" class="bubble-action-btn" onclick="event.stopPropagation(); startReply(${msg.id}, '${safeSenderName}', '${safeSnippet}')" title="Reply">
                 <i class="fa-solid fa-reply"></i>
             </button>
