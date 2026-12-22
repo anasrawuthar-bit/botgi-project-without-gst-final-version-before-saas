@@ -595,7 +595,10 @@ class SalesLead(models.Model):
 
     @property
     def category_obj(self):
-        return CRMLeadCategory.objects.filter(company=self.company, code=self.category).first()
+        options = CRMLeadCategory.objects.filter(company_id=self.company_id, code=self.category)
+        if self.department_id:
+            return options.filter(department_id=self.department_id).first()
+        return options.filter(department__isnull=True).first() or options.filter(department__is_default=True).first()
 
     @property
     def category_name(self):
@@ -627,7 +630,10 @@ class SalesLead(models.Model):
 
     @property
     def stage_obj(self):
-        return CRMPipelineStage.objects.filter(company=self.company, code=self.stage).first()
+        options = CRMPipelineStage.objects.filter(company_id=self.company_id, code=self.stage)
+        if self.department_id:
+            return options.filter(department_id=self.department_id).first()
+        return options.filter(department__isnull=True).first() or options.filter(department__is_default=True).first()
 
     @property
     def stage_name(self):
@@ -692,19 +698,19 @@ class SalesLead(models.Model):
     @property
     def is_overdue(self):
         if self.next_follow_up and self.allows_follow_up_reminders:
-            return self.next_follow_up < timezone.now().date()
+            return self.next_follow_up < timezone.localdate()
         return False
 
     @property
     def overdue_days(self):
         if self.is_overdue and self.next_follow_up:
-            return (timezone.now().date() - self.next_follow_up).days
+            return (timezone.localdate() - self.next_follow_up).days
         return 0
 
     @property
     def is_due_today(self):
         if self.next_follow_up and self.allows_follow_up_reminders:
-            return self.next_follow_up == timezone.now().date()
+            return self.next_follow_up == timezone.localdate()
         return False
 
     @property
@@ -1001,6 +1007,29 @@ def filter_follow_up_eligible_leads(qs, *, won_stage_codes=None, lost_stage_code
     )
 
 
+def with_crm_outcome(qs):
+    # Stage codes are unique within a department, not across the company.
+    from django.db.models import OuterRef, Subquery, Case, When, Value, CharField
+    from django.db.models.functions import Coalesce
+    stages = CRMPipelineStage.objects.filter(
+        company_id=OuterRef('company_id'), code=OuterRef('stage')
+    ).annotate(outcome=Case(
+        When(is_lost_stage=True, then=Value('lost')),
+        When(is_won_stage=True, then=Value('won')),
+        default=Value('active'), output_field=CharField(),
+    ))
+    legacy = Coalesce(
+        Subquery(stages.filter(department__isnull=True).values('outcome')[:1]),
+        Subquery(stages.filter(department__is_default=True).values('outcome')[:1]),
+    )
+    return qs.annotate(crm_outcome=Coalesce(
+        Case(When(department__isnull=True, then=legacy),
+             default=Subquery(stages.filter(department_id=OuterRef('department_id')).values('outcome')[:1])),
+        Case(When(stage='won', then=Value('won')), When(stage='lost', then=Value('lost')),
+             default=Value('active'), output_field=CharField()),
+    ))
+
+
 def sync_due_and_overdue_notifications_for_user(user, company=None) -> int:
     """
     Lazily ensure today's Due Today and Overdue CRM notifications exist for `user`
@@ -1011,19 +1040,13 @@ def sync_due_and_overdue_notifications_for_user(user, company=None) -> int:
         return 0
 
     today = timezone.localdate()
-    won_codes = ['won']
-    lost_codes = ['lost']
-    if company is not None:
-        stages = list(CRMPipelineStage.objects.filter(company=company))
-        won_codes = [s.code for s in stages if s.is_won_stage] or ['won']
-        lost_codes = [s.code for s in stages if s.is_lost_stage] or ['lost']
-
-    qs = SalesLead.objects.filter(
-        is_deleted=False,
-        assigned_to=user,
-        next_follow_up__lte=today,
+    from django.db.models.functions import Coalesce
+    qs = with_crm_outcome(SalesLead.objects.filter(
+        is_deleted=False, assigned_to=user, next_follow_up__lte=today,
+    )).annotate(_paid_total=Coalesce(models.Sum('payments__amount'), Decimal('0.00'))).filter(
+        models.Q(crm_outcome='active') |
+        models.Q(crm_outcome='won', deal_value__gt=models.F('_paid_total'))
     )
-    qs = filter_follow_up_eligible_leads(qs, won_stage_codes=won_codes, lost_stage_codes=lost_codes)
     if company is not None:
         qs = qs.filter(company=company)
 

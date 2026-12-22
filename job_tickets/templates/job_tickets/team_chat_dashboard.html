@@ -1962,6 +1962,8 @@ html.init-task-view #chatSidebar {
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-3.5">
+                <button type="button" class="btn btn-outline-primary w-100 mb-3" id="workPushToggle" disabled>Checking background alerts…</button>
+
                 <!-- Sound Alerts Toggle & Status Card -->
                 <div class="p-3 bg-light rounded-3 border mb-3 d-flex justify-content-between align-items-center">
                     <div>
@@ -2071,11 +2073,29 @@ html.init-task-view #chatSidebar {
 <script>
 let currentChannelId = {{ group_channel.id }};
 {% include 'job_tickets/_chat_tools.js' %}
+{% include 'job_tickets/_chat_queue.js' %}
 let currentActiveMode = 'chat';
 let lastMessageId = 0;
 let lastRenderedDateKey = '';  // Track last date separator rendered, format: 'YYYY-MM-DD'
 let pollInterval = null;
 let selectedFile = null;
+window.addEventListener('online',()=>loadMessages(false));
+window.addEventListener('work-synced',event=>{
+    if(event.detail.url!=='/api/chat/'+currentChannelId+'/send/')return;
+    const id=event.detail.id;
+    const bubble=id && document.querySelector('[data-queued-chat="'+CSS.escape(id)+'"]');
+    const clock=bubble?.querySelector('.fa-clock');
+    if(clock){
+        bubble.dataset.sent=String(currentChannelId);
+        clock.className='fa-solid fa-check';
+        clock.title='Sent';
+        clock.setAttribute('aria-label','Sent');
+    }
+    loadMessages('smooth');
+});
+function sendId(){
+    return Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
+}
 
 const currentUsername = "{{ request.user.username|escapejs }}";
 window.workspaceTeamMembers = [
@@ -2318,7 +2338,11 @@ function initChatScrollListener() {
     }, { passive: true });
 }
 
+{% for t in my_tasks %}workOutbox.revisions.set({{ t.id }},'{{ t.updated_at|date:"U.u" }}');{% endfor %}
+{% for t in assigned_tasks %}workOutbox.revisions.set({{ t.id }},'{{ t.updated_at|date:"U.u" }}');{% endfor %}
+{% for t in active_tasks %}workOutbox.revisions.set({{ t.id }},'{{ t.updated_at|date:"U.u" }}');{% endfor %}
 function renderTaskCardHtml(t, tabType) {
+    if(t.revision)workOutbox.revisions.set(t.id,t.revision);
     const priorityBadge = t.priority === 'urgent' ? 'bg-danger' : (t.priority === 'high' ? 'bg-warning text-dark' : 'bg-secondary');
 
     let actionBtnHtml = '';
@@ -2650,6 +2674,7 @@ function selectChannel(channelId, channelName, isPrivate, channelType) {
         </div>
     `;
     switchViewMode('chat');
+    renderQueuedChat();
     loadMessages(true);
 
     document.getElementById('chatSidebar').classList.remove('mobile-open');
@@ -2745,7 +2770,7 @@ function ensureChatNotificationPermission() {
 }
 
 function maybeShowBrowserChatNotification(msgList) {
-    if (!msgList || !msgList.length) return;
+    if (window.backgroundPushActive || !msgList || !msgList.length) return;
     if (chatMuted) return;
     // Never disturb when the user is actively viewing this chat tab
     if (!document.hidden && document.hasFocus()) return;
@@ -2796,6 +2821,23 @@ function loadMessages(forceScroll) {
 
             if (!data.ok) return;
 
+            const removed=new Set([...(data.deleted_message_ids||[]),...(data.hidden_message_ids||[])]);
+            for(const id of removed){
+                const bubble=document.getElementById('chat-msg-'+id);
+                if(bubble && sourceMessages.has(id)){
+                    if(data.hidden_message_ids.includes(id))bubble.remove();
+                    else bubble.textContent='This message was deleted';
+                    matchesPanel.replaceChildren();
+                }
+                sourceMessages.delete(id);
+                if(Number(document.getElementById('replyToIdInput').value)===id)cancelReply();
+            }
+            for(const [id,message] of sourceMessages){
+                if(removed.has(message.reply_to?.id)){
+                    document.querySelector('#chat-msg-'+id+' .chat-reply-quote')?.remove();
+                    message.reply_to=null;
+                }
+            }
             if (data.member_reads) {
                 updateMessageReadReceipts(data.member_reads);
             }
@@ -2830,7 +2872,8 @@ function loadMessages(forceScroll) {
                     }
                 });
 
-                if (!chatMuted && triggerChime) {
+                renderQueuedChat();
+            if (!chatMuted && triggerChime) {
                     playMentionChime();
                 } else if (!chatMuted && triggerIncomingSound) {
                     playIncomingMessageChime();
@@ -2944,7 +2987,8 @@ function syncUnreadAndChannels() {
             updateModalAlarmsList();
 
             if (latestActiveAlarms.length > 0) {
-                const pendingAlarm = latestActiveAlarms.find(a => !sessionStorage.getItem('dismissed_alarm_' + a.id));
+                if (activeAlarmTaskId && !latestActiveAlarms.some(a => a.id === activeAlarmTaskId)) stopAlarm();
+                const pendingAlarm = window.ZynDeskAlarm ? null : latestActiveAlarms.find(a => !sessionStorage.getItem(chatAlarmKey(a)));
                 if (pendingAlarm && !activeAlarmTaskId) {
                     triggerAlarmRing(pendingAlarm.title, pendingAlarm.task_code, pendingAlarm.id);
                 }
@@ -3349,7 +3393,7 @@ function renderMessageBubble(msg, container) {
 
     if (msg.message_type === 'system') {
         div.className = 'chat-bubble bubble-system';
-        div.innerHTML = msg.text_content;
+        div.textContent = msg.text_content;
         container.appendChild(div);
         return;
     }
@@ -3418,7 +3462,7 @@ function renderMessageBubble(msg, container) {
             </div>
         `;
         if(msg.reply_to){
-          const quote=document.createElement('button');quote.className='btn btn-sm btn-light text-truncate w-100';
+          const quote=document.createElement('button');quote.className='chat-reply-quote btn btn-sm btn-light text-truncate w-100';
           quote.textContent='↩ '+msg.reply_to.sender_name+' · '+(msg.reply_to.text_content||msg.reply_to.file_name);
           quote.onclick=e=>{e.stopPropagation();scrollToMessage(msg.reply_to.id)};div.prepend(quote);
         }
@@ -3695,31 +3739,16 @@ function handleSendMessage(e) {
     const channel=currentChannelId, pending=selectedFile, reply=document.getElementById('replyToIdInput').value;
     if(input.readOnly)return;
     input.readOnly=true;
-
-    const progress=document.createElement('progress');
-    progress.className='w-100';progress.max=1;
-    if(pending)input.closest('form').before(progress);
-    new Promise((resolve,reject)=>{
-        const xhr=new XMLHttpRequest();
-        xhr.open('POST','/api/chat/'+channel+'/send/');
-        xhr.upload.onprogress=e=>{if(e.lengthComputable)progress.value=e.loaded/e.total};
-        xhr.timeout=120000;xhr.onerror=xhr.ontimeout=xhr.onabort=reject;
-        xhr.onload=()=>{try{resolve(JSON.parse(xhr.responseText))}catch(e){reject(e)}};
-        xhr.send(formData);
-    })
-    .then(data => {
-        if (data.ok) {
-            if(channel!==currentChannelId)return;
-            if(input.value.trim()===text){input.value='';sessionStorage.removeItem(draftKey())}
-            if(selectedFile===pending)clearPendingFile();
-            if(document.getElementById('replyToIdInput').value===reply)cancelReply();
-            loadMessages('smooth');
-        } else {
-            showToast(data.error || 'Failed to send message.', 'error');
-        }
-    })
-    .catch(()=>showToast('Send failed. Press send to retry.','error'))
-    .finally(()=>{input.readOnly=false;progress.remove()});
+    workOutbox.submit('/api/chat/'+channel+'/send/',formData,pending?'Chat attachment':'Chat message',null,()=>{
+        input.readOnly=false;
+        if(channel!==currentChannelId)return;
+        if(input.value.trim()===text){input.value='';sessionStorage.removeItem(draftKey())}
+        if(selectedFile===pending)clearPendingFile();
+        if(document.getElementById('replyToIdInput').value===reply)cancelReply();
+    }).catch(error=>{
+        input.readOnly=false;
+        showToast(error.message?.startsWith('Chat attachments')?error.message:'Could not save this message. Check device storage.','error');
+    });
 }
 
 function triggerFileUpload(acceptPattern) {
@@ -3809,6 +3838,7 @@ function stopAndSendVoiceRecording() {
         const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
         const formData = new FormData();
         formData.append('message_type', 'voice');
+        formData.set('client_id',sendId());
         formData.append('media_file', audioBlob, 'voice_note_' + Date.now() + '.webm');
         formData.append('duration_seconds', durationSec);
 
@@ -3822,8 +3852,7 @@ function stopAndSendVoiceRecording() {
         send.onclick=async()=>{
           send.disabled=true;audio.pause();
           try{
-            const res=await fetch('/api/chat/'+voiceChannel+'/send/',{method:'POST',headers:{'X-CSRFToken':document.querySelector('[name=csrfmiddlewaretoken]').value},body:formData});
-            if(!(await res.json()).ok)throw Error();
+            await workOutbox.submit('/api/chat/'+voiceChannel+'/send/',formData,'Voice note');
             dialog.close();if(currentChannelId===voiceChannel)loadMessages('smooth');
           }catch{send.disabled=false;send.textContent='Retry upload'}
         };
@@ -3982,12 +4011,19 @@ function triggerAlarmRing(title, taskCode, taskId) {
     }
 }
 
+function chatAlarmKey(a) {
+    return 'chat-alarm-{{ request.user.pk }}-' + a.id + '-' + a.trigger_iso;
+}
 function stopAlarm(taskId) {
     stopAlarmAudio();
     document.getElementById('activeAlarmBanner').classList.add('d-none');
     const idToDismiss = taskId || activeAlarmTaskId;
     if (idToDismiss) {
-        sessionStorage.setItem('dismissed_alarm_' + idToDismiss, 'true');
+        const alarm = latestActiveAlarms.find(a => a.id === idToDismiss);
+        if (alarm) {
+            sessionStorage.setItem(chatAlarmKey(alarm), 'true');
+            window.ZynDeskAlarm?.dismiss(alarm);
+        }
     }
     activeAlarmTaskId = null;
     updateModalAlarmsList();
@@ -4028,6 +4064,7 @@ function openTaskDetailModal(taskId) {
             document.getElementById('tdModalCreatedAt').textContent = t.created_at_str;
 
             currentDetailTaskId = t.id;
+            workOutbox.revisions.set(t.id,t.revision);
 
             // Alarm Schedule & Controls Tile
             const alarmBadge = document.getElementById('tdModalAlarmBadge');
@@ -4230,16 +4267,17 @@ function submitAlarmUpdate(e) {
         formData.append('alarm_time', alarmTime);
     }
 
-    fetch('/api/tasks/' + currentDetailTaskId + '/alarm-update/', {
-        method: 'POST',
-        body: formData
-    })
-    .then(res => res.json())
+    workOutbox.submit('/api/tasks/' + currentDetailTaskId + '/alarm-update/', formData, 'Alarm edit')
     .then(data => {
+        if(data.queued){
+            btn.disabled=false;btn.textContent='Save';
+            showToast('Saved on device. Check pending changes for delivery.','info');
+            return;
+        }
         btn.disabled = false;
         btn.innerHTML = 'Save';
         if (data.ok) {
-            sessionStorage.removeItem('dismissed_alarm_' + currentDetailTaskId);
+            window.ZynDeskAlarm?.pollNow();
             showToast(data.message || 'Alarm updated successfully! ⏰', 'success');
             toggleAlarmEditMode(false);
             openTaskDetailModal(currentDetailTaskId);
@@ -4282,12 +4320,12 @@ function submitUnableToComplete(e) {
     const formData = new FormData();
     formData.append('reason', reason);
 
-    fetch('/api/tasks/' + taskId + '/unable-to-complete/', {
-        method: 'POST',
-        body: formData
-    })
-    .then(res => res.json())
+    workOutbox.submit('/api/tasks/' + taskId + '/unable-to-complete/', formData, 'Unable to complete')
     .then(data => {
+        if(data.queued){
+            showToast('Saved on device. Check pending changes for delivery.','info');
+            return;
+        }
         if (data.ok) {
             stopAlarm(taskId);
             const modalEl = document.getElementById('unableCompleteModal');
@@ -4313,11 +4351,12 @@ function markTaskComplete(taskId) {
         confirmText: 'Mark Complete',
         confirmClass: 'btn-success',
         onConfirm: () => {
-            fetch('/api/tasks/' + taskId + '/complete/', {
-                method: 'POST'
-            })
-            .then(res => res.json())
-            .then(data => {
+            workOutbox.submit('/api/tasks/' + taskId + '/complete/', new FormData(), 'Complete task')
+    .then(data => {
+        if(data.queued){
+            showToast('Saved on device. Check pending changes for delivery.','info');
+            return;
+        }
                 if (data.ok) {
                     stopAlarm(taskId);
                     showSuccessAndReload('Task marked as COMPLETED! 🎉');
@@ -4404,12 +4443,12 @@ function handleReassignTask(e) {
     const form = e.target;
     const formData = new FormData(form);
 
-    fetch('/api/tasks/reassign/' + taskId + '/', {
-        method: 'POST',
-        body: formData
-    })
-    .then(res => res.json())
+    workOutbox.submit('/api/tasks/reassign/' + taskId + '/',formData,'Reassign task')
     .then(data => {
+        if(data.queued){
+            showToast('Assignment pending. Check sync status.','info');
+            return;
+        }
         if (data.ok) {
             const modalEl = document.getElementById('reassignTaskModal');
             const modal = bootstrap.Modal.getInstance(modalEl);
@@ -4452,12 +4491,17 @@ function handleCreateTask(e) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1.5"></span>Creating...';
 
-    fetch('/api/tasks/create-chat/', {
-        method: 'POST',
-        body: formData
-    })
-    .then(res => res.json())
+    workOutbox.submit('/api/tasks/create-chat/',formData,'New task')
     .then(data => {
+        if(data.queued){
+            btn.disabled=false;
+            btn.textContent='Create Task';
+            form.reset();
+            delete form.dataset.source;
+            bootstrap.Modal.getInstance(document.getElementById('createTaskModal'))?.hide();
+            showToast('Task saved on device. Check pending changes.','info');
+            return;
+        }
         btn.disabled = false;
         btn.innerHTML = 'Create Task';
         if (data.ok) {

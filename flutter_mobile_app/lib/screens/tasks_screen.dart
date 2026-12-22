@@ -320,8 +320,15 @@ class TasksScreenState extends State<TasksScreen> with AutomaticKeepAliveClientM
 
   Future<void> _updateStatus(TaskModel task, String newStatus) async {
     try {
-      await widget.tasksService.updateTaskStatus(task.id, newStatus);
+      final synced = await widget.tasksService.updateTaskStatus(task.id, newStatus, task.revision);
+      if (newStatus == 'done' || newStatus == 'cancelled') {
+        await NotificationService.instance.turnOffAlarm(task.id);
+      }
       if (!mounted) return;
+      if (!synced) {
+        AppSnackbar.showInfo(context,'Status saved on device. Check pending changes for delivery.');
+        return;
+      }
       AppSnackbar.showInfo(
         context,
         'Task moved to ${_statusLabel(newStatus)}',

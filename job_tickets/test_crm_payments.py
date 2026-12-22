@@ -152,6 +152,26 @@ class CRMPaymentAndBalanceTests(TestCase):
         self.assertIn("payment_received", action_types)
         self.assertIn("stage_change", action_types)
 
+    def test_invalid_amount_date_account_and_failed_deposit_are_not_recorded(self):
+        from unittest.mock import patch
+        url = reverse('crm_lead_payment_add', args=[self.lead.id])
+        headers = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+        for data in [{'amount': v} for v in ('NaN', 'Infinity', '-1', '0.009', '10000000000')] + [
+            {'amount':'1', 'payment_date':'2026-02-29'},
+            {'amount':'1', 'financial_account':'99999999'},
+        ]:
+            self.assertEqual(self.client.post(url, data, **headers).status_code, 400)
+        before = self.cash_acc.current_balance
+        def fail(account, **kwargs):
+            FinancialAccount.objects.filter(pk=account.pk).update(current_balance=Decimal('123.45'))
+            raise ValueError('unavailable')
+        with patch.object(FinancialAccount, 'deposit', fail):
+            response = self.client.post(url, {'amount':'1.25', 'financial_account':self.cash_acc.pk}, **headers)
+        self.assertEqual(response.status_code, 400)
+        self.cash_acc.refresh_from_db()
+        self.assertEqual(self.cash_acc.current_balance, before)
+        self.assertFalse(self.lead.payments.exists())
+
     def test_crm_lead_payment_add_zero_amount_rejected(self):
         """Zero or negative amount is rejected."""
         url = reverse("crm_lead_payment_add", kwargs={"lead_id": self.lead.id})
@@ -229,7 +249,9 @@ class CRMPaymentAndBalanceTests(TestCase):
     def test_crm_client_sync_on_lead_create_and_update(self):
         """Creating/updating lead auto-syncs email and address to Client directory."""
         # Pre-create customer without email/address
+        unrelated = CustomerClient.objects.create(name="Legacy customer", phone="9048123456")
         cust = CustomerClient.objects.create(
+            workspace=self.workspace,
             name="Ramesh Kumar",
             phone="9048123456",
             email="",
@@ -252,6 +274,9 @@ class CRMPaymentAndBalanceTests(TestCase):
         self.assertEqual(resp.status_code, 302)
 
         cust.refresh_from_db()
+        unrelated.refresh_from_db()
+        self.assertEqual(unrelated.email, "")
+        self.assertEqual(unrelated.name, "Legacy customer")
         self.assertEqual(cust.email, "ramesh@example.com")
         self.assertEqual(cust.address, "Main Road, Manjeri")
 

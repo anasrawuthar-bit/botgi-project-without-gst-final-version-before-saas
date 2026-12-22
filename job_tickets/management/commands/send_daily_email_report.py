@@ -2,6 +2,7 @@ import logging
 from datetime import datetime
 from django.core.management.base import BaseCommand
 from django.utils import timezone
+from django.db import transaction
 
 from job_tickets.models import CompanyWorkspace, SMTPSettings
 from job_tickets.utils.email_service import render_daily_email_report, send_daily_email_report
@@ -54,7 +55,7 @@ class Command(BaseCommand):
         current_time = timezone.localtime().time()
 
         workspaces = list(CompanyWorkspace.objects.filter(status=CompanyWorkspace.STATUS_ACTIVE))
-        if not workspaces:
+        if not workspaces and not CompanyWorkspace.objects.exists():
             targets = [(None, SMTPSettings.get_settings())]
         else:
             targets = []
@@ -106,12 +107,19 @@ class Command(BaseCommand):
                 continue
 
             self.stdout.write(f"[{ws_label}] Dispatching daily report email for {target_date}...")
-            result = send_daily_email_report(
-                target_date=target_date,
-                recipient_emails=override_email,
-                workspace=ws,
-                is_automatic=True,
-            )
+            with transaction.atomic():
+                locked = SMTPSettings.objects.select_for_update().get(pk=smtp_obj.pk)
+                if not force and (locked.daily_report_last_sent_date == target_date or
+                                  not locked.notify_daily_report or not locked.is_verified):
+                    self.stdout.write(f'[{ws_label}] Already sent, disabled, or SMTP verification required.')
+                    total_skipped += 1
+                    continue
+                result = send_daily_email_report(
+                    target_date=target_date,
+                    recipient_emails=override_email,
+                    workspace=ws,
+                    is_automatic=True,
+                )
 
             if result.get('ok'):
                 sent_to = ', '.join(result.get('sent_recipients', []))

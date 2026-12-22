@@ -63,6 +63,54 @@ class ReportConsistencyTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return render.call_args.args[2]
 
+    def test_mobile_report_excludes_other_workspaces_and_normalizes_range(self):
+        import json
+        from .views import mobile_api_views as api
+        self.job('LOCAL')
+        self.job('REMOTE', workspace=self.other_workspace)
+        yesterday = self.today - timedelta(days=1)
+        req = self.request(start_date=self.today.isoformat(), end_date=yesterday.isoformat())
+        with patch.object(api, 'authenticate_mobile_request', return_value=(self.admin, None)):
+            result = json.loads(api.mobile_api_reports_summary(req).content)
+        self.assertEqual(result['summary']['jobs_created'], 1)
+        self.assertEqual(result['period']['start_date'], yesterday.isoformat())
+        self.assertEqual(result['crm']['new_inquiries_count'], 0)
+
+    def test_export_period_matches_dashboard_at_leap_year_boundary(self):
+        from .views.helpers import get_report_period, resolve_monthly_summary_period
+        from datetime import date
+        with patch('django.utils.timezone.localdate', return_value=date(2024, 3, 2)):
+            for preset, start, end in [
+                ('this_month', '2024-03-01', '2024-03-02'),
+                ('last_month', '2024-02-01', '2024-02-29'),
+                ('last_7_days', '2024-02-25', '2024-03-02'),
+            ]:
+                req = self.request(preset=preset)
+                for result in [get_report_period(req), resolve_monthly_summary_period(req)]:
+                    self.assertEqual((result['start_date_str'], result['end_date_str']), (start, end))
+
+    def test_returns_only_and_reversed_entries(self):
+        from .models import InventoryParty, InventoryEntry, InventoryBill, Product
+        from .views.helpers import get_monthly_summary_context
+        party = InventoryParty.objects.create(workspace=self.workspace, name='Buyer', party_type='customer')
+        product = Product.objects.create(workspace=self.workspace, name='Cable', sku='RT1',
+                                         cost_price=Decimal('2.25'), unit_price=Decimal('5.50'))
+        for n, kind in enumerate(['sale_return', 'sale', 'sale_return']):
+            bill = InventoryBill.objects.create(workspace=self.workspace, entry_type=kind,
+                bill_number=f'RB{n}', entry_date=self.today, party=party, is_reversed=n==1,
+                reversal_of=original if n==2 else None)
+            if n==1:
+                original = bill
+            InventoryEntry.objects.create(workspace=self.workspace, bill=bill, entry_number=f'RE{n}',
+                entry_type=kind, entry_date=self.today, party=party, product=product,
+                quantity=1, unit_price=Decimal('5.50'), total_amount=Decimal('5.50'))
+        data = get_monthly_summary_context(self.start, self.end, self.today.isoformat(),
+                                           self.today.isoformat(), workspace=self.workspace)
+        self.assertEqual(data['overall_revenue'], Decimal('-5.50'))
+        self.assertEqual(data['period_net_profit'], Decimal('-3.25'))
+        self.assertEqual(data['stock_products_breakdown'][0]['units_sold'], -1)
+        self.assertEqual(data['stock_sale_lines_count'], 1)
+
     def test_old_job_closed_today_is_in_card_and_detail(self):
         job = self.job('REPORT-OLD-CLOSED', status='Closed', discount_amount=Decimal('20'))
         JobTicket.objects.filter(pk=job.pk).update(created_at=self.start - timedelta(days=20))
@@ -223,12 +271,16 @@ class ReportConsistencyTests(TestCase):
     def test_dashboard_tabs_render_with_shared_period_and_financial_exports(self):
         self.client.force_login(self.admin)
         for tab, heading in [('overview', "Today's Activity"), ('financial', 'Financial Summary'),
-                             ('technician', 'Technician performance'), ('vendor', 'Vendor performance')]:
+                             ('technician', 'Technician Performance'), ('vendor', 'Vendor Performance')]:
             response = self.client.get(reverse('reports_dashboard'), {
                 'tab': tab, 'start_date': self.today.isoformat(), 'end_date': self.today.isoformat(),
             })
             self.assertContains(response, heading)
-            self.assertContains(response, f'name="tab" value="{tab}"')
+            self.assertEqual(response.context['active_tab'], tab)
+            if tab == 'overview':
+                self.assertContains(response, f'start_date={self.today}&amp;end_date={self.today}&amp;tab=financial')
+            else:
+                self.assertContains(response, f'name="tab" value="{tab}"')
         self.assertNotContains(response, 'chart.js')
 
     def test_financial_tab_matches_printed_summary_after_old_job_edit(self):
@@ -420,6 +472,11 @@ class ReportConsistencyTests(TestCase):
         self.assertEqual(row['outstanding_balance'], Decimal('2000.00'))
         self.assertEqual(row['ready_count'], 1)
         self.assertEqual(row['ready_value'], Decimal('800.00'))
+
+        InventoryBill.objects.filter(pk=bill.pk).update(is_reversed=True)
+        revised, _ = report_views.get_monthly_closed_and_ready_breakdown(self.workspace)
+        self.assertEqual(next(r for r in revised if r['month_key'] == current_m)['credit_bills'], Decimal('0.00'))
+        InventoryBill.objects.filter(pk=bill.pk).update(is_reversed=False)
 
         # Check printable monthly summary report context and rendering
         req = self.request(start_date=self.today.isoformat(), end_date=self.today.isoformat())

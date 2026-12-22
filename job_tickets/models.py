@@ -1731,6 +1731,15 @@ class Task(models.Model):
         elif not self.assigned_user:
             self.assigned_to = None
 
+        watch = {'has_alarm', 'alarm_time', 'due_date', 'assigned_user_id', 'assigned_to_id'}
+        fields = kwargs.get('update_fields')
+        if self.pk and (fields is None or watch.intersection(fields) or
+                        {'assigned_user','assigned_to'}.intersection(fields)):
+            old = Task.objects.filter(pk=self.pk).values(*watch).first()
+            if old and any(old[k] != getattr(self, k) for k in watch):
+                self.alarm_push_sent_at = None
+                if fields is not None:
+                    kwargs['update_fields'] = set(fields) | {'alarm_push_sent_at'}
         super().save(*args, **kwargs)
 
     def get_assigned_name(self):
@@ -1755,19 +1764,27 @@ class Task(models.Model):
         is_unassigned = (self.assigned_user_id is None and self.assigned_to_id is None and self.claimed_at is None)
         return is_unassigned and self.status in [self.STATUS_OPEN, self.STATUS_IN_PROGRESS]
 
+    @transaction.atomic
     def claim(self, user):
         """Claim this task from the open pool for any user (technician or staff)."""
         old_assigned = self.get_assigned_name()
+        claimed_at = timezone.now()
+        updated = Task.objects.filter(
+            pk=self.pk, workspace_id=self.workspace_id, assigned_user__isnull=True,
+            assigned_to__isnull=True, claimed_at__isnull=True,
+            status__in=[self.STATUS_OPEN, self.STATUS_IN_PROGRESS],
+        ).update(assigned_user=user, assigned_to=getattr(user, 'technician_profile', None),
+                 is_open_to_all=False, claimed_at=claimed_at, status=self.STATUS_IN_PROGRESS,
+                 updated_at=claimed_at)
+        if not updated:
+            return None
         self.assigned_user = user
         if hasattr(user, 'technician_profile'):
             self.assigned_to = user.technician_profile
         else:
             self.assigned_to = None
         self.is_open_to_all = False
-        self.claimed_at = timezone.now()
-        if self.status == self.STATUS_OPEN:
-            self.status = self.STATUS_IN_PROGRESS
-        self.save()
+        self.refresh_from_db()
 
         TaskAuditLog.objects.create(
             task=self,
@@ -1785,7 +1802,9 @@ class Task(models.Model):
         self.assigned_user = None
         self.assigned_to = None
         self.is_open_to_all = True
-        self.save()
+        self.claimed_at = None
+        self.status = self.STATUS_OPEN
+        self.save(update_fields=['assigned_to', 'assigned_user', 'is_open_to_all', 'claimed_at', 'status', 'updated_at'])
 
         TaskAuditLog.objects.create(
             task=self,
@@ -1806,7 +1825,8 @@ class Task(models.Model):
         else:
             self.assigned_to = None
         self.is_open_to_all = False
-        self.save()
+        self.claimed_at = None
+        self.save(update_fields=['assigned_to', 'assigned_user', 'is_open_to_all', 'claimed_at', 'updated_at'])
 
         TaskAuditLog.objects.create(
             task=self,
@@ -1997,6 +2017,7 @@ class ChatChannel(models.Model):
         # Look for existing direct channel containing both members
         channel = cls.objects.filter(
             channel_type=cls.CHANNEL_TYPE_DIRECT,
+            workspace=workspace,
             members__user=user1,
         ).filter(
             members__user=user2,
@@ -2034,6 +2055,13 @@ class ChannelMember(models.Model):
     muted = models.BooleanField(default=False)
     last_read_message_id = models.BigIntegerField(default=0)
     last_read_at = models.DateTimeField(default=timezone.now)
+
+    @classmethod
+    def advance_read(cls, channel, user, message_id):
+        member, _ = cls.objects.get_or_create(channel=channel, user=user)
+        cls.objects.filter(pk=member.pk, last_read_message_id__lt=message_id).update(
+            last_read_message_id=message_id, last_read_at=timezone.now()
+        )
 
     class Meta:
         unique_together = ('channel', 'user')
@@ -2120,8 +2148,13 @@ class ChatMessage(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
+    client_id = models.CharField(max_length=64, null=True, blank=True)
+
     class Meta:
         ordering = ['created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['channel', 'sender', 'client_id'], name='chat_send_once')
+        ]
 
     def __str__(self):
         return f"[{self.get_message_type_display()}] {self.sender.username}: {self.text_content[:30]}"
@@ -2730,9 +2763,13 @@ class WhatsAppIntegrationSettings(models.Model):
 
     DELIVERY_CLOUD_API = 'cloud_api'
     DELIVERY_BRIDGE = 'bridge'
+    DELIVERY_EXTERNAL = 'external'
+    external_url = models.URLField(blank=True, default='http://localhost:3005')
+    external_token = models.CharField(max_length=512, blank=True, default='')
     DELIVERY_METHOD_CHOICES = [
         (DELIVERY_CLOUD_API, 'WhatsApp Cloud API'),
         (DELIVERY_BRIDGE, 'WhatsApp Bridge (QR Login)'),
+        (DELIVERY_EXTERNAL, 'WhatsApp Bridge (External / WhatSender)'),
     ]
 
     workspace = models.ForeignKey(
@@ -3923,20 +3960,10 @@ class SMTPSettings(models.Model):
 
     @classmethod
     def get_settings(cls, workspace=None):
-        """Retrieve workspace SMTP settings or global fallback."""
-        if workspace:
-            settings_obj = cls.objects.filter(workspace=workspace).first()
-            if settings_obj:
-                return settings_obj
-        settings_obj = cls.objects.filter(workspace__isnull=True).first()
-        if not settings_obj:
-            settings_obj = cls.objects.create(
-                workspace=workspace if workspace else None,
-                host='',
-                port=587,
-                from_email='',
-            )
-        return settings_obj
+        """Never borrow credentials or report recipients from another workspace."""
+        config = cls.objects.filter(workspace=workspace).first()
+        return config or cls.objects.create(workspace=workspace)
+
 
 
 class DataWipeRecoveryVault(models.Model):
@@ -4049,6 +4076,7 @@ class MobileDeviceToken(models.Model):
     token = models.CharField(max_length=512, unique=True, db_index=True)
     platform = models.CharField(max_length=20, choices=PLATFORM_CHOICES, default=PLATFORM_ANDROID)
     device_name = models.CharField(max_length=200, blank=True, default='')
+    handles_alarm_push = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -4062,3 +4090,25 @@ class MobileDeviceToken(models.Model):
 
 
 
+
+
+class SyncReceipt(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    operation = models.CharField(max_length=80)
+    route = models.CharField(max_length=255)
+    revision = models.CharField(max_length=48, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'operation'], name='unique_user_sync_operation')
+        ]
+
+
+class WebPushSubscription(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    workspace = models.ForeignKey(CompanyWorkspace, null=True, on_delete=models.CASCADE)
+    endpoint_id = models.CharField(max_length=64, unique=True)
+    subscription = models.JSONField()
+    origin = models.CharField(max_length=255)
+    updated_at = models.DateTimeField(auto_now=True)

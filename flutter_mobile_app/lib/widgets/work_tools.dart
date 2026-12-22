@@ -1,3 +1,5 @@
+import '../services/outbox.dart';
+import '../services/work_snapshot.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
@@ -13,6 +15,7 @@ Future<Map<String, dynamic>> workRequest(
   final uri = Uri.parse(
     '${AppConfig.baseUrl}/api/mobile/work/$path/',
   ).replace(queryParameters: query);
+  if(body == null && path.startsWith('task/')) return WorkSnapshot.get(auth,uri);
   final response = body == null
       ? await auth.apiClient.get(uri, headers: auth.authHeaders())
       : await auth.apiClient.post(
@@ -54,11 +57,16 @@ class _ChecklistState extends State<WorkChecklist> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      final result = await workRequest(
-        widget.auth,
-        'task/${widget.id}',
-        body: body,
-      );
+      final result = body == null
+          ? await workRequest(widget.auth,'task/${widget.id}')
+          : await Outbox.instance.submit(widget.auth,'work/task/${widget.id}/',body,
+              'Task #${widget.id} · checklist',task:widget.id);
+      if (!mounted) return;
+      if (result == null || result['replayed']==true) {
+        if (body?['label'] != null) input.clear();
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Checklist saved on device. Refresh after sync.')));
+        return;
+      }
       if (!mounted) return;
       items = result['items'] as List;
       recap = result['recap'] as List? ?? [];

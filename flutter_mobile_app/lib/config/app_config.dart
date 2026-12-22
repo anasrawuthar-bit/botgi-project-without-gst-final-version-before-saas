@@ -3,8 +3,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppConfig {
   AppConfig._();
 
-  static const String appVersionName = '1.0.26';
-  static const int appVersionCode = 27;
+  static const String appVersionName = '1.0.32';
+  static const int appVersionCode = 33;
 
   static const String devMode = 'dev';
   static const String prodMode = 'prod';

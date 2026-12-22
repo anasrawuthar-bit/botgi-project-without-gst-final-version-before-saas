@@ -13,6 +13,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from .models import JobTicket, WhatsAppDeskMessage, WhatsAppDeskThread, WhatsAppIntegrationSettings, WhatsAppPendingLead
 from .access_control import user_has_staff_access
+from .workspaces import collaboration_users
 from .whatsapp_bridge_manager import _settings_base_url
 from .whatsapp_service import (
     accept_pending_whatsapp_lead,
@@ -125,7 +126,8 @@ def whatsapp_bridge_status_api(request):
     if not request.user.is_staff:
         return _forbidden_json()
 
-    result = get_bridge_status()
+    settings_obj = WhatsAppIntegrationSettings.get_settings(getattr(request, 'current_workspace', None))
+    result = get_bridge_status(settings_obj)
     bridge_payload = result.get('data') or {}
     if not isinstance(bridge_payload, dict):
         bridge_payload = {'raw': bridge_payload}
@@ -235,7 +237,8 @@ def whatsapp_bridge_test_send_api(request):
     if not message:
         return JsonResponse({'ok': False, 'error': 'missing_message', 'message': 'Message is required.'}, status=400)
 
-    result = send_bridge_text_message(phone, message)
+    settings_obj = WhatsAppIntegrationSettings.get_settings(getattr(request, 'current_workspace', None))
+    result = send_bridge_text_message(phone, message, settings_obj=settings_obj)
     status_code = 200 if result.get('ok') else 503
     return JsonResponse(
         {
@@ -330,14 +333,13 @@ def whatsapp_cloud_webhook_api(request):
     return JsonResponse({'ok': True, **summary})
 
 
-@login_required
 def _bridge_headers(settings_obj):
     import os
     secret = (getattr(settings_obj, 'bridge_api_secret', '') or os.environ.get('WA_BRIDGE_SECRET', '')).strip()
     return {'X-Bridge-Secret': secret} if secret else {}
 
 
-def _enrich_chat_crm(chat: dict):
+def _enrich_chat_crm(chat: dict, workspace=None):
     phone_raw = chat.get('phone') or ''
     if not phone_raw and str(chat.get('id', '')).endswith('@c.us'):
         phone_raw = str(chat.get('id', '')).split('@')[0]
@@ -345,7 +347,7 @@ def _enrich_chat_crm(chat: dict):
     last_10 = phone_digits[-10:] if len(phone_digits) >= 10 else ''
     tickets = []
     if last_10 and len(last_10) == 10:
-        tickets = list(JobTicket.objects.filter(customer_phone__icontains=last_10).order_by('-created_at')[:3])
+        tickets = list(JobTicket.objects.filter(workspace=workspace, customer_phone__endswith=last_10).order_by('-created_at'))
 
     chat['crm_linked'] = bool(tickets)
     chat['crm_tickets_count'] = len(tickets)
@@ -362,6 +364,7 @@ def _enrich_chat_crm(chat: dict):
         chat['crm_latest_status_display'] = None
 
 
+@login_required
 def whatsapp_inbox_view(request):
     """
     Renders the WhatsApp Web Desk inbox interface (supports both Meta Cloud API and Bridge).
@@ -369,11 +372,11 @@ def whatsapp_inbox_view(request):
     if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return redirect('unauthorized')
 
-    settings_obj = WhatsAppIntegrationSettings.get_settings()
+    settings_obj = WhatsAppIntegrationSettings.get_settings(getattr(request, 'current_workspace', None))
     bridge_url = _settings_base_url(settings_obj)
     User = get_user_model()
-    staff_users = list(User.objects.filter(is_active=True, is_staff=True).order_by('first_name', 'username')[:100])
-    pending_count = WhatsAppPendingLead.objects.filter(
+    staff_users = list(collaboration_users(settings_obj.workspace).filter(is_active=True, is_staff=True).order_by('first_name', 'username')[:100])
+    pending_count = WhatsAppPendingLead.objects.filter(workspace=getattr(request, 'current_workspace', None),
         status__in=[WhatsAppPendingLead.STATUS_PENDING, WhatsAppPendingLead.STATUS_REVOKED]
     ).count()
     return render(request, 'job_tickets/whatsapp_inbox.html', {
@@ -392,12 +395,12 @@ def whatsapp_inbox_chats_api(request):
     Returns WhatsApp chats from local Meta Cloud API store OR WhatsApp Bridge,
     enriched with BOTGI CRM context.
     """
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
-    settings_obj = WhatsAppIntegrationSettings.get_settings()
-    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
-        threads = WhatsAppDeskThread.objects.order_by('-last_message_at', '-updated_at')[:100]
+    settings_obj = WhatsAppIntegrationSettings.get_settings(getattr(request, 'current_workspace', None))
+    if settings_obj.delivery_method in ('cloud_api', 'external'):
+        threads = WhatsAppDeskThread.objects.filter(workspace=settings_obj.workspace).order_by('-last_message_at', '-updated_at')[:100]
         chats = []
         for th in threads:
             item = {
@@ -417,9 +420,9 @@ def whatsapp_inbox_chats_api(request):
                     'ack': th.last_message_ack,
                 },
             }
-            _enrich_chat_crm(item)
+            _enrich_chat_crm(item, settings_obj.workspace)
             chats.append(item)
-        return JsonResponse({'ok': True, 'mode': 'cloud_api', 'chats': chats, 'count': len(chats)})
+        return JsonResponse({'ok': True, 'mode': settings_obj.delivery_method, 'chats': chats, 'count': len(chats)})
 
     bridge_url = _settings_base_url(settings_obj)
     try:
@@ -433,7 +436,7 @@ def whatsapp_inbox_chats_api(request):
 
     chats = data.get('chats') or []
     for chat in chats:
-        _enrich_chat_crm(chat)
+        _enrich_chat_crm(chat, settings_obj.workspace)
 
     return JsonResponse({'ok': True, 'mode': 'bridge', 'chats': chats, 'count': len(chats)})
 
@@ -445,22 +448,22 @@ def whatsapp_inbox_messages_api(request, chat_id):
     Fetches message history for a specific chat from Meta Cloud API store or WhatsApp bridge.
     Optional ?mark_read=1 resets unread counter.
     """
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
-    settings_obj = WhatsAppIntegrationSettings.get_settings()
+    settings_obj = WhatsAppIntegrationSettings.get_settings(getattr(request, 'current_workspace', None))
     try:
         limit = max(1, min(200, int(request.GET.get('limit') or 60)))
     except (TypeError, ValueError):
         limit = 60
 
-    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
+    if settings_obj.delivery_method in ('cloud_api', 'external'):
         clean_id = ''.join(ch for ch in str(chat_id) if ch.isdigit())
-        thread = WhatsAppDeskThread.objects.filter(wa_id=clean_id).first()
+        thread = WhatsAppDeskThread.objects.filter(workspace=settings_obj.workspace, wa_id=clean_id).first()
         if not thread:
             return JsonResponse({
                 'ok': True,
-                'mode': 'cloud_api',
+                'mode': settings_obj.delivery_method,
                 'messages': [],
                 'isWindowOpen': False,
                 'windowExpiresAt': '',
@@ -490,7 +493,7 @@ def whatsapp_inbox_messages_api(request, chat_id):
             })
         return JsonResponse({
             'ok': True,
-            'mode': 'cloud_api',
+            'mode': settings_obj.delivery_method,
             'messages': serialized,
             'isWindowOpen': thread.is_window_open,
             'windowExpiresAt': thread.window_expires_at.isoformat() if thread.window_expires_at else '',
@@ -506,7 +509,7 @@ def whatsapp_inbox_messages_api(request, chat_id):
     except Exception as e:
         return JsonResponse({'ok': False, 'error': f"Failed to fetch messages: {e}", 'messages': []}, status=503)
 
-    if request.GET.get('mark_read') == '1':
+    if data.get('ok') and request.GET.get('mark_read') == '1':
         try:
             requests.post(f"{bridge_url}/api/chats/{chat_id}/mark-read", headers=headers, timeout=2)
         except Exception:
@@ -523,10 +526,10 @@ def whatsapp_inbox_send_api(request, chat_id):
     Sends a WhatsApp message (text, media file, or approved template) to chat_id
     via Meta Cloud API or WhatsApp bridge.
     """
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
-    settings_obj = WhatsAppIntegrationSettings.get_settings()
+    settings_obj = WhatsAppIntegrationSettings.get_settings(getattr(request, 'current_workspace', None))
     is_multipart = bool(request.FILES)
 
     if is_multipart:
@@ -546,11 +549,16 @@ def whatsapp_inbox_send_api(request, chat_id):
         template_name = (body.get('template_name') or '').strip()
         language_code = (body.get('language_code') or settings_obj.template_language_code or 'en_US').strip()
 
-    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
-        target_phone = phone or ''.join(ch for ch in str(chat_id) if ch.isdigit())
+    if settings_obj.delivery_method in ('cloud_api', 'external'):
+        from .whatsapp_service import _phone_to_international
+        target_phone = _phone_to_international(str(chat_id), settings_obj.default_country_code)
+        if phone and _phone_to_international(phone, settings_obj.default_country_code) != target_phone:
+            return JsonResponse({'ok': False, 'error': 'Recipient does not match this chat.'}, status=400)
         if not target_phone:
             return JsonResponse({'ok': False, 'error': 'Target phone is required.'}, status=400)
 
+        if settings_obj.delivery_method == 'external' and (is_multipart or template_name or reply_to or '@g.us' in chat_id):
+            return JsonResponse({'ok': False, 'error': 'WhatSender supports direct text only.'}, status=400)
         if is_multipart and 'file' in request.FILES:
             upload_file = request.FILES['file']
             mime = getattr(upload_file, 'content_type', '') or ''
@@ -563,14 +571,14 @@ def whatsapp_inbox_send_api(request, chat_id):
             else:
                 mtype = WhatsAppDeskMessage.TYPE_DOCUMENT
 
-            up_res = upload_cloud_media(upload_file, mime_type=mime, filename=upload_file.name)
+            up_res = upload_cloud_media(upload_file, mime_type=mime, filename=upload_file.name, settings_obj=settings_obj)
             if not up_res.get('ok'):
                 return JsonResponse({'ok': False, 'error': up_res.get('error') or 'Media upload failed.'}, status=502)
 
             send_res = send_cloud_media_message(
                 target_phone,
                 mtype,
-                media_id=up_res['media_id'],
+                media_id=up_res['media_id'], settings_obj=settings_obj,
                 caption=message,
                 filename=upload_file.name,
                 reply_to_message_id=reply_to,
@@ -593,7 +601,7 @@ def whatsapp_inbox_send_api(request, chat_id):
             return JsonResponse(send_res, status=200 if send_res.get('ok') else 502)
 
         if template_name:
-            send_res = send_cloud_template_message(target_phone, template_name, language_code)
+            send_res = send_cloud_template_message(target_phone, template_name, language_code, settings_obj=settings_obj)
             ack = WhatsAppDeskMessage.ACK_SENT if send_res.get('ok') else WhatsAppDeskMessage.ACK_FAILED
             record_outbound_desk_message(
                 target_phone,
@@ -610,7 +618,10 @@ def whatsapp_inbox_send_api(request, chat_id):
         if not message:
             return JsonResponse({'ok': False, 'error': 'Message text is required'}, status=400)
 
-        send_res = send_cloud_text_message(target_phone, message, reply_to_message_id=reply_to)
+        if settings_obj.delivery_method == 'external':
+            send_res = send_bridge_text_message(target_phone, message, settings_obj=settings_obj)
+        else:
+            send_res = send_cloud_text_message(target_phone, message, reply_to_message_id=reply_to, settings_obj=settings_obj)
         ack = WhatsAppDeskMessage.ACK_SENT if send_res.get('ok') else WhatsAppDeskMessage.ACK_FAILED
         record_outbound_desk_message(
             target_phone,
@@ -625,7 +636,10 @@ def whatsapp_inbox_send_api(request, chat_id):
         )
         return JsonResponse(send_res, status=200 if send_res.get('ok') else 502)
 
-    if not message:
+    attachment = request.FILES.get('file')
+    if attachment and attachment.size > 16 * 1024 * 1024:
+        return JsonResponse({'ok': False, 'error': 'Bridge attachments must be 16 MB or smaller.'}, status=400)
+    if not message and not attachment:
         return JsonResponse({'ok': False, 'error': 'Message text is required'}, status=400)
 
     bridge_url = _settings_base_url(settings_obj)
@@ -633,11 +647,18 @@ def whatsapp_inbox_send_api(request, chat_id):
         payload = {'message': message}
         if phone:
             payload['phone'] = phone
+        route = 'send'
+        if attachment:
+            import base64
+            route = 'send-media'
+            payload.update(data=base64.b64encode(attachment.read()).decode('ascii'),
+                           mime=attachment.content_type or 'application/octet-stream',
+                           filename=attachment.name)
         resp = requests.post(
-            f"{bridge_url}/api/chats/{chat_id}/send",
+            f"{bridge_url}/api/chats/{chat_id}/{route}",
             json=payload,
             headers=_bridge_headers(settings_obj),
-            timeout=20,
+            timeout=90 if attachment else 20,
         )
         return JsonResponse(resp.json(), status=resp.status_code)
     except Exception as e:
@@ -648,11 +669,11 @@ def whatsapp_inbox_send_api(request, chat_id):
 @require_GET
 def whatsapp_pending_leads_api(request):
     """List pending/revoked/accepted/dismissed WhatsApp & Meta Ad leads."""
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
     status_filter = (request.GET.get('status') or 'pending').strip().lower()
-    qs = WhatsAppPendingLead.objects.select_related('claimed_by', 'sales_lead', 'reviewed_by', 'thread')
+    qs = WhatsAppPendingLead.objects.filter(workspace=getattr(request, 'current_workspace', None)).select_related('claimed_by', 'sales_lead', 'reviewed_by', 'thread')
     if status_filter == 'pending':
         qs = qs.filter(status__in=[WhatsAppPendingLead.STATUS_PENDING, WhatsAppPendingLead.STATUS_REVOKED])
     elif status_filter in {WhatsAppPendingLead.STATUS_ACCEPTED, WhatsAppPendingLead.STATUS_DISMISSED, WhatsAppPendingLead.STATUS_REVOKED}:
@@ -689,10 +710,10 @@ def whatsapp_pending_leads_api(request):
 @login_required
 @require_POST
 def whatsapp_pending_lead_accept_api(request, lead_id):
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
-    pl = WhatsAppPendingLead.objects.filter(id=lead_id).first()
+    pl = WhatsAppPendingLead.objects.filter(workspace=getattr(request, 'current_workspace', None), id=lead_id).first()
     if not pl:
         return JsonResponse({'ok': False, 'error': 'Pending lead not found.'}, status=404)
 
@@ -705,9 +726,12 @@ def whatsapp_pending_lead_accept_api(request, lead_id):
     assignee_id = body.get('assignee_id')
     if assignee_id:
         User = get_user_model()
-        candidate = User.objects.filter(id=assignee_id, is_active=True, is_staff=True).first()
-        if candidate:
-            assignee = candidate
+        candidate = collaboration_users(pl.workspace).filter(
+            id=assignee_id, is_active=True, is_staff=True
+        ).first() if str(assignee_id).isdecimal() and len(str(assignee_id)) <= 18 else None
+        if not candidate:
+            return JsonResponse({'ok': False, 'error': 'Choose an available staff member.'}, status=400)
+        assignee = candidate
 
     sales_lead = accept_pending_whatsapp_lead(
         pl,
@@ -728,10 +752,10 @@ def whatsapp_pending_lead_accept_api(request, lead_id):
 @login_required
 @require_POST
 def whatsapp_pending_lead_revoke_api(request, lead_id):
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
-    pl = WhatsAppPendingLead.objects.filter(id=lead_id).first()
+    pl = WhatsAppPendingLead.objects.filter(workspace=getattr(request, 'current_workspace', None), id=lead_id).first()
     if not pl:
         return JsonResponse({'ok': False, 'error': 'Pending lead not found.'}, status=404)
 
@@ -747,10 +771,10 @@ def whatsapp_pending_lead_revoke_api(request, lead_id):
 @login_required
 @require_POST
 def whatsapp_pending_lead_dismiss_api(request, lead_id):
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
-    pl = WhatsAppPendingLead.objects.filter(id=lead_id).first()
+    pl = WhatsAppPendingLead.objects.filter(workspace=getattr(request, 'current_workspace', None), id=lead_id).first()
     if not pl:
         return JsonResponse({'ok': False, 'error': 'Pending lead not found.'}, status=404)
 
@@ -770,22 +794,24 @@ def whatsapp_inbox_crm_context_api(request, phone):
     Returns full CRM context for a given customer phone number:
     all job tickets, active tickets, total spend, pending amount, etc.
     """
-    if not request.user.is_staff:
+    if not request.user.is_staff or not user_has_staff_access(request.user, "whatsapp_desk"):
         return _forbidden_json()
 
     phone_digits = ''.join(ch for ch in str(phone) if ch.isdigit())
     last_10 = phone_digits[-10:] if len(phone_digits) >= 10 else phone_digits
 
-    if not last_10:
+    if len(last_10) != 10:
         return JsonResponse({'ok': True, 'found': False, 'tickets': []})
 
-    tickets = list(JobTicket.objects.filter(customer_phone__icontains=last_10).order_by('-created_at'))
+    tickets = list(JobTicket.objects.filter(workspace=getattr(request, 'current_workspace', None), customer_phone__endswith=last_10).select_related('assigned_to__user', 'rack').prefetch_related('service_logs').order_by('-created_at'))
     if not tickets:
         return JsonResponse({'ok': True, 'found': False, 'tickets': []})
 
     primary_customer = tickets[0]
-    total_spend = sum(t.final_amount or t.estimated_amount or 0 for t in tickets)
-    active_statuses = ['PENDING', 'ACCEPTED', 'UNDER_INSPECTION', 'IN_PROGRESS', 'WAITING_FOR_PARTS', 'SPECIALIZED_SERVICE', 'COMPLETED']
+    from .views.helpers import calculate_job_totals
+    calculate_job_totals(tickets)
+    total_spend = sum(t.grand_total for t in tickets if t.status == 'Closed')
+    active_statuses = {code for code, _ in JobTicket.STATUS_CHOICES} - {'Closed', 'Returned'}
     active_tickets = [t for t in tickets if t.status in active_statuses]
 
     tickets_data = []
@@ -799,12 +825,12 @@ def whatsapp_inbox_crm_context_api(request, phone):
             'status': t.status,
             'status_display': t.get_status_display(),
             'reported_issue': t.reported_issue,
-            'technician_name': t.assigned_technician.get_full_name() if t.assigned_technician else (t.assigned_technician.username if t.assigned_technician else 'Unassigned'),
+            'technician_name': (t.assigned_to.user.get_full_name() or t.assigned_to.user.username) if t.assigned_to and t.assigned_to.user_id else 'Unassigned',
             'estimated_amount': str(t.estimated_amount or 0),
-            'final_amount': str(t.final_amount or 0),
-            'advance_paid': str(t.advance_paid or 0),
-            'rack_location': t.rack_location.name if t.rack_location else '',
-            'created_at': t.created_at.strftime('%d-%m-%Y %H:%M') if t.created_at else '',
+            'final_amount': str(t.grand_total),
+            'advance_paid': str(t.amount_paid or 0),
+            'rack_location': t.rack_location_display if t.rack_id else '',
+            'created_at': timezone.localtime(t.created_at).strftime('%d-%m-%Y %H:%M') if t.created_at else '',
             'is_active': t.status in active_statuses,
         })
 
@@ -814,7 +840,7 @@ def whatsapp_inbox_crm_context_api(request, phone):
         'customer': {
             'name': primary_customer.customer_name,
             'phone': primary_customer.customer_phone,
-            'email': primary_customer.customer_email or '',
+            'email': getattr(primary_customer, 'customer_email', '') or '',
             'total_tickets': len(tickets),
             'active_tickets_count': len(active_tickets),
             'total_spend': str(total_spend),

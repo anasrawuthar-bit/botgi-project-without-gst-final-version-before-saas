@@ -7,6 +7,7 @@ import 'config/app_config.dart';
 import 'screens/app_shell.dart';
 import 'screens/login_screen.dart';
 import 'services/auth_service.dart';
+import 'services/background_sync.dart';
 import 'services/chat_service.dart';
 import 'services/jobs_service.dart';
 import 'services/management_service.dart';
@@ -90,6 +91,7 @@ Future<void> main() async {
   } catch (e) {
     debugPrint('[AppConfig] Initialization fallback: $e');
   }
+  await initializeBackgroundSync();
   await PushMessagingService.instance.initialize();
   runApp(const MobileApp());
 }

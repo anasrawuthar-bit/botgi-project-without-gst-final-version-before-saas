@@ -12,6 +12,7 @@ class CreateTaskBottomSheet extends StatefulWidget {
     this.initialTitle,
     this.initialDescription,
     this.sourceMessageId,
+    this.destinationChannelId,
     this.initialIsOpenPool = false,
   });
 
@@ -19,6 +20,7 @@ class CreateTaskBottomSheet extends StatefulWidget {
   final String? initialTitle;
   final String? initialDescription;
   final int? sourceMessageId;
+  final int? destinationChannelId;
   final bool initialIsOpenPool;
 
   static Future<TaskModel?> show(
@@ -27,6 +29,7 @@ class CreateTaskBottomSheet extends StatefulWidget {
     String? initialTitle,
     String? initialDescription,
     int? sourceMessageId,
+    int? destinationChannelId,
     bool initialIsOpenPool = false,
   }) {
     return showModalBottomSheet<TaskModel>(
@@ -43,6 +46,7 @@ class CreateTaskBottomSheet extends StatefulWidget {
           initialTitle: initialTitle,
           initialDescription: initialDescription,
           sourceMessageId: sourceMessageId,
+          destinationChannelId: destinationChannelId,
           initialIsOpenPool: initialIsOpenPool,
         ),
       ),
@@ -133,21 +137,24 @@ class _CreateTaskBottomSheetState extends State<CreateTaskBottomSheet> {
 
     setState(() => _isSubmitting = true);
     try {
-      final dueDateStr = _dueDate != null ? _formatDateTimeParam(_dueDate!) : null;
-      final alarmTimeStr = (_hasAlarm && _alarmTime != null) ? _formatDateTimeParam(_alarmTime!) : null;
+      final dueDateStr = _dueDate?.toUtc().toIso8601String();
+      final alarmTimeStr = (_hasAlarm && _alarmTime != null) ? _alarmTime!.toUtc().toIso8601String() : null;
 
       final task = await widget.tasksService.createTask(
         title: _titleController.text.trim(),
         description: _descController.text.trim(),
         sourceMessageId: widget.sourceMessageId,
+        destinationChannelId: widget.destinationChannelId,
         priority: _priority,
         isOpenToAll: _isOpenToAll,
+        assignToMe: !_isOpenToAll,
         hasAlarm: _hasAlarm,
         alarmTime: alarmTimeStr,
         dueDate: dueDateStr,
       );
 
       if (!mounted) return;
+      if(task==null) AppSnackbar.showInfo(context,'Task saved on device. Check pending changes.');
       Navigator.of(context).pop(task);
     } catch (e) {
       if (!mounted) return;

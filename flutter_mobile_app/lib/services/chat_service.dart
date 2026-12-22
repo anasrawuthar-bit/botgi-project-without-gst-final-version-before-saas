@@ -1,3 +1,4 @@
+import 'work_snapshot.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
@@ -7,8 +8,8 @@ import '../utils/app_exceptions.dart';
 import 'api_client.dart';
 import 'auth_service.dart';
 
-class _ChatUpload extends http.MultipartRequest {
-  _ChatUpload(Uri url,this.progress):super('POST',url);
+class ChatUpload extends http.MultipartRequest {
+  ChatUpload(Uri url,this.progress):super('POST',url);
   final void Function(double)? progress;
   @override
   http.ByteStream finalize(){
@@ -50,8 +51,7 @@ class ChatService {
 
   Future<ChatChannelsResponse> fetchChannels() async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/chat/channels/');
-    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
-    final body = ApiClient.safeJsonDecode(response.body);
+    final body = await WorkSnapshot.get(_authService,uri);
 
     final parsed = ChatChannelsResponse.fromJson(body);
     _cachedChannels = parsed;
@@ -71,8 +71,9 @@ class ChatService {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/chat/$channelId/messages/')
         .replace(queryParameters: queryParams.isNotEmpty ? queryParams : null);
 
-    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
-    final body = ApiClient.safeJsonDecode(response.body);
+    final body = sinceId == null
+        ? await WorkSnapshot.get(_authService,uri)
+        : ApiClient.safeJsonDecode((await _authService.apiClient.get(uri,headers:_authService.authHeaders())).body);
 
     final messagesJson = body['messages'] as List? ?? [];
     final deletedIds = (body['deleted_message_ids'] as List? ?? [])
@@ -94,7 +95,7 @@ class ChatService {
     );
   }
 
-  Future<ChatMessageModel> sendMessage(int channelId, String text, {int? replyToId}) async {
+  Future<ChatMessageModel> sendMessage(int channelId, String text, {int? replyToId, String? clientId}) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/chat/$channelId/send/');
     final response = await _authService.apiClient.post(
       uri,
@@ -102,7 +103,7 @@ class ChatService {
         ..._authService.authHeaders(),
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({'text': text, 'reply_to_id': ?replyToId}),
+      body: jsonEncode({'text': text, 'reply_to_id': ?replyToId, 'client_id': ?clientId}),
     );
     final body = ApiClient.safeJsonDecode(response.body);
 
@@ -122,20 +123,22 @@ class ChatService {
     String? text,
     required String messageType,
     void Function(double)? onProgress,
+    String? clientId,
     int? replyToId,
   }) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/chat/$channelId/send/');
-    final request = _ChatUpload(uri,onProgress);
+    final request = ChatUpload(uri,onProgress);
     request.headers.addAll(_authService.authHeaders());
     if (text != null && text.trim().isNotEmpty) {
       request.fields['text_content'] = text.trim();
     }
     request.fields['message_type'] = messageType;
+    if(clientId!=null)request.fields['client_id']=clientId;
     if (replyToId != null) request.fields['reply_to_id'] = '$replyToId';
     request.files.add(await http.MultipartFile.fromPath('media_file', filePath));
 
-    final streamedResponse = await request.send();
-    final response = await http.Response.fromStream(streamedResponse);
+    final streamedResponse = await request.send().timeout(const Duration(minutes:2));
+    final response = await http.Response.fromStream(streamedResponse).timeout(const Duration(seconds:30));
     final body = ApiClient.safeJsonDecode(response.body);
 
     final msgJson = body['message'] as Map<String, dynamic>?;

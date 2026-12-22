@@ -37,6 +37,70 @@ class SMTPSettingsAndDangerZoneTests(TestCase):
         )
         self.client_http = HttpClient()
 
+    def test_saved_password_is_private_and_bound_to_server(self):
+        smtp = SMTPSettings(host='smtp.example.org', username='sender', password='private-value')
+        self.assertNotIn('private-value', str(SMTPSettingsForm(instance=smtp)['password']))
+        data = dict(host=smtp.host, port=587, username=smtp.username, use_tls=True)
+        form = SMTPSettingsForm(data=data, instance=smtp)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data['password'], 'private-value')
+        data['host'] = 'other.example.org'
+        self.assertIn('password', SMTPSettingsForm(data=data, instance=smtp).errors)
+
+    def test_failed_replacement_keeps_verified_mail_server(self):
+        from unittest.mock import patch
+        config = SMTPSettings.get_settings(workspace=None)
+        config.host = 'original.example.org'
+        config.is_verified = True
+        config.save()
+        self.client_http.force_login(self.superadmin)
+        with patch('job_tickets.utils.smtp_manager.EmailMessage.send', return_value=0) as send:
+            response = self.client_http.post('/staff/smtp/test/', {
+                'host': 'candidate.example.org', 'from_email': 'test@example.org',
+                'test_email': 'test@example.org', 'port': '587', 'use_tls': 'on',
+            })
+            send.assert_called_once()
+            self.assertFalse(response.json()['ok'])
+        config.refresh_from_db()
+        self.assertEqual(config.host, 'original.example.org')
+        self.assertTrue(config.is_verified)
+
+    def test_repeat_email_tests_keep_password_and_have_distinct_subjects(self):
+        from unittest.mock import patch
+        config = SMTPSettings.get_settings(workspace=None)
+        config.host = 'smtp.example.org'
+        config.username = config.from_email = 'sender@example.org'
+        config.password = 'saved-only'
+        config.save()
+        self.client_http.force_login(self.superadmin)
+        page = self.client_http.get('/staff/company-profile/?tab=smtp-settings')
+        self.assertContains(page, 'id="smtp-connection"')
+        self.assertNotContains(page, 'saved-only')
+        with patch('job_tickets.utils.smtp_manager.EmailMessage.send', autospec=True, return_value=1) as send:
+            for _ in range(2):
+                result = self.client_http.post('/staff/smtp/test/', {
+                    'host': config.host, 'port': '587', 'username': config.username,
+                    'from_email': config.from_email, 'use_tls': '1', 'password': '',
+                    'test_email': 'test@example.org',
+                }).json()
+                self.assertTrue(result['ok'], result)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(len({call.args[0].subject for call in send.call_args_list}), 2)
+        config.refresh_from_db()
+        self.assertTrue(config.is_verified)
+        self.assertEqual(config.password, 'saved-only')
+
+    def test_no_delivery_does_not_verify_smtp(self):
+        from unittest.mock import patch
+        from .models import SMTPSettings
+        from .utils.smtp_manager import test_smtp_connection
+        config = SMTPSettings.objects.create(host='smtp.example.org', is_verified=True)
+        with patch('job_tickets.utils.smtp_manager.EmailMessage.send', return_value=0):
+            success, _ = test_smtp_connection(config, 'test@example.org')
+        config.refresh_from_db()
+        self.assertFalse(success)
+        self.assertFalse(config.is_verified)
+
     def test_smtp_settings_defaults_and_form_validation(self):
         """Verify SMTPSettings model creation and form mutually-exclusive TLS/SSL rule."""
         smtp = SMTPSettings.get_settings()

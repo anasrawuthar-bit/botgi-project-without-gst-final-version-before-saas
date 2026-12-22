@@ -74,7 +74,9 @@ def _is_local_bridge_url(base_url: str) -> bool:
 
 
 def can_manage_bridge(settings_obj=None) -> bool:
-    return _is_local_bridge_url(_settings_base_url(settings_obj))
+    return (getattr(settings_obj, 'delivery_method', 'bridge') == 'bridge'
+            and _is_local_bridge_url(_settings_base_url(settings_obj))
+            and _bridge_port(settings_obj) == '3001')
 
 
 def _bridge_port(settings_obj=None) -> str:
@@ -157,7 +159,6 @@ def start_bridge(settings_obj=None) -> dict:
             'process': bridge_process_snapshot(settings_obj),
         }
 
-    stop_bridge()
     _cleanup_chrome_locks()
 
     server_js = BRIDGE_DIR / 'server.js'
@@ -236,6 +237,8 @@ def start_bridge(settings_obj=None) -> dict:
 
 
 def stop_bridge(settings_obj=None) -> dict:
+    if not can_manage_bridge(settings_obj):
+        return {'ok': False, 'error': 'Only the local QR bridge can be managed.'}
     pid = _read_pid()
     if pid and _process_is_running(pid):
         if os.name == 'nt':
@@ -258,6 +261,8 @@ def stop_bridge(settings_obj=None) -> dict:
 
 
 def clear_bridge_session(settings_obj=None) -> dict:
+    if not can_manage_bridge(settings_obj):
+        return {'ok': False, 'error': 'Only the local QR bridge can be managed.'}
     _cleanup_chrome_locks(settings_obj)
     client_id = os.environ.get('WA_CLIENT_ID', 'botgi_default')
     auth_root = Path(os.environ.get('WA_AUTH_ROOT') or (Path.home() / '.botgi_whatsapp_auth'))
@@ -289,9 +294,10 @@ def restart_bridge(settings_obj=None, *, clear_session: bool = False) -> dict:
 
 
 def ensure_bridge_running(settings_obj=None) -> dict:
+    if not can_manage_bridge(settings_obj):
+        return {'ok': False, 'error': 'Only the local QR bridge can be managed.'}
     if _bridge_is_reachable(settings_obj):
         return bridge_process_snapshot(settings_obj)
-    stop_bridge(settings_obj)
     start_bridge(settings_obj)
     return bridge_process_snapshot(settings_obj)
 

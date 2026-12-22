@@ -52,6 +52,49 @@ class MobileTeamChatApiTests(TestCase):
         self.headers_user1 = {'HTTP_AUTHORIZATION': f'Bearer {self.token_user1}'}
         self.headers_user2 = {'HTTP_AUTHORIZATION': f'Bearer {self.token_user2}'}
 
+    def test_badge_excludes_hidden_and_other_workspace_messages(self):
+        from .services.fcm_service import _compute_user_badge_count
+        channel = ChatChannel.get_or_create_workspace_group()
+        message = ChatMessage.objects.create(channel=channel, sender=self.user2, text_content='hello')
+        self.assertEqual(_compute_user_badge_count(self.user1), 1)
+        self.assertEqual(_compute_user_badge_count(self.user1, self.workspace.id), 0)
+        message.deleted_for_users.add(self.user1)
+        self.assertEqual(_compute_user_badge_count(self.user1), 0)
+
+    def test_offline_bilingual_replay_preserves_text_and_order(self):
+        channel = ChatChannel.get_or_create_workspace_group()
+        url = reverse('mobile_api_chat_send_message', kwargs={'channel_id': channel.pk})
+        texts = ['Offline test 30', 'മലയാളം പരീക്ഷണം 30']
+        for attempt in range(2):
+            for index, text in enumerate(texts):
+                key = f'offline-{index}'
+                response = self.client_http.post(
+                    url, json.dumps({'text_content': text, 'client_id': key},
+                                    ensure_ascii=False).encode('utf-8'),
+                    content_type='application/json; charset=utf-8',
+                    HTTP_X_SYNC_USER=str(self.user2.pk), HTTP_X_SYNC_ID=key,
+                    **self.headers_user2,
+                )
+                self.assertEqual(response.status_code, 200 if attempt else 201)
+                self.assertEqual(response.json()['message']['text_content'], text)
+                self.assertEqual(response.json()['message']['client_id'], key)
+        self.assertEqual(list(channel.messages.order_by('id').values_list(
+            'text_content', flat=True)), texts)
+
+    def test_retry_and_mobile_read_receipt(self):
+        from .models import MessageReadReceipt
+        channel = ChatChannel.get_or_create_workspace_group()
+        url = reverse('mobile_api_chat_send_message', kwargs={'channel_id': channel.id})
+        ids = [self.client_http.post(
+            url, data=json.dumps({'text': 'Retry', 'client_id': 'retry-1'}),
+            content_type='application/json', **self.headers_user2,
+        ).json()['message']['id'] for _ in range(2)]
+        self.assertEqual(ids[0], ids[1])
+        url = reverse('mobile_api_chat_messages', kwargs={'channel_id': channel.id})
+        for _ in range(2):
+            self.client_http.get(url, **self.headers_user1)
+        self.assertEqual(MessageReadReceipt.objects.filter(message_id=ids[0], user=self.user1).count(), 1)
+
     def test_mobile_chat_reply_round_trip(self):
         channel = ChatChannel.get_or_create_workspace_group()
         original = ChatMessage.objects.create(channel=channel, sender=self.user1, text_content='Please check this device')
@@ -95,6 +138,27 @@ class MobileTeamChatApiTests(TestCase):
         self.assertEqual(self.client_http.post(url, {'label': 'Other'}, content_type='application/json', **headers).status_code, 403)
         self.client_http.force_login(self.user1)
         self.assertEqual(self.client_http.get(f'/api/work/task/{task.pk}/').json()['items'], task.checklist)
+
+    def test_foreign_workspace_is_not_a_legacy_channel(self):
+        foreign = ChatChannel.get_or_create_workspace_group(self.workspace)
+        msg = ChatMessage.objects.create(channel=foreign, sender=self.user2, text_content='Private')
+        for path in [f'/api/mobile/chat/{foreign.pk}/messages/', f'/api/mobile/chat/{foreign.pk}/send/',
+                     f'/api/mobile/chat/messages/{msg.pk}/delete/']:
+            method = self.client_http.get if path.endswith('messages/') else self.client_http.post
+            self.assertEqual(method(path, **self.headers_user1).status_code, 403)
+        self.client_http.force_login(self.user1)
+        self.assertEqual(self.client_http.get(f'/api/chat/{foreign.pk}/messages/').status_code, 403)
+        self.assertFalse(msg.deleted_for_users.exists())
+
+    def test_claim_cannot_replace_winner(self):
+        from .models import Task
+        first = Task.objects.create(title='Claim once', created_by=self.user2, is_open_to_all=True)
+        stale = Task.objects.get(pk=first.pk)
+        self.assertTrue(first.claim(self.user1))
+        self.assertIsNone(stale.claim(self.user2))
+        stale.refresh_from_db()
+        self.assertEqual(stale.assigned_user, self.user1)
+        self.assertEqual(stale.audit_logs.filter(action='claimed').count(), 1)
 
     def test_mobile_chat_channels_list(self):
         url = reverse('mobile_api_chat_channels')

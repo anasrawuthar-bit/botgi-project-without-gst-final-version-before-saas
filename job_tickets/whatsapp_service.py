@@ -1,5 +1,5 @@
 import base64
-from datetime import timedelta
+from datetime import datetime, timezone as dt_timezone, timedelta
 import hashlib
 import hmac
 import json
@@ -118,7 +118,7 @@ def _build_receipt_pdf_link(settings_obj: WhatsAppIntegrationSettings, job: JobT
 
 
 def _build_job_ticket_pdf_url(settings_obj: WhatsAppIntegrationSettings, job: JobTicket) -> str:
-    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE:
+    if settings_obj.delivery_method in ('bridge', 'external'):
         return _build_receipt_link(settings_obj, job)
     return _build_receipt_pdf_link(settings_obj, job)
 
@@ -278,6 +278,9 @@ def _bridge_api_request(
     settings_obj: WhatsAppIntegrationSettings | None = None,
 ) -> dict[str, Any]:
     settings_obj = settings_obj or _settings()
+    if settings_obj.delivery_method == 'external':
+        from .whatsender import gateway
+        return gateway(settings_obj, method, path, payload)
     base_url = _bridge_base_url(settings_obj)
     if not base_url:
         return {
@@ -384,8 +387,10 @@ def get_cloud_status() -> dict[str, Any]:
     return result
 
 
-def get_bridge_status() -> dict[str, Any]:
-    settings_obj = _settings()
+def get_bridge_status(settings_obj=None) -> dict[str, Any]:
+    settings_obj = settings_obj or _settings()
+    if settings_obj.delivery_method == 'external':
+        return _bridge_api_request('GET', '/api/session/status', settings_obj=settings_obj)
     from .whatsapp_bridge_manager import bridge_process_snapshot, ensure_bridge_running
 
     process_info = ensure_bridge_running(settings_obj)
@@ -452,8 +457,9 @@ def send_cloud_text_message(
     message: str,
     *,
     reply_to_message_id: str = '',
+    settings_obj=None,
 ) -> dict[str, Any]:
-    settings_obj = _settings()
+    settings_obj = settings_obj or _settings()
     phone_number_id = (settings_obj.phone_number_id or '').strip()
     target = _phone_to_international(phone_number, settings_obj.default_country_code)
     message = (message or '').strip()
@@ -487,9 +493,9 @@ def send_cloud_text_message(
     return result
 
 
-def upload_cloud_media(file_obj, mime_type: str = '', filename: str = '') -> dict[str, Any]:
+def upload_cloud_media(file_obj, mime_type: str = '', filename: str = '', *, settings_obj=None) -> dict[str, Any]:
     """Upload a local media file to Meta Graph API and return {'ok', 'media_id', ...}."""
-    settings_obj = _settings()
+    settings_obj = settings_obj or _settings()
     phone_number_id = (settings_obj.phone_number_id or '').strip()
     access_token = (settings_obj.access_token or '').strip()
     if not phone_number_id or not access_token:
@@ -531,9 +537,10 @@ def send_cloud_media_message(
     caption: str = '',
     filename: str = '',
     reply_to_message_id: str = '',
+    settings_obj=None,
 ) -> dict[str, Any]:
     """Send image, document, audio, or video via Meta Cloud API."""
-    settings_obj = _settings()
+    settings_obj = settings_obj or _settings()
     phone_number_id = (settings_obj.phone_number_id or '').strip()
     target = _phone_to_international(phone_number, settings_obj.default_country_code)
     mtype = media_type if media_type in {'image', 'document', 'audio', 'video'} else 'document'
@@ -613,8 +620,9 @@ def send_cloud_template_message(
     body_parameters: list[dict[str, str]] | None = None,
     button_url_suffix: str = '',
     button_index: str = '0',
+    settings_obj=None,
 ) -> dict[str, Any]:
-    settings_obj = _settings()
+    settings_obj = settings_obj or _settings()
     phone_number_id = (settings_obj.phone_number_id or '').strip()
     target = _phone_to_international(phone_number, settings_obj.default_country_code)
     template_name = (template_name or '').strip()
@@ -781,8 +789,8 @@ def send_cloud_document_message(
     return result
 
 
-def send_bridge_text_message(phone_number: str, message: str) -> dict[str, Any]:
-    settings_obj = _settings()
+def send_bridge_text_message(phone_number: str, message: str, *, settings_obj=None) -> dict[str, Any]:
+    settings_obj = settings_obj or _settings()
     target = _phone_to_international(phone_number, settings_obj.default_country_code)
     message = (message or '').strip()
 
@@ -1003,6 +1011,7 @@ def update_message_queue_status(
     return queue
 
 
+@transaction.atomic
 def update_message_queue_status_by_message_id(
     external_message_id: str,
     status: str,
@@ -1016,10 +1025,12 @@ def update_message_queue_status_by_message_id(
     if not external_message_id:
         return None
 
-    queue = MessageQueue.objects.filter(bridge_message_id=external_message_id).order_by('-created_at').first()
+    queue = MessageQueue.objects.select_for_update().filter(bridge_message_id=external_message_id).order_by('-created_at').first()
     if not queue:
         return None
 
+    if not _advance_status(queue.status, status):
+        return queue
     return update_message_queue_status(
         queue.id,
         status,
@@ -1160,6 +1171,12 @@ def _deliver_template_queue(queue: MessageQueue) -> tuple[dict[str, Any], str]:
 
 
 def _deliver_bridge_queue(queue: MessageQueue) -> tuple[dict[str, Any], str]:
+    settings_obj = _settings()
+    if settings_obj.delivery_method == 'external':
+        text = queue.message or queue.caption or ''
+        if queue.pdf_url and queue.pdf_url not in text:
+            text = (text + '\n' + queue.pdf_url).strip()
+        return send_bridge_text_message(queue.target_phone, text, settings_obj=settings_obj), 'whatsender-text'
     if queue.pdf_url:
         return (
             send_bridge_document_message(queue.target_phone, queue.pdf_url, queue.caption, queue.filename),
@@ -1173,7 +1190,7 @@ def _deliver_bridge_queue(queue: MessageQueue) -> tuple[dict[str, Any], str]:
 
 def _deliver_message_queue(queue: MessageQueue) -> tuple[dict[str, Any], str]:
     settings_obj = _settings()
-    if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE:
+    if settings_obj.delivery_method in ('bridge', 'external'):
         return _deliver_bridge_queue(queue)
     if queue.pdf_url:
         doc_result = send_cloud_document_message(queue.target_phone, queue.pdf_url, queue.caption, queue.filename)
@@ -1238,7 +1255,7 @@ def _dispatch_message_queue_after_commit(queue_id: int) -> None:
         settings_obj = _settings()
         transport = (
             'whatsapp-bridge'
-            if settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE
+            if settings_obj.delivery_method in ('bridge', 'external')
             else 'whatsapp-cloud-api'
         )
         update_message_queue_status(
@@ -1299,10 +1316,20 @@ def queue_job_whatsapp_message(job: JobTicket, event_type: str) -> dict[str, Any
     )
 
 
+def _advance_status(current, new):
+    return new in {
+        'pending': {'sent', 'delivered', 'read', 'failed'},
+        'sent': {'delivered', 'read', 'failed'},
+        'failed': {'delivered', 'read'},
+        'delivered': {'read'},
+        'read': set(),
+    }.get(current, set())
+
+
 def _map_webhook_status(status_value: str) -> str | None:
     normalized = (status_value or '').strip().lower()
     if normalized in {'sent', 'delivered', 'read'}:
-        return MessageQueue.STATUS_SENT
+        return normalized
     if normalized in {'failed', 'undeliverable'}:
         return MessageQueue.STATUS_FAILED
     return None
@@ -1314,6 +1341,7 @@ def _ack_from_webhook_status(status_str: str) -> int:
         'delivered': WhatsAppDeskMessage.ACK_DELIVERED,
         'read': WhatsAppDeskMessage.ACK_READ,
         'failed': WhatsAppDeskMessage.ACK_FAILED,
+        'undeliverable': WhatsAppDeskMessage.ACK_FAILED,
     }
     return mapping.get((status_str or '').strip().lower(), WhatsAppDeskMessage.ACK_SENT)
 
@@ -1389,6 +1417,7 @@ def record_outbound_desk_message(
     return msg
 
 
+@transaction.atomic
 def accept_pending_whatsapp_lead(
     pending_lead: WhatsAppPendingLead,
     *,
@@ -1397,10 +1426,15 @@ def accept_pending_whatsapp_lead(
     category: str = '',
     title: str = '',
 ) -> SalesLead:
+    from .models_crm import get_or_create_default_crm_department
+    pending_lead = WhatsAppPendingLead.objects.select_for_update().get(pk=pending_lead.pk)
+    if pending_lead.status == WhatsAppPendingLead.STATUS_ACCEPTED and pending_lead.sales_lead_id:
+        return pending_lead.sales_lead
     target_user = assignee or actor
-    company = CompanyProfile.objects.filter(workspace=pending_lead.workspace).first() if pending_lead.workspace else CompanyProfile.objects.first()
+    company = CompanyProfile.objects.filter(workspace=pending_lead.workspace).first()
     if company is None:
-        company = CompanyProfile.objects.create(company_name='BOTGI Service Desk')
+        company = CompanyProfile.objects.create(workspace=pending_lead.workspace, company_name='BOTGI Service Desk')
+    department = get_or_create_default_crm_department(company)
 
     customer_name = (pending_lead.customer_name or '').strip() or pending_lead.phone
     lead_title = (title or '').strip()
@@ -1421,6 +1455,7 @@ def accept_pending_whatsapp_lead(
     else:
         sales_lead = SalesLead.objects.create(
             company=company,
+            department=department,
             title=lead_title[:200],
             category=category or SalesLead.Category.GENERAL,
             customer_name=customer_name[:150],
@@ -1575,38 +1610,48 @@ def process_whatsapp_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
                 referral = incoming.get('referral') or {}
                 is_meta_ad = bool(referral and (referral.get('source_type') == 'ad' or referral.get('ctwa_clid') or referral.get('source_id')))
-                now = timezone.now()
-                window_hours = 72 if is_meta_ad else 24
-
-                thread, _ = WhatsAppDeskThread.objects.get_or_create(
-                    workspace=workspace,
-                    wa_id=clean_phone,
-                    defaults={'phone': clean_phone},
-                )
+                received = timezone.now()
+                try:
+                    stamp = int(incoming.get('timestamp'))
+                    now = min(received, datetime.fromtimestamp(stamp, dt_timezone.utc)) if stamp > 0 else received
+                except (ValueError, TypeError, OverflowError, OSError):
+                    now = received
                 sender_name = contact_names.get(clean_phone, '')
-                if sender_name and not thread.display_name:
-                    thread.display_name = sender_name
-                thread.unread_count = (thread.unread_count or 0) + 1
-                thread.last_customer_message_at = now
-                thread.window_expires_at = now + timedelta(hours=window_hours)
-                thread.is_meta_ad_window = is_meta_ad
                 preview_text = text_body or media_filename or f"[{msg_type}]"
-                thread.last_message_preview = preview_text[:255]
-                thread.last_message_from_me = False
-                thread.last_message_at = now
-                thread.save()
+                with transaction.atomic():
+                    # Serialize first contact too, including legacy threads with NULL workspace.
+                    WhatsAppIntegrationSettings.objects.select_for_update().get(pk=settings_obj.pk)
+                    thread, _ = WhatsAppDeskThread.objects.select_for_update().get_or_create(
+                        workspace=workspace, wa_id=clean_phone, defaults={'phone': clean_phone},
+                    )
+                    if ext_msg_id and thread.messages.filter(external_message_id=ext_msg_id).exists():
+                        continue
+                    if sender_name and not thread.display_name:
+                        thread.display_name = sender_name[:150]
+                    thread.unread_count += 1
+                    if not thread.last_customer_message_at or now >= thread.last_customer_message_at:
+                        thread.last_customer_message_at = now
+                    expires = now + timedelta(hours=72 if is_meta_ad else 24)
+                    if not thread.window_expires_at or expires > thread.window_expires_at:
+                        thread.window_expires_at = expires
+                        thread.is_meta_ad_window = is_meta_ad
+                    if not thread.last_message_at or now >= thread.last_message_at:
+                        thread.last_message_preview = preview_text[:255]
+                        thread.last_message_from_me = False
+                        thread.last_message_ack = 0
+                        thread.last_message_at = now
+                    thread.save()
 
-                reply_to_id = ((incoming.get('context') or {}).get('id') or '').strip()
-                reply_preview = ''
-                if reply_to_id:
-                    ref_msg = WhatsAppDeskMessage.objects.filter(
-                        thread=thread,
-                        external_message_id=reply_to_id,
-                    ).first()
-                    if ref_msg:
-                        reply_preview = (ref_msg.body or ref_msg.media_filename or f"[{ref_msg.message_type}]")[:255]
+                    reply_to_id = ((incoming.get('context') or {}).get('id') or '').strip()
+                    reply_preview = ''
+                    if reply_to_id:
+                        ref_msg = WhatsAppDeskMessage.objects.filter(
+                            thread=thread,
+                            external_message_id=reply_to_id,
+                        ).first()
+                        if ref_msg:
+                            reply_preview = (ref_msg.body or ref_msg.media_filename or f"[{ref_msg.message_type}]")[:255]
 
-                if not (ext_msg_id and WhatsAppDeskMessage.objects.filter(thread=thread, external_message_id=ext_msg_id).exists()):
                     desk_msg = WhatsAppDeskMessage.objects.create(
                         thread=thread,
                         external_message_id=ext_msg_id,
@@ -1621,24 +1666,23 @@ def process_whatsapp_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
                         raw_payload=incoming,
                         timestamp=now,
                     )
-                    if media_id:
-                        content_file, dl_mime, dl_name = download_cloud_media(media_id, settings_obj=settings_obj)
-                        if content_file is not None:
-                            desk_msg.media_mime_type = desk_msg.media_mime_type or dl_mime
-                            desk_msg.media_filename = desk_msg.media_filename or dl_name
-                            desk_msg.media_file.save(desk_msg.media_filename or dl_name, content_file, save=True)
-                    desk_messages_saved += 1
-
+                if media_id:
+                    content_file, dl_mime, dl_name = download_cloud_media(media_id, settings_obj=settings_obj)
+                    if content_file is not None:
+                        desk_msg.media_mime_type = desk_msg.media_mime_type or dl_mime
+                        desk_msg.media_filename = desk_msg.media_filename or dl_name
+                        desk_msg.media_file.save(desk_msg.media_filename or dl_name, content_file, save=True)
+                desk_messages_saved += 1
                 last_10 = clean_phone[-10:] if len(clean_phone) >= 10 else clean_phone
                 matched_job = None
                 if len(last_10) >= 10:
                     matched_job = (
-                        JobTicket.objects.filter(customer_phone__endswith=last_10)
+                        JobTicket.objects.filter(workspace=workspace, customer_phone__endswith=last_10)
                         .exclude(status='Closed')
                         .order_by('-updated_at')
                         .first()
                     ) or (
-                        JobTicket.objects.filter(customer_phone__endswith=last_10)
+                        JobTicket.objects.filter(workspace=workspace, customer_phone__endswith=last_10)
                         .order_by('-created_at')
                         .first()
                     )
@@ -1654,6 +1698,7 @@ def process_whatsapp_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
                 # Capture into Pending Confirmation queue if from a Meta Ad OR unknown number (not an existing JobTicket/SalesLead)
                 existing_lead = SalesLead.objects.filter(
+                    company__workspace=workspace,
                     customer_phone__endswith=last_10,
                     is_deleted=False,
                 ).exists() if len(last_10) >= 10 else False
@@ -1668,7 +1713,7 @@ def process_whatsapp_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
                     if pending_obj:
                         pending_obj.thread = thread
                         pending_obj.messages_count = (pending_obj.messages_count or 0) + 1
-                        pending_obj.last_message_at = now
+                        pending_obj.last_message_at = max(pending_obj.last_message_at or now, now)
                         if sender_name and not pending_obj.customer_name:
                             pending_obj.customer_name = sender_name
                         if is_meta_ad:
@@ -1730,17 +1775,23 @@ def process_whatsapp_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
                             parts.append(str(item))
                     error_message = '; '.join(part for part in parts if part)
 
-                # Update WhatsAppDeskMessage ack ticks (sent/delivered/read/failed)
-                if ext_status_id:
+                if ext_status_id and mapped_status:
                     new_ack = _ack_from_webhook_status(raw_status)
-                    desk_qs = WhatsAppDeskMessage.objects.filter(external_message_id=ext_status_id)
-                    for dmsg in desk_qs:
-                        dmsg.ack = new_ack
-                        if error_message:
-                            dmsg.error_message = error_message
-                        dmsg.save(update_fields=['ack', 'error_message'])
-                        dmsg.thread.last_message_ack = new_ack
-                        dmsg.thread.save(update_fields=['last_message_ack', 'updated_at'])
+                    with transaction.atomic():
+                        messages = WhatsAppDeskMessage.objects.select_for_update().filter(
+                            thread__workspace=workspace, external_message_id=ext_status_id,
+                        )
+                        for dmsg in messages:
+                            current = {0:'pending', 1:'sent', 2:'delivered', 3:'read', 4:'failed'}.get(dmsg.ack)
+                            if not _advance_status(current, mapped_status):
+                                continue
+                            dmsg.ack = new_ack
+                            dmsg.error_message = error_message if new_ack == WhatsAppDeskMessage.ACK_FAILED else ''
+                            dmsg.save(update_fields=['ack', 'error_message'])
+                            thread = WhatsAppDeskThread.objects.select_for_update().get(pk=dmsg.thread_id)
+                            if dmsg.from_me and thread.last_message_from_me and thread.messages.order_by('-timestamp', '-pk').first().pk == dmsg.pk:
+                                thread.last_message_ack = new_ack
+                                thread.save(update_fields=['last_message_ack', 'updated_at'])
 
                 if not mapped_status:
                     ignored_status_updates += 1
@@ -1914,7 +1965,7 @@ def send_daily_whatsapp_report(
             'error': 'Daily report template rendered empty message.',
         }
 
-    is_bridge = settings_obj.delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE
+    is_bridge = settings_obj.delivery_method in ('bridge', 'external')
     transport = 'whatsapp-bridge' if is_bridge else 'whatsapp-cloud-api'
 
     sent_phones = []
@@ -1930,7 +1981,7 @@ def send_daily_whatsapp_report(
 
         try:
             if is_bridge:
-                result = send_bridge_text_message(intl_phone, message)
+                result = send_bridge_text_message(intl_phone, message, settings_obj=settings_obj)
             else:
                 result = send_cloud_text_message(intl_phone, message)
 

@@ -1,3 +1,5 @@
+import 'work_snapshot.dart';
+import '../services/outbox.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -81,8 +83,7 @@ class TasksService {
       queryParameters: queryParams.isEmpty ? null : queryParams,
     );
 
-    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
-    final body = ApiClient.safeJsonDecode(response.body);
+    final body = await WorkSnapshot.get(_authService,uri);
 
     final tasksJson = body['tasks'];
     final metricsJson = body['metrics'];
@@ -137,10 +138,19 @@ class TasksService {
     return response.tasks;
   }
 
+  Future<List<TaskModel>> fetchAlarmSnapshot() async {
+    final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/?mine=1&alarm_sync=1');
+    final response = await _authService.apiClient.get(uri,headers:_authService.authHeaders());
+    final body = ApiClient.safeJsonDecode(response.body);
+    if (body['complete'] != true || body['tasks'] is! List) {
+      throw const FormatException('Incomplete alarm snapshot');
+    }
+    return (body['tasks'] as List).cast<Map<String,dynamic>>().map(TaskModel.fromJson).toList();
+  }
+
   Future<TaskModel> fetchTaskDetail(int taskId) async {
     final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/');
-    final response = await _authService.apiClient.get(uri, headers: _authService.authHeaders());
-    final body = ApiClient.safeJsonDecode(response.body);
+    final body = await WorkSnapshot.get(_authService,uri);
 
     final taskJson = body['task'];
     if (taskJson is! Map<String, dynamic>) {
@@ -214,7 +224,8 @@ class TasksService {
     return TaskModel.fromJson(taskJson);
   }
 
-  Future<TaskModel> createTask({
+  Future<TaskModel?> createTask({
+    int? destinationChannelId,
     required String title,
     String description = '',
     int? sourceMessageId,
@@ -231,7 +242,6 @@ class TasksService {
     String? jobCode,
     String? initialMessage,
   }) async {
-    final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/');
     final payload = <String, dynamic>{
       'title': title,
       'description': description,
@@ -257,13 +267,9 @@ class TasksService {
       payload['initial_message'] = initialMessage;
     }
 
-    final response = await _authService.apiClient.post(
-      uri,
-      headers: _authService.authHeaders(),
-      body: jsonEncode(payload),
-    );
-    final body = ApiClient.safeJsonDecode(response.body);
-
+    if (destinationChannelId != null) payload['destination_channel_id'] = destinationChannelId;
+    final body = await Outbox.instance.submit(_authService,'tasks/',payload,'New task');
+    if (body == null || body['replayed']==true) return null;
     final taskJson = body['task'];
     if (taskJson is! Map<String, dynamic>) {
       throw const AppException(
@@ -315,14 +321,11 @@ class TasksService {
     return TaskModel.fromJson(taskJson);
   }
 
-  Future<void> updateTaskStatus(int taskId, String status) async {
-    final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/tasks/$taskId/status/');
-    await _authService.apiClient.post(
-      uri,
-      headers: _authService.authHeaders(),
-      body: jsonEncode({'status': status}),
-    );
+  Future<bool> updateTaskStatus(int taskId, String status, String? revision) async {
+    final result = await Outbox.instance.submit(_authService, 'tasks/$taskId/status/',
+      {'status':status},'Task #$taskId · $status',task:taskId,revision:revision);
     invalidateTasksCache();
+    return result != null;
   }
 
   Future<TaskMessageModel> sendTaskMessage(int taskId, String bodyText) async {

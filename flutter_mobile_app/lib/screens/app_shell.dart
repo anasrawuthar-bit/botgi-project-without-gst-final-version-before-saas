@@ -1,3 +1,4 @@
+import '../services/outbox.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 
@@ -9,6 +10,7 @@ import '../services/jobs_service.dart';
 import '../services/live_sync_service.dart';
 import '../services/management_service.dart';
 import '../services/notification_service.dart';
+import '../widgets/pending_changes.dart';
 import '../services/push_messaging_service.dart';
 import '../services/tasks_service.dart';
 import '../widgets/app_snackbar.dart';
@@ -54,8 +56,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _attachOutbox();
+    widget.authService.addListener(_attachOutbox);
     ConnectivityService.instance.addListener(_onConnectivityChanged);
     ConnectivityService.instance.onReconnected = () {
+      unawaited(Outbox.instance.flush());
       if (!mounted) return;
       LiveSyncService.instance.triggerNow();
       _checkNewTasks();
@@ -80,6 +85,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  String? _attachedOwner;
+  void _attachOutbox() {
+    final auth=widget.authService;
+    if (!auth.isAuthenticated || auth.currentUser?['id']==null) return;
+    final owner=Outbox.account(auth);
+    if (_attachedOwner==owner) return;
+    _attachedOwner=owner;
+    unawaited(Outbox.instance.attach(auth));
+  }
+
   void _onConnectivityChanged() {
     if (mounted) {
       setState(() {});
@@ -89,6 +104,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(Outbox.instance.flush());
+      _checkNewTasks();
       if (PushMessagingService.instance.lastSyncStatus != 'Registered on server') {
         unawaited(PushMessagingService.instance.syncTokenWithBackend(widget.authService));
       }
@@ -102,6 +119,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ConnectivityService.instance.removeListener(_onConnectivityChanged);
     ConnectivityService.instance.stopMonitoring();
     LiveSyncService.instance.stop();
+    widget.authService.removeListener(_attachOutbox);
+    Outbox.instance.detach();
     PushMessagingService.instance.detachSession();
     super.dispose();
   }
@@ -155,12 +174,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     };
   }
 
+  bool _jobsReady = false;
+  bool _checkingJobs = false;
   Future<void> _checkNewJobs({bool initial = false}) async {
+    if (_checkingJobs || !mounted || !widget.authService.isAuthenticated) return;
+    _checkingJobs = true;
     try {
       final jobs = await widget.jobsService.fetchJobs(scope: 'active');
       if (!mounted) return;
 
-      if (initial) {
+      if (initial || !_jobsReady) {
+        _jobsReady = true;
         _knownJobCodes.clear();
         for (final j in jobs) {
           _knownJobCodes.add(j.jobCode);
@@ -168,11 +192,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       } else {
         final newJobs = jobs.where((j) => !_knownJobCodes.contains(j.jobCode)).toList();
         for (final job in newJobs) {
-          _knownJobCodes.add(job.jobCode);
+          if (!mounted || !widget.authService.isAuthenticated) return;
           final alreadyNotified = NotificationService.instance.hasSeenEvent('job_${job.jobCode}_job_assigned');
           if (!alreadyNotified) {
             // 1. Android native push notification
-            NotificationService.instance.showJobNotification(
+            await NotificationService.instance.showJobNotification(
               jobCode: job.jobCode,
               customerName: job.customerName,
               device: job.device,
@@ -180,6 +204,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             );
           }
 
+          _knownJobCodes.add(job.jobCode);
           // 2. In-app interactive SnackBar
           if (mounted) {
             AppSnackbar.showNotification(
@@ -206,6 +231,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
     } catch (_) {
       // Ignore background poll errors silently
+    } finally {
+      _checkingJobs = false;
     }
   }
 
@@ -291,12 +318,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  bool _tasksReady = false;
+  bool _checkingTasks = false;
   Future<void> _checkNewTasks({bool initial = false}) async {
+    if (_checkingTasks || !mounted || !widget.authService.isAuthenticated) return;
+    _checkingTasks = true;
     try {
-      final myTasks = await widget.tasksService.fetchTasks(mineOnly: true, status: 'active');
+      final myTasks = await widget.tasksService.fetchAlarmSnapshot();
 
       if (!mounted) return;
 
+      if (!widget.authService.isAuthenticated) return;
       // Sync & schedule alarms ONLY for tasks assigned to the current user (never unclaimed Open Pool)
       await NotificationService.instance.syncScheduledAlarms(
         myTasks,
@@ -305,7 +337,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
       if (!mounted) return;
 
-      if (initial) {
+      if (initial || !_tasksReady) {
+        _tasksReady = true;
         _knownTaskIds.clear();
         for (final t in myTasks) {
           _knownTaskIds.add(t.id);
@@ -316,14 +349,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       } else {
         final newTasks = myTasks.where((t) => !_knownTaskIds.contains(t.id)).toList();
         for (final task in newTasks) {
-          _knownTaskIds.add(task.id);
+          if (!mounted || !widget.authService.isAuthenticated) return;
           // Skip generic notification if an immediate alarm already triggered for this task
           final alarmDt = task.effectiveAlarmDateTime;
           final isImmediateAlarm = task.hasAlarm && alarmDt != null && !alarmDt.isAfter(DateTime.now());
           final alreadyNotified = NotificationService.instance.hasSeenEvent('task_${task.id}_task_created');
           if (!isImmediateAlarm) {
             if (!alreadyNotified) {
-              NotificationService.instance.showTaskNotification(
+              await NotificationService.instance.showTaskNotification(
                 taskId: task.id,
                 title: task.title,
                 priority: task.priorityDisplay,
@@ -354,6 +387,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               );
             }
           }
+          _knownTaskIds.add(task.id);
         }
         if (mounted) {
           setState(() {
@@ -363,6 +397,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
     } catch (_) {
       // Ignore background poll errors silently
+    } finally {
+      _checkingTasks = false;
     }
   }
 
@@ -443,6 +479,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           Expanded(
             child: IndexedStack(index: _currentIndex, children: pages),
           ),
+          const PendingChanges(),
           AnimatedSize(
             duration: const Duration(milliseconds: 250),
             curve: Curves.easeInOut,
@@ -463,7 +500,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         Text(
                           isOffline
                               ? 'You are offline • Showing cached data'
-                              : 'Back online • Synced',
+                              : 'Back online',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 12,

@@ -533,10 +533,10 @@
                 <span id="bridgeLiveDot" class="badge rounded-pill bg-success-subtle text-success small" style="font-size: 0.7rem;">Live</span>
             </div>
             <div class="d-flex align-items-center gap-1">
-                <button class="btn btn-sm btn-ghost p-1 text-muted" title="View QR / Link Account" onclick="openQrModal()">
+                <button class="btn btn-sm btn-ghost p-1 text-muted" {% if delivery_method != 'bridge' %}hidden{% endif %} title="View QR / Link Account" onclick="openQrModal()">
                     <i class="fa-solid fa-qrcode fs-6"></i>
                 </button>
-                <button class="btn btn-sm btn-ghost p-1 text-muted" title="Refresh Chats" onclick="loadChatsList(true)">
+                <button class="btn btn-sm btn-ghost p-1 text-muted" title="Refresh Chats" onclick="IS_EXTERNAL ? checkBridgeStatus(true) : loadChatsList(true)">
                     <i class="fa-solid fa-rotate" id="refreshChatsIcon"></i>
                 </button>
                 <a href="{% url 'company_profile_settings' %}#whatsapp-integration" class="btn btn-sm btn-ghost p-1 text-muted" title="Bridge Settings">
@@ -545,6 +545,15 @@
             </div>
         </div>
 
+         {% if delivery_method == 'external' %}
+        <form class="px-3 py-2 small" onsubmit="event.preventDefault(); const phone=this.elements.number.value.replace(/[^0-9]/g,''); selectChat(phone,'+'+phone,phone,false,'user',false);">
+            <div class="input-group input-group-sm mb-1">
+                <input class="form-control" type="tel" name="number" required pattern="[+]?[0-9]{7,15}" placeholder="Phone with country code" aria-label="Phone with country code">
+                <button class="btn btn-success">New chat</button>
+            </div>
+            Text only · Read replies in WhatSender Desktop.
+        </form>
+        {% endif %}
         <!-- Search Bar -->
         <div class="wa-search-bar">
             <div class="input-group input-group-sm">
@@ -660,7 +669,7 @@
             <!-- Chat Footer / Input -->
             <div class="wa-main-footer">
                 <input type="file" id="waMediaInput" class="d-none" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx,audio/*,video/*" onchange="onMediaFileSelected(this)">
-                <button class="btn btn-light rounded-circle text-muted" style="width: 38px; height: 38px;" type="button" title="Attach Photo, Document, Audio or Video" onclick="document.getElementById('waMediaInput').click()">
+                <button class="btn btn-light rounded-circle text-muted" style="width: 38px; height: 38px;" type="button" {% if delivery_method == 'external' %}hidden{% endif %} title="Attach Photo, Document, Audio or Video" onclick="document.getElementById('waMediaInput').click()">
                     <i class="fa-solid fa-paperclip"></i>
                 </button>
                 <!-- Quick Templates Dropdown -->
@@ -690,6 +699,7 @@
 
 {% block extra_js %}
 <script>
+    const IS_EXTERNAL = '{{ delivery_method|escapejs }}' === 'external';
     const IS_CLOUD_API = {{ is_cloud_api|yesno:"true,false" }};
     const STAFF_USERS = [
         {% for su in staff_users %}
@@ -703,6 +713,23 @@
     let pollingTimer = null;
     let isCrmSidebarOpen = true;
     let selectedMediaFile = null;
+    const drafts = new Map(), sending = new Set();
+    let activeRequest, streamSignature = '', chatListVersion = 0;
+    function updateSendState() {
+        const busy = sending.has(currentChatId);
+        document.getElementById('sendBtn').disabled = busy;
+        document.getElementById('sendIcon').className = busy ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-paper-plane';
+    }
+    function deliveryIcon(value) {
+        const ack = Number(value ?? 0);
+        const [icon, label] = ack < 0 || (IS_CLOUD_API && ack === 4)
+            ? ['fa-solid fa-circle-exclamation text-danger', 'Failed']
+            : ack >= 3 ? ['fa-solid fa-check-double read text-primary','Read']
+            : ack === 2 ? ['fa-solid fa-check-double','Delivered']
+            : ack === 1 ? ['fa-solid fa-check','Sent']
+            : ['fa-regular fa-clock text-muted','Pending'];
+        return `<i class="${icon} mx-1" title="${label}" aria-label="${label}"></i>`;
+    }
 
     // Initialize on page load
     document.addEventListener('DOMContentLoaded', () => {
@@ -723,7 +750,12 @@
 
         // Auto polling every 4.5 seconds for live messages and chats
         pollingTimer = setInterval(() => {
-            if (currentChatId) {
+            if (document.hidden) return;
+            if (!IS_CLOUD_API && !document.getElementById('waPairOverlay').classList.contains('d-none')) {
+                checkBridgeStatus();
+                return;
+            }
+            if (currentChatId && !document.getElementById('activeChatView').classList.contains('d-none')) {
                 loadActiveChatMessages(false);
             }
             loadChatsList(false);
@@ -732,6 +764,19 @@
 
     // ── 1. Check Bridge Connection & Pairing ──
     async function checkBridgeStatus(forceRefresh = false) {
+        if (IS_EXTERNAL) {
+            const dot = document.getElementById('bridgeLiveDot');
+            let ready = false;
+            try {
+                const data = await (await fetch('/api/whatsapp/bridge/status/')).json();
+                ready = data.bridge_ok && data.bridge?.connected;
+                dot.title = data.error || (ready ? 'WhatsApp linked' : 'Pair in WhatSender Desktop');
+            } catch { dot.title = 'Gateway status unavailable'; }
+            dot.className = ready ? 'badge bg-success' : 'badge bg-secondary';
+            dot.textContent = ready ? 'WhatSender linked' : 'Check gateway';
+            loadChatsList(forceRefresh);
+            return;
+        }
         if (IS_CLOUD_API) {
             const pairOverlay = document.getElementById('waPairOverlay');
             const liveDot = document.getElementById('bridgeLiveDot');
@@ -857,6 +902,7 @@
 
     // ── 2. Load Chats List ──
     async function loadChatsList(showSpinner = false) {
+        const version = ++chatListVersion;
         const refreshIcon = document.getElementById('refreshChatsIcon');
         if (showSpinner && refreshIcon) refreshIcon.classList.add('fa-spin');
 
@@ -864,6 +910,7 @@
             const res = await fetch('/api/whatsapp/inbox/chats/');
             const data = await res.json();
 
+            if (version !== chatListVersion) return;
             if (data.ok && Array.isArray(data.chats)) {
                 allChats = data.chats;
                 renderChatsList();
@@ -946,13 +993,13 @@
                             </select>
                             <button type="button" class="btn btn-sm btn-success" onclick="acceptPendingLead(${lead.id})"><i class="fa-solid fa-check me-1"></i>Accept</button>
                             <button type="button" class="btn btn-sm btn-outline-danger" onclick="dismissPendingLead(${lead.id})"><i class="fa-solid fa-xmark me-1"></i>Dismiss</button>
-                            <button type="button" class="btn btn-sm btn-outline-primary ms-auto" onclick="openLeadChat('${escapeHtml(lead.thread_wa_id)}', '${escapeHtml(lead.customer_name)}', '${escapeHtml(lead.phone)}')"><i class="fa-regular fa-comments me-1"></i>Chat</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary ms-auto" data-wa-id="${escapeHtml(lead.thread_wa_id)}" data-name="${escapeHtml(lead.customer_name)}" data-phone="${escapeHtml(lead.phone)}" onclick="openLeadChat(this.dataset.waId, this.dataset.name, this.dataset.phone)"><i class="fa-regular fa-comments me-1"></i>Chat</button>
                         </div>`;
                 } else if (lead.status === 'accepted') {
                     actionsHtml = `
                         <div class="d-flex flex-wrap gap-1.5 align-items-center mt-2 pt-2 border-top">
                             <button type="button" class="btn btn-sm btn-outline-warning" onclick="revokePendingLead(${lead.id})"><i class="fa-solid fa-rotate-left me-1"></i>Revoke to Pending</button>
-                            <button type="button" class="btn btn-sm btn-outline-primary ms-auto" onclick="openLeadChat('${escapeHtml(lead.thread_wa_id)}', '${escapeHtml(lead.customer_name)}', '${escapeHtml(lead.phone)}')"><i class="fa-regular fa-comments me-1"></i>Chat</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary ms-auto" data-wa-id="${escapeHtml(lead.thread_wa_id)}" data-name="${escapeHtml(lead.customer_name)}" data-phone="${escapeHtml(lead.phone)}" onclick="openLeadChat(this.dataset.waId, this.dataset.name, this.dataset.phone)"><i class="fa-regular fa-comments me-1"></i>Chat</button>
                         </div>`;
                 }
 
@@ -1063,7 +1110,7 @@
         }
 
         let html = '';
-        filtered.forEach(chat => {
+        filtered.forEach((chat, index) => {
             const isActive = chat.id === currentChatId ? 'active' : '';
             const displayName = chat.crm_customer_name || chat.name || chat.phone || 'Unknown';
             const initial = displayName.charAt(0).toUpperCase() || '?';
@@ -1072,7 +1119,7 @@
 
             let crmPill = '';
             if (chat.crm_linked && chat.crm_latest_job_code) {
-                crmPill = `<span class="wa-crm-pill">${chat.crm_latest_job_code}</span>`;
+                crmPill = `<span class="wa-crm-pill">${escapeHtml(chat.crm_latest_job_code)}</span>`;
             }
 
             let unreadBadge = '';
@@ -1081,21 +1128,10 @@
             }
 
             // Delivery ticks for last message if from me
-            let tickHtml = '';
-            if (chat.lastMessage?.fromMe) {
-                const ack = chat.lastMessage.ack;
-                if (ack >= 3) {
-                    tickHtml = '<i class="fa-solid fa-check-double text-primary me-1" style="font-size:0.75rem;"></i>';
-                } else if (ack >= 2) {
-                    tickHtml = '<i class="fa-solid fa-check-double text-muted me-1" style="font-size:0.75rem;"></i>';
-                } else {
-                    tickHtml = '<i class="fa-solid fa-check text-muted me-1" style="font-size:0.75rem;"></i>';
-                }
-            }
-
+            const tickHtml = chat.lastMessage?.fromMe ? deliveryIcon(chat.lastMessage.ack) : '';
             html += `
-                <div class="wa-chat-item ${isActive}" onclick="selectChat('${chat.id}', '${escapeHtml(displayName)}', '${chat.phone || ''}', ${chat.crm_linked}, '${chat.chatType || 'user'}', ${Boolean(chat.isGroup)})">
-                    <div class="wa-avatar">${chat.isGroup ? '<i class="fa-solid fa-users fs-6"></i>' : initial}</div>
+                <div class="wa-chat-item ${isActive}" data-chat-index="${index}">
+                    <div class="wa-avatar">${chat.isGroup ? '<i class="fa-solid fa-users fs-6"></i>' : escapeHtml(initial)}</div>
                     <div class="wa-chat-info">
                         <div class="wa-chat-top">
                             <div class="wa-chat-name">${escapeHtml(displayName)} ${crmPill}</div>
@@ -1111,11 +1147,33 @@
         });
 
         container.innerHTML = html;
+        container.querySelectorAll('[data-chat-index]').forEach(el => {
+            const chat = filtered[Number(el.dataset.chatIndex)];
+            el.onclick = () => selectChat(chat.id, chat.crm_customer_name || chat.name || chat.phone || 'Unknown', chat.phone || '', chat.crm_linked, chat.chatType, chat.isGroup);
+        });
     }
 
     // ── 3. Select Chat ──
     async function selectChat(chatId, displayName, phone, crmLinked, chatType = 'user', isGroup = false) {
+        if (chatId !== currentChatId) {
+            const input = document.getElementById('messageTextInput');
+            if (currentChatId) {
+                if (input.value || selectedMediaFile) drafts.set(currentChatId, {text:input.value, file:selectedMediaFile});
+                else drafts.delete(currentChatId);
+            }
+            const draft = drafts.get(chatId);
+            input.value = draft?.text || '';
+            input.dispatchEvent(new Event('input'));
+            clearSelectedMedia();
+            if (draft?.file) onMediaFileSelected({files:[draft.file]});
+            const stream = document.getElementById('messagesStream');
+            stream.replaceChildren();
+            delete stream.dataset.initialScrolled;
+            streamSignature = '';
+            document.getElementById('waWindowBanner')?.classList.add('d-none');
+        }
         currentChatId = chatId;
+        updateSendState();
         currentChatPhone = phone;
 
         // Update active chat UI state
@@ -1153,17 +1211,16 @@
         renderChatsList();
         loadActiveChatMessages(true);
 
-        // Auto mark as read on WhatsApp
-        try {
-            fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(chatId)}/messages/?mark_read=1`);
-        } catch (_) {}
     }
 
-    // ── 4. Load Active Chat Messages ──
-    let isFetchingMessages = false;
     async function loadActiveChatMessages(showSpinner = false) {
-        if (!currentChatId || isFetchingMessages) return;
-
+        const chat = currentChatId;
+        if (!chat || (activeRequest && !showSpinner)) return;
+        activeRequest?.abort();
+        const request = new AbortController();
+        activeRequest = request;
+        const markRead = !document.hidden && !document.getElementById('activeChatView').classList.contains('d-none')
+            && (showSpinner || allChats.some(c => c.id === chat && c.unreadCount > 0));
         const refreshIcon = document.getElementById('refreshMsgIcon');
         if (showSpinner && refreshIcon) refreshIcon.classList.add('fa-spin');
 
@@ -1172,24 +1229,30 @@
             stream.innerHTML = '<div class="text-center py-5 text-muted small"><div class="spinner-border spinner-border-sm text-success me-2"></div>Loading messages...</div>';
         }
 
-        isFetchingMessages = true;
         try {
-            const res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(currentChatId)}/messages/?limit=60`);
+            const res = await fetch(`/api/whatsapp/inbox/chats/${encodeURIComponent(chat)}/messages/?limit=60${markRead ? '&mark_read=1' : ''}`, {signal:request.signal});
             const data = await res.json();
-
-            if (data.ok && Array.isArray(data.messages)) {
-                renderMessagesStream(data.messages);
-                const winBanner = document.getElementById('waWindowBanner');
-                if (winBanner) {
-                    const showClosed = IS_CLOUD_API && data.isWindowOpen === false;
-                    winBanner.classList.toggle('d-none', !showClosed);
-                }
+            if (request !== activeRequest || chat !== currentChatId) return;
+            if (!res.ok || !data.ok || !Array.isArray(data.messages)) throw new Error('Messages unavailable');
+            if (markRead) {
+                const item = allChats.find(c => c.id === chat);
+                if (item) item.unreadCount = 0;
+                renderChatsList();
             }
+            const signature = JSON.stringify(data.messages);
+            if (signature !== streamSignature) {
+                renderMessagesStream(data.messages);
+                streamSignature = signature;
+            }
+            const winBanner = document.getElementById('waWindowBanner');
+            if (winBanner) winBanner.classList.toggle('d-none', !(IS_CLOUD_API && data.isWindowOpen === false));
         } catch (err) {
-            console.warn('Failed to load messages:', err);
+            if (request === activeRequest && !streamSignature) stream.textContent = 'Could not load this chat. Refresh to retry.';
         } finally {
-            isFetchingMessages = false;
-            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+            if (request === activeRequest) {
+                activeRequest = null;
+                refreshIcon?.classList.remove('fa-spin');
+            }
         }
     }
 
@@ -1208,32 +1271,22 @@
             const rowClass = fromMe ? 'from-me' : 'from-them';
             const timeStr = formatMessageTime(msg.timestamp);
 
-            let ackIcon = '';
-            if (fromMe) {
-                const ack = msg.ack ?? 0;
-                if (ack >= 3) {
-                    ackIcon = '<i class="fa-solid fa-check-double read ms-1" title="Read"></i>';
-                } else if (ack >= 2) {
-                    ackIcon = '<i class="fa-solid fa-check-double ms-1" title="Delivered"></i>';
-                } else if (ack === 1) {
-                    ackIcon = '<i class="fa-solid fa-check ms-1" title="Sent"></i>';
-                } else {
-                    ackIcon = '<i class="fa-regular fa-clock ms-1 text-muted" title="Pending"></i>';
-                }
-            }
-
-            // Convert raw message text with auto-links
+            const ackIcon = fromMe ? deliveryIcon(msg.ack) : '';
             const bodyWithLinks = linkify(escapeHtml(msg.body || ''));
             let mediaHtml = '';
-            if (msg.mediaUrl) {
+            if (msg.hasMedia && !msg.mediaUrl) {
+                mediaHtml = `<div class="small text-muted"><i class="fa-solid fa-paperclip"></i> ${escapeHtml(msg.type || 'Attachment')} · Open in WhatsApp</div>`;
+            }
+            if (msg.mediaUrl && /^(https?:\/\/|\/(?!\/))/i.test(msg.mediaUrl)) {
+                const mediaUrl = escapeHtml(msg.mediaUrl);
                 if (msg.messageType === 'image') {
-                    mediaHtml = `<div class="mb-1"><a href="${msg.mediaUrl}" target="_blank"><img src="${msg.mediaUrl}" alt="Image" class="img-fluid rounded" style="max-width: 240px; max-height: 220px; object-fit: cover;"></a></div>`;
+                    mediaHtml = `<div class="mb-1"><a href="${mediaUrl}" target="_blank"><img src="${mediaUrl}" alt="Image" class="img-fluid rounded" style="max-width: 240px; max-height: 220px; object-fit: cover;"></a></div>`;
                 } else if (msg.messageType === 'audio') {
-                    mediaHtml = `<div class="mb-1"><audio controls src="${msg.mediaUrl}" style="max-width: 240px;"></audio></div>`;
+                    mediaHtml = `<div class="mb-1"><audio controls src="${mediaUrl}" style="max-width: 240px;"></audio></div>`;
                 } else if (msg.messageType === 'video') {
-                    mediaHtml = `<div class="mb-1"><video controls src="${msg.mediaUrl}" style="max-width: 240px; max-height: 200px;"></video></div>`;
+                    mediaHtml = `<div class="mb-1"><video controls src="${mediaUrl}" style="max-width: 240px; max-height: 200px;"></video></div>`;
                 } else {
-                    mediaHtml = `<div class="mb-1 p-2 rounded bg-light border small"><i class="fa-solid fa-file-lines text-primary me-1"></i><a href="${msg.mediaUrl}" target="_blank" download>${escapeHtml(msg.mediaFilename || 'Download Document')}</a></div>`;
+                    mediaHtml = `<div class="mb-1 p-2 rounded bg-light border small"><i class="fa-solid fa-file-lines text-primary me-1"></i><a href="${mediaUrl}" target="_blank" download>${escapeHtml(msg.mediaFilename || 'Download Document')}</a></div>`;
                 }
             }
             const quoteHtml = msg.replyToPreview ? `<div class="small text-muted border-start border-2 border-primary ps-2 mb-1">${escapeHtml(msg.replyToPreview)}</div>` : '';
@@ -1264,6 +1317,11 @@
 
     function onMediaFileSelected(inputEl) {
         const f = inputEl?.files?.[0] || null;
+        if (f && !IS_CLOUD_API && f.size > 16 * 1024 * 1024) {
+            clearSelectedMedia();
+            alert('Bridge attachments must be 16 MB or smaller.');
+            return;
+        }
         selectedMediaFile = f;
         const bar = document.getElementById('waMediaPreviewBar');
         const nameEl = document.getElementById('waMediaPreviewName');
@@ -1305,12 +1363,10 @@
         const text = (input.value || '').trim();
         if ((!text && !selectedMediaFile) || !currentChatId) return;
 
-        const sendBtn = document.getElementById('sendBtn');
-        const sendIcon = document.getElementById('sendIcon');
-
-        sendBtn.disabled = true;
-        sendIcon.className = 'fa-solid fa-spinner fa-spin';
-
+        const chat = currentChatId, file = selectedMediaFile, raw = input.value;
+        if (sending.has(chat)) return;
+        sending.add(chat);
+        updateSendState();
         try {
             const csrfToken = document.getElementById('waCsrfToken')?.value || getCookie('csrftoken') || '';
             let res;
@@ -1339,15 +1395,19 @@
             try {
                 data = await res.json();
             } catch (_) {
-                const textResp = await res.text();
-                throw new Error(textResp ? textResp.substring(0, 150) : `HTTP ${res.status}`);
+                throw new Error(`HTTP ${res.status}`);
             }
 
             if (data && data.ok) {
-                input.value = '';
-                input.style.height = 'auto';
-                clearSelectedMedia();
-                loadActiveChatMessages(false);
+                if (currentChatId === chat) {
+                    if (input.value === raw) { input.value = ''; input.style.height = 'auto'; }
+                    if (file === selectedMediaFile) clearSelectedMedia();
+                    loadActiveChatMessages(true);
+                } else {
+                    const draft = drafts.get(chat);
+                    if (draft?.text === raw) draft.text = '';
+                    if (draft?.file === file) draft.file = null;
+                }
                 loadChatsList(false);
             } else {
                 alert('Message not sent: ' + cleanUiError(data?.error || data?.message));
@@ -1355,8 +1415,8 @@
         } catch (err) {
             alert('Send error: ' + cleanUiError(err));
         } finally {
-            sendBtn.disabled = false;
-            sendIcon.className = 'fa-solid fa-paper-plane';
+            sending.delete(chat);
+            updateSendState();
         }
     }
 
@@ -1373,7 +1433,7 @@
         if (!input) return;
 
         input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.repeat) {
                 e.preventDefault();
                 sendMessage();
             }
@@ -1389,7 +1449,7 @@
     // Helpers
     function formatChatTimestamp(ts) {
         if (!ts) return '';
-        const date = new Date(ts);
+        const date = new Date(Number(ts) < 1e11 ? Number(ts) * 1000 : Number(ts));
         const now = new Date();
         if (date.toDateString() === now.toDateString()) {
             return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1399,7 +1459,7 @@
 
     function formatMessageTime(ts) {
         if (!ts) return '';
-        const date = new Date(ts);
+        const date = new Date(Number(ts) < 1e11 ? Number(ts) * 1000 : Number(ts));
         return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
 

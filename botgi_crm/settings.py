@@ -295,3 +295,6 @@ FIREBASE_CREDENTIALS_PATH = env(
     'FIREBASE_CREDENTIALS_PATH',
     default=str(BASE_DIR / 'botgi_crm' / 'firebase-service-account.json'),
 )
+
+WEB_PUSH_KEY = Path(env('WEB_PUSH_KEY', default=str(BASE_DIR / '.webpush-private.pem')))
+WEB_PUSH_CONTACT = env('WEB_PUSH_CONTACT', default='')

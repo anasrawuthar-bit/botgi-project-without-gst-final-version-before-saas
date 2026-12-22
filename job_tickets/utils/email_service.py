@@ -6,6 +6,8 @@ from decimal import Decimal
 from typing import Any
 
 from django.core.mail import EmailMultiAlternatives
+from django.core.validators import validate_email
+from django.core.exceptions import ValidationError
 from django.template.loader import render_to_string
 from django.utils import timezone
 
@@ -161,7 +163,12 @@ def send_daily_email_report(
             recipients = [profile.email.strip()]
 
     # Filter valid emails
-    valid_recipients = [e for e in recipients if '@' in e and '.' in e]
+    valid_recipients = list(dict.fromkeys(recipients))
+    try:
+        for recipient in valid_recipients:
+            validate_email(recipient)
+    except ValidationError:
+        return {'ok': False, 'error': 'Check all recipient email addresses before sending.'}
     if not valid_recipients:
         return {
             'ok': False,
@@ -191,12 +198,13 @@ def send_daily_email_report(
             connection=backend,
         )
         email_msg.attach_alternative(html_content, "text/html")
-        email_msg.send(fail_silently=False)
+        if email_msg.send(fail_silently=False) != 1:
+            raise RuntimeError('The server did not accept the daily report.')
 
         # Mark last sent date
         target_date_obj = context['target_date']
-        smtp_settings.daily_report_last_sent_date = target_date_obj
-        smtp_settings.save(update_fields=['daily_report_last_sent_date'])
+        if is_automatic or not smtp_settings.daily_report_last_sent_date:
+            SMTPSettings.objects.filter(pk=smtp_settings.pk).update(daily_report_last_sent_date=target_date_obj)
 
         logger.info(
             "Daily report email sent successfully for %s to %s",

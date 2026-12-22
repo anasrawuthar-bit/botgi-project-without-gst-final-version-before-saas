@@ -1386,8 +1386,7 @@ def technician_task_dashboard(request):
         claimed_at__isnull=True,
         status=Task.STATUS_OPEN,
     )
-    if technician.workspace:
-        pool_qs = pool_qs.filter(workspace=technician.workspace)
+    pool_qs = pool_qs.filter(workspace=technician.workspace)
     pool_count = pool_qs.count()
 
     context = {
@@ -1416,10 +1415,9 @@ def technician_task_detail(request, task_id):
     if not technician:
         return redirect('technician_task_dashboard')
 
-    claimable_q = Q(assigned_to=technician) | Q(is_open_to_all=True) | Q(assigned_to__isnull=True)
+    claimable_q = Q(assigned_to=technician) | Q(assigned_user=request.user) | Q(assigned_to__isnull=True, assigned_user__isnull=True, claimed_at__isnull=True)
     task_qs = Task.objects.select_related('created_by', 'job_reference', 'assigned_to__user')
-    if technician.workspace:
-        task_qs = task_qs.filter(Q(workspace=technician.workspace) | Q(workspace__isnull=True))
+    task_qs = task_qs.filter(workspace=technician.workspace)
 
     task = get_object_or_404(task_qs.filter(claimable_q), id=task_id)
 
@@ -1454,7 +1452,7 @@ def technician_task_accept(request, task_id):
     from django.db import transaction
     with transaction.atomic():
         try:
-            task = Task.objects.select_for_update().get(id=task_id)
+            task = Task.objects.select_for_update().get(id=task_id, workspace=technician.workspace)
         except Task.DoesNotExist:
             messages.error(request, 'Task not found.')
             return redirect('technician_task_dashboard')
@@ -1463,7 +1461,9 @@ def technician_task_accept(request, task_id):
             messages.warning(request, f"Task '{task.title}' has already been claimed or is closed.")
             return redirect('technician_task_dashboard')
 
-        task.accept_by_technician(technician)
+        if not task.accept_by_technician(technician):
+            messages.warning(request, 'This task is no longer available.')
+            return redirect('technician_task_dashboard')
         msg = TaskMessage.objects.create(
             task=task,
             sender=request.user,
@@ -1752,27 +1752,19 @@ def technician_feedback_view(request):
 @login_required
 def web_api_due_alarms(request):
     """Return active tasks with alarms enabled for global web alarm scheduling & ringing."""
-    workspace = getattr(request, 'current_workspace', None)
+    from job_tickets.workspaces import collaboration_workspace
+    workspace = collaboration_workspace(request.user, getattr(request, 'current_workspace', None))
     is_tech = request.user.groups.filter(name='Technicians').exists() and not request.user.is_staff
-
     qs = Task.objects.filter(
-        has_alarm=True,
+        Q(assigned_user=request.user) | Q(assigned_to__user=request.user),
+        workspace=workspace, has_alarm=True,
         status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
-    )
-    if workspace:
-        qs = qs.filter(workspace=workspace)
-
-    # Assigned to current user OR claimable Open Pool tasks
-    qs = qs.filter(
-        Q(assigned_user=request.user)
-        | Q(assigned_to__user=request.user)
-        | Q(is_open_to_all=True, assigned_user__isnull=True, assigned_to__isnull=True, claimed_at__isnull=True)
-    )
+    ).exclude(alarm_time=None, due_date=None)
 
     now = timezone.now()
     alarms = []
-    for t in qs.order_by('alarm_time', 'due_date', '-created_at')[:50]:
-        trigger_dt = t.alarm_time or t.due_date or t.created_at
+    for t in qs.order_by('alarm_time', 'due_date', 'id'):
+        trigger_dt = t.alarm_time or t.due_date
         is_due = bool(trigger_dt and trigger_dt <= now)
         detail_url = (
             reverse('technician_task_detail', kwargs={'task_id': t.id})

@@ -1,6 +1,8 @@
 import json
 import mimetypes
 from decimal import Decimal
+from django.db import transaction
+from django.core.exceptions import ValidationError
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponseForbidden, HttpResponse
@@ -41,6 +43,32 @@ from job_tickets.models_crm import (
 )
 from job_tickets.views.helpers import phone_lookup_variants
 from job_tickets.access_control import user_has_staff_access
+
+
+def _crm_money(raw):
+    amount = LeadPayment._meta.get_field('amount').clean(raw, None)
+    if amount < 0:
+        raise ValidationError('Enter a non-negative amount.')
+    return amount
+
+
+def _crm_error(request, message, lead):
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
+        return JsonResponse({'status': 'error', 'message': message}, status=400)
+    messages.error(request, message)
+    return redirect('crm_lead_detail', lead_id=lead.pk)
+
+
+def _crm_company(request):
+    workspace = getattr(request, 'current_workspace', None)
+    if workspace is None:
+        from django.core.exceptions import PermissionDenied
+        legacy = CompanyProfile.objects.filter(workspace__isnull=True).first()
+        if legacy:
+            return legacy
+        if CompanyProfile.objects.exists():
+            raise PermissionDenied
+    return CompanyProfile.get_profile(workspace=workspace)
 
 
 def _staff_check(request):
@@ -93,9 +121,9 @@ def crm_client_lookup_api(request):
         return JsonResponse({'found': False})
 
     variants = phone_lookup_variants(raw_phone)
-    client = Client.objects.filter(phone__in=variants, is_active=True).first()
+    client = Client.objects.filter(workspace=getattr(request, 'current_workspace', None), phone__in=variants, is_active=True).first()
     if not client:
-        client = Client.objects.filter(phone__icontains=raw_phone, is_active=True).first()
+        client = Client.objects.filter(workspace=getattr(request, 'current_workspace', None), phone__icontains=raw_phone, is_active=True).first()
 
     if client:
         return JsonResponse({
@@ -110,6 +138,93 @@ def crm_client_lookup_api(request):
             }
         })
     return JsonResponse({'found': False})
+
+
+def crm_report_metrics(company, user, start_date, end_date):
+    from django.db.models import OuterRef, Subquery
+    from django.db.models.functions import Coalesce
+    departments = get_user_crm_departments(user, company)
+    scope = Q(department__in=departments)
+    if user.is_superuser or any(d.is_default for d in departments):
+        scope |= Q(department__isnull=True)
+    default_department_id = next((d.pk for d in departments if d.is_default), None)
+    from ..models_crm import with_crm_outcome
+    active_leads_qs = with_crm_outcome(SalesLead.objects.filter(scope, company=company, is_deleted=False))
+    deleted_leads_count = SalesLead.objects.filter(scope, company=company, is_deleted=True).count()
+
+    # Inquiries created during this period
+    period_leads = active_leads_qs.filter(created_at__date__gte=start_date, created_at__date__lte=end_date)
+    new_inquiries_count = period_leads.count()
+
+    # Currently active / open in pipeline (any lead currently not closed)
+    active_pipeline_leads = active_leads_qs.filter(crm_outcome='active')
+    active_pipeline_count = active_pipeline_leads.count()
+    active_pipeline_value = active_pipeline_leads.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
+
+    # Later edits and payments must not move a deal into a new period.
+    latest_change = LeadActivityLog.objects.filter(
+        lead_id=OuterRef('pk'), action_type='stage_change'
+    ).order_by('-created_at', '-pk').values('created_at')[:1]
+    closures = active_leads_qs.annotate(
+        stage_since=Coalesce(Subquery(latest_change), 'created_at')
+    )
+    # Won leads during period
+    won_leads_period = closures.filter(crm_outcome='won', stage_since__date__gte=start_date, stage_since__date__lte=end_date)
+    won_leads_count = won_leads_period.count()
+    won_leads_value = won_leads_period.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
+
+    # Lost leads during period
+    lost_leads_period = closures.filter(crm_outcome='lost', stage_since__date__gte=start_date, stage_since__date__lte=end_date)
+    lost_leads_count = lost_leads_period.count()
+    lost_leads_value = lost_leads_period.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
+
+    total_closed = won_leads_count + lost_leads_count
+    conversion_rate = round((won_leads_count / total_closed) * 100, 1) if total_closed > 0 else 0.0
+
+    # Total cash collected in this period
+    period_payments = LeadPayment.objects.filter(
+        lead__in=active_leads_qs,
+        payment_date__gte=start_date,
+        payment_date__lte=end_date
+    )
+    total_cash_collected = period_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+
+    # Current balances include payments from all dates. Cap each deal separately.
+    active_balance = won_balance = Decimal('0.00')
+    for deal in active_leads_qs.exclude(crm_outcome='lost').values(
+        'pk', 'crm_outcome', 'deal_value'
+    ).annotate(received=Sum('payments__amount')).iterator():
+        balance = max(Decimal('0.00'), (deal['deal_value'] or Decimal('0.00')) -
+                      (deal['received'] or Decimal('0.00')))
+        if deal['crm_outcome'] == 'won':
+            won_balance += balance
+        else:
+            active_balance += balance
+    outstanding_receivables = active_balance + won_balance
+
+    return {
+        'department_scope': scope,
+        'default_department_id': default_department_id,
+        'active_leads_qs': active_leads_qs,
+        'deleted_leads_count': deleted_leads_count,
+        'period_leads': period_leads,
+        'new_inquiries_count': new_inquiries_count,
+        'active_pipeline_leads': active_pipeline_leads,
+        'active_pipeline_count': active_pipeline_count,
+        'active_pipeline_value': active_pipeline_value,
+        'won_leads_period': won_leads_period,
+        'won_leads_count': won_leads_count,
+        'won_leads_value': won_leads_value,
+        'lost_leads_period': lost_leads_period,
+        'lost_leads_count': lost_leads_count,
+        'lost_leads_value': lost_leads_value,
+        'conversion_rate': conversion_rate,
+        'period_payments': period_payments,
+        'total_cash_collected': total_cash_collected,
+        'outstanding_receivables': outstanding_receivables,
+        'active_balance': active_balance,
+        'won_balance': won_balance,
+    }
 
 
 @login_required
@@ -132,7 +247,7 @@ def crm_reports_view(request):
     if not _staff_check(request) or not user_has_staff_access(request.user, "crm_reports"):
         return HttpResponseForbidden("Access denied. CRM Reports permission required.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     today = timezone.localdate()
 
     # Timeframe handling
@@ -169,6 +284,9 @@ def crm_reports_view(request):
             end_date = timezone.datetime.strptime(date_to_str, '%Y-%m-%d').date() if date_to_str else today
         except Exception:
             end_date = today
+        if end_date < start_date:
+            start_date, end_date = end_date, start_date
+            date_from_str, date_to_str = start_date.isoformat(), end_date.isoformat()
         period = 'custom'
         period_label = f"{start_date.strftime('%d %b %Y')} to {end_date.strftime('%d %b %Y')}"
     else:
@@ -176,68 +294,28 @@ def crm_reports_view(request):
         end_date = today
         period_label = f"This Month ({start_date.strftime('%b %Y')})"
 
-    # Stages & categories (deduplicated across active departments)
-    all_stages = list(CRMPipelineStage.objects.filter(company=company, is_active=True).order_by('display_order', 'id'))
-    seen_stg = set()
-    stages_qs = []
-    for s in all_stages:
-        if s.code not in seen_stg:
-            seen_stg.add(s.code)
-            stages_qs.append(s)
-    all_cats = list(CRMLeadCategory.objects.filter(company=company, is_active=True).order_by('display_order', 'id'))
-    seen_cat = set()
-    categories_qs = []
-    for c in all_cats:
-        if c.code not in seen_cat:
-            seen_cat.add(c.code)
-            categories_qs.append(c)
-    won_stage_codes = [s.code for s in stages_qs if s.is_won_stage] or ['won']
-    lost_stage_codes = [s.code for s in stages_qs if s.is_lost_stage] or ['lost']
-    closed_stage_codes = won_stage_codes + lost_stage_codes
-
-    # Base active leads query (EXCLUDES soft-deleted leads)
-    active_leads_qs = SalesLead.objects.filter(company=company, is_deleted=False)
-    deleted_leads_count = SalesLead.objects.filter(company=company, is_deleted=True).count()
-
-    # Inquiries created during this period
-    period_leads = active_leads_qs.filter(created_at__date__gte=start_date, created_at__date__lte=end_date)
-    new_inquiries_count = period_leads.count()
-
-    # Currently active / open in pipeline (any lead currently not closed)
-    active_pipeline_leads = active_leads_qs.exclude(stage__in=closed_stage_codes)
-    active_pipeline_count = active_pipeline_leads.count()
-    active_pipeline_value = active_pipeline_leads.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
-
-    # Won leads during period
-    won_leads_period = active_leads_qs.filter(stage__in=won_stage_codes, updated_at__date__gte=start_date, updated_at__date__lte=end_date)
-    won_leads_count = won_leads_period.count()
-    won_leads_value = won_leads_period.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
-
-    # Lost leads during period
-    lost_leads_period = active_leads_qs.filter(stage__in=lost_stage_codes, updated_at__date__gte=start_date, updated_at__date__lte=end_date)
-    lost_leads_count = lost_leads_period.count()
-    lost_leads_value = lost_leads_period.aggregate(total=Sum('deal_value'))['total'] or Decimal('0.00')
-
-    total_closed = won_leads_count + lost_leads_count
-    conversion_rate = round((won_leads_count / total_closed) * 100, 1) if total_closed > 0 else 0.0
-
-    # Total cash collected in this period
-    period_payments = LeadPayment.objects.filter(
-        lead__company=company,
-        lead__is_deleted=False,
-        payment_date__gte=start_date,
-        payment_date__lte=end_date
-    )
-    total_cash_collected = period_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-
-    # Outstanding balance on active pipeline deals
-    all_time_active_collected = LeadPayment.objects.filter(
-        lead__company=company,
-        lead__is_deleted=False,
-        lead__in=active_pipeline_leads
-    ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-    outstanding_receivables = max(Decimal('0.00'), active_pipeline_value - all_time_active_collected)
-
+    metrics = crm_report_metrics(company, request.user, start_date, end_date)
+    scope = metrics['department_scope']
+    default_department_id = metrics['default_department_id']
+    active_leads_qs = metrics['active_leads_qs']
+    deleted_leads_count = metrics['deleted_leads_count']
+    period_leads = metrics['period_leads']
+    new_inquiries_count = metrics['new_inquiries_count']
+    active_pipeline_leads = metrics['active_pipeline_leads']
+    active_pipeline_count = metrics['active_pipeline_count']
+    active_pipeline_value = metrics['active_pipeline_value']
+    won_leads_period = metrics['won_leads_period']
+    won_leads_count = metrics['won_leads_count']
+    won_leads_value = metrics['won_leads_value']
+    lost_leads_period = metrics['lost_leads_period']
+    lost_leads_count = metrics['lost_leads_count']
+    lost_leads_value = metrics['lost_leads_value']
+    conversion_rate = metrics['conversion_rate']
+    period_payments = metrics['period_payments']
+    total_cash_collected = metrics['total_cash_collected']
+    outstanding_receivables = metrics['outstanding_receivables']
+    active_balance = metrics['active_balance']
+    won_balance = metrics['won_balance']
     # ── STAFF PERFORMANCE & COMPARISON MATRIX ──
     staff_users = list(User.objects.filter(
         Q(assigned_sales_leads__company=company) |
@@ -257,7 +335,7 @@ def crm_reports_view(request):
         'cash_collected': Decimal('0.00'),
     }
 
-    for staff in staff_users:
+    for staff in [*staff_users, None]:
         s_active = active_pipeline_leads.filter(assigned_to=staff)
         s_active_count = s_active.count()
         s_active_val = s_active.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
@@ -280,8 +358,8 @@ def crm_reports_view(request):
         if s_handled > 0 or s_cash > Decimal('0.00'):
             staff_comparison.append({
                 'user': staff,
-                'name': staff.get_full_name() or staff.username,
-                'username': staff.username,
+                'name': (staff.get_full_name() or staff.username) if staff else 'Unassigned',
+                'username': staff.username if staff else '',
                 'active_count': s_active_count,
                 'active_value': s_active_val,
                 'won_count': s_won_count,
@@ -306,51 +384,51 @@ def crm_reports_view(request):
     totals['win_rate'] = round((totals['won_count'] / total_staff_closed) * 100, 1) if total_staff_closed > 0 else 0.0
 
     # ── CATEGORY BREAKDOWN ──
+    inquiry_wins = period_leads.filter(crm_outcome='won')
+    from django.db.models import Count
     category_metrics = []
-    for cat in categories_qs:
-        cat_leads = period_leads.filter(category=cat.code)
-        c_count = cat_leads.count()
-        c_val = cat_leads.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
-        c_won = won_leads_period.filter(category=cat.code).count()
-        category_metrics.append({
-            'code': cat.code,
-            'name': cat.name,
-            'color': cat.color,
-            'count': c_count,
-            'value': c_val,
-            'won_count': c_won,
-        })
+    def definitions(model):
+        return {(obj.department_id, obj.code): obj for obj in
+                model.objects.filter(scope, company=company).select_related('department')}
 
-    # ── STAGE DISTRIBUTION ──
+    def label_for(mapping, department_id, code):
+        item = mapping.get((department_id, code))
+        if department_id is None and item is None:
+            item = mapping.get((default_department_id, code))
+        name = item.name if item else (code or 'Uncategorized')
+        return name, item.color if item else '#64748b'
+
+    labels = definitions(CRMLeadCategory)
+    for row in period_leads.order_by().values('department_id', 'department__name', 'category').annotate(
+        count=Count('pk'), value=Sum('deal_value'),
+        won_count=Count('pk', filter=Q(crm_outcome='won')),
+    ).order_by('category', 'department_id'):
+        code = row.pop('category')
+        name, color = label_for(labels, row['department_id'], code)
+        category_metrics.append(dict(row, code=code, name=name, color=color))
+
     stage_metrics = []
-    for stg in stages_qs:
-        stg_count = active_leads_qs.filter(stage=stg.code).count()
-        stg_val = active_leads_qs.filter(stage=stg.code).aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
+    stages = definitions(CRMPipelineStage)
+    for row in active_leads_qs.order_by().values('department_id', 'department__name', 'stage', 'crm_outcome').annotate(
+        count=Count('pk'), value=Sum('deal_value')
+    ).order_by('stage', 'department_id'):
+        code = row['stage']
+        name, color = label_for(stages, row['department_id'], code)
         stage_metrics.append({
-            'code': stg.code,
-            'name': stg.name,
-            'color': stg.color,
-            'is_won': stg.is_won_stage,
-            'is_lost': stg.is_lost_stage,
-            'count': stg_count,
-            'value': stg_val,
+            'code': code, 'name': name, 'department__name': row['department__name'], 'color': color,
+            'is_won': row['crm_outcome'] == 'won', 'is_lost': row['crm_outcome'] == 'lost',
+            'count': row['count'], 'value': row['value'],
         })
 
     # Source & Referral metrics for the period
     source_metrics = []
-    for src_code, src_label in SalesLead.LeadSource.choices:
-        src_qs = period_leads.filter(lead_source=src_code)
-        src_count = src_qs.count()
-        src_won = won_leads_period.filter(lead_source=src_code).count()
-        src_val = src_qs.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00')
-        if src_count > 0 or src_won > 0:
-            source_metrics.append({
-                'code': src_code,
-                'label': src_label,
-                'count': src_count,
-                'won_count': src_won,
-                'value': src_val,
-            })
+    source_labels = dict(SalesLead.LeadSource.choices)
+    for row in period_leads.order_by().values('lead_source').annotate(
+        count=Count('pk'), value=Sum('deal_value'),
+        won_count=Count('pk', filter=Q(crm_outcome='won')),
+    ).order_by('lead_source'):
+        code = row.pop('lead_source')
+        source_metrics.append(dict(row, code=code, label=source_labels.get(code, code or 'Unknown')))
 
     staff_referral_metrics = []
     for staff in staff_users:
@@ -360,7 +438,7 @@ def crm_reports_view(request):
             staff_referral_metrics.append({
                 'name': staff.get_full_name() or staff.username,
                 'count': ref_count,
-                'won_count': won_leads_period.filter(referral_type=SalesLead.ReferralType.STAFF, referred_by_user=staff).count(),
+                'won_count': inquiry_wins.filter(referral_type=SalesLead.ReferralType.STAFF, referred_by_user=staff).count(),
                 'value': ref_qs.aggregate(t=Sum('deal_value'))['t'] or Decimal('0.00'),
             })
     external_referral_leads = list(
@@ -380,7 +458,7 @@ def crm_reports_view(request):
             continue
         referred_cnt = period_leads.filter(referral_type=SalesLead.ReferralType.STAFF, referred_by_user=staff).count()
         created_cnt = period_leads.filter(created_by=staff).count()
-        won_brought_qs = won_leads_period.filter(
+        won_brought_qs = inquiry_wins.filter(
             Q(referred_by_user=staff, referral_type=SalesLead.ReferralType.STAFF) |
             Q(created_by=staff)
         ).distinct()
@@ -406,7 +484,7 @@ def crm_reports_view(request):
         if key not in ext_groups:
             ext_groups[key] = {'name': key[0], 'phone': key[1], 'count': 0, 'won_count': 0, 'won_value': Decimal('0.00')}
         ext_groups[key]['count'] += 1
-    for el in won_leads_period.filter(referral_type=SalesLead.ReferralType.EXTERNAL):
+    for el in inquiry_wins.filter(referral_type=SalesLead.ReferralType.EXTERNAL):
         key = ((el.referral_name or 'External').strip(), (el.referral_phone or '').strip())
         if key in ext_groups:
             ext_groups[key]['won_count'] += 1
@@ -434,6 +512,8 @@ def crm_reports_view(request):
         'conversion_rate': conversion_rate,
         'total_cash_collected': total_cash_collected,
         'outstanding_receivables': outstanding_receivables,
+        'active_balance': active_balance,
+        'won_balance': won_balance,
         'deleted_leads_count': deleted_leads_count,
         'staff_comparison': staff_comparison,
         'totals': totals,
@@ -461,8 +541,8 @@ def crm_pipeline_view(request):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied. Staff privilege required.")
 
-    company = CompanyProfile.get_profile()
-    today = timezone.now().date()
+    company = _crm_company(request)
+    today = timezone.localdate()
     selected_dept, user_departments, is_dept_leader = _resolve_crm_department(request, company)
 
     # Load dynamic categories and stages scoped to active department (auto-seed if empty)
@@ -537,6 +617,44 @@ def crm_pipeline_view(request):
     won_stage_codes = [s.code for s in stages_qs if s.is_won_stage] or ['won']
     lost_stage_codes = [s.code for s in stages_qs if s.is_lost_stage] or ['lost']
 
+    # Apply Category filter
+    if selected_category and selected_category != 'all':
+        leads_qs = leads_qs.filter(category=selected_category)
+
+    # Apply Date range filter
+    if selected_date == 'today':
+        leads_qs = leads_qs.filter(created_at__date=today)
+    elif selected_date == 'week':
+        week_ago = today - timezone.timedelta(days=6)
+        leads_qs = leads_qs.filter(created_at__date__range=(week_ago, today))
+    elif selected_date == 'month':
+        month_ago = today - timezone.timedelta(days=29)
+        leads_qs = leads_qs.filter(created_at__date__range=(month_ago, today))
+    elif selected_date == 'custom' or ('date' not in request.GET and (date_from or date_to)):
+        selected_date = 'custom'
+        try:
+            date_from, date_to = [timezone.datetime.strptime(v, '%Y-%m-%d').date().isoformat() if v else '' for v in (date_from, date_to)]
+        except ValueError:
+            messages.error(request, 'Choose valid dates for the lead filter.')
+            leads_qs = leads_qs.none()
+            date_from = date_to = ''
+        if date_from and date_to and date_from > date_to:
+            date_from, date_to = date_to, date_from
+        if date_from:
+            leads_qs = leads_qs.filter(created_at__date__gte=date_from)
+        if date_to:
+            leads_qs = leads_qs.filter(created_at__date__lte=date_to)
+
+    # Apply Search Query
+    if search_q:
+        leads_qs = leads_qs.filter(
+            Q(lead_code__icontains=search_q) |
+            Q(customer_name__icontains=search_q) |
+            Q(customer_phone__icontains=search_q) |
+            Q(site_location__icontains=search_q) |
+            Q(title__icontains=search_q)
+        )
+
     # Global KPI counts across follow-up eligible leads (active + Won with pending balance)
     total_leads_count = leads_qs.count()
     follow_up_eligible_qs = filter_follow_up_eligible_leads(
@@ -550,23 +668,20 @@ def crm_pipeline_view(request):
         total=Sum('deal_value')
     )['total'] or Decimal('0.00')
 
-    # Total cash collected and outstanding balance
-    total_collected_sum = LeadPayment.objects.filter(
-        lead__company=company,
-        lead__is_deleted=False
-    ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-    total_outstanding_balance = max(Decimal('0.00'), active_deal_sum - total_collected_sum)
-
-    # Apply Category filter
-    if selected_category and selected_category != 'all':
-        leads_qs = leads_qs.filter(category=selected_category)
+    balances = leads_qs.values('pk', 'stage', 'deal_value').annotate(received=Sum('payments__amount'))
+    total_collected_sum = total_outstanding_balance = Decimal('0.00')
+    for lead in balances:
+        paid = lead['received'] or Decimal('0.00')
+        total_collected_sum += paid
+        if lead['stage'] not in lost_stage_codes:
+            total_outstanding_balance += max(Decimal('0.00'), (lead['deal_value'] or Decimal('0.00')) - paid)
 
     won_leads_count = leads_qs.filter(stage__in=won_stage_codes).count()
     lost_leads_count = leads_qs.filter(stage__in=lost_stage_codes).count()
 
     # Apply Stage / Deal Status filter (default: 'active' hides Won & Lost from active board)
     if selected_stage == 'active':
-        if not search_q:
+        if not search_q and selected_follow_up not in ('due_today', 'overdue'):
             leads_qs = leads_qs.exclude(stage__in=closed_stages)
     elif selected_stage == 'won':
         leads_qs = leads_qs.filter(stage__in=won_stage_codes)
@@ -585,34 +700,9 @@ def crm_pipeline_view(request):
             leads_qs, won_stage_codes=won_stage_codes, lost_stage_codes=lost_stage_codes
         ).filter(next_follow_up__lt=today)
 
-    # Apply Date range filter
-    if selected_date == 'today':
-        leads_qs = leads_qs.filter(created_at__date=today)
-    elif selected_date == 'week':
-        week_ago = today - timezone.timedelta(days=7)
-        leads_qs = leads_qs.filter(created_at__date__gte=week_ago)
-    elif selected_date == 'month':
-        month_ago = today - timezone.timedelta(days=30)
-        leads_qs = leads_qs.filter(created_at__date__gte=month_ago)
-    elif selected_date == 'custom' or date_from or date_to:
-        if date_from:
-            leads_qs = leads_qs.filter(created_at__date__gte=date_from)
-        if date_to:
-            leads_qs = leads_qs.filter(created_at__date__lte=date_to)
-
-    # Apply Search Query
-    if search_q:
-        leads_qs = leads_qs.filter(
-            Q(lead_code__icontains=search_q) |
-            Q(customer_name__icontains=search_q) |
-            Q(customer_phone__icontains=search_q) |
-            Q(site_location__icontains=search_q) |
-            Q(title__icontains=search_q)
-        )
-
     # Group leads by stage for Kanban Board view
     if selected_stage == 'active':
-        if search_q:
+        if search_q or selected_follow_up in ('due_today', 'overdue'):
             matching_stages = {lead.stage for lead in leads_qs}
             visible_stages = [
                 stg for stg in stages_qs
@@ -699,7 +789,7 @@ def crm_lead_create_view(request):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     selected_dept, _, _ = _resolve_crm_department(request, company)
     categories_qs = CRMLeadCategory.objects.filter(
         company=company, department=selected_dept, is_active=True
@@ -728,23 +818,24 @@ def crm_lead_create_view(request):
             return redirect('crm_pipeline')
 
         try:
-            deal_value = Decimal(deal_value_str) if deal_value_str else Decimal('0.00')
-        except Exception:
-            deal_value = Decimal('0.00')
+            deal_value = _crm_money(deal_value_str or '0')
+        except ValidationError:
+            messages.error(request, 'Enter a valid deal value with up to two decimal places.')
+            return redirect('crm_pipeline')
 
         # Connect or create Client in directory
         client = None
         client_id = request.POST.get('client_id', '').strip()
         if client_id and client_id.isdigit():
-            client = Client.objects.filter(id=int(client_id)).first()
+            client = Client.objects.filter(workspace=getattr(request, 'current_workspace', None), id=int(client_id)).first()
 
         if not client:
             variants = phone_lookup_variants(customer_phone)
-            client = Client.objects.filter(phone__in=variants).first()
+            client = Client.objects.filter(workspace=getattr(request, 'current_workspace', None), phone__in=variants).first()
 
         if not client:
             try:
-                active_ws = CompanyWorkspace.objects.filter(is_active=True).first()
+                active_ws = company.workspace
                 client = Client.objects.create(
                     workspace=active_ws,
                     name=customer_name,
@@ -933,7 +1024,7 @@ def crm_lead_create_view(request):
     pre_client = None
     client_id_param = request.GET.get('client_id', '').strip()
     if client_id_param and client_id_param.isdigit():
-        pre_client = Client.objects.filter(id=int(client_id_param)).first()
+        pre_client = Client.objects.filter(workspace=getattr(request, 'current_workspace', None), id=int(client_id_param)).first()
 
     context = {
         'company': company,
@@ -972,7 +1063,7 @@ def crm_lead_detail_view(request, lead_id):
 
     lead = get_object_or_404(
         SalesLead.objects.select_related('client', 'assigned_to', 'created_by'),
-        id=lead_id
+        company=_crm_company(request), id=lead_id
     )
 
     activities = lead.activity_logs.select_related('user').all()
@@ -987,10 +1078,12 @@ def crm_lead_detail_view(request, lead_id):
     other_leads = []
     if lead.client:
         other_leads = SalesLead.objects.filter(
+            company=lead.company, department=lead.department, is_deleted=False,
             client=lead.client
         ).exclude(id=lead.id).order_by('-created_at')[:6]
     elif lead.customer_phone:
         other_leads = SalesLead.objects.filter(
+            company=lead.company, department=lead.department, is_deleted=False,
             customer_phone=lead.customer_phone
         ).exclude(id=lead.id).order_by('-created_at')[:6]
 
@@ -1002,7 +1095,7 @@ def crm_lead_detail_view(request, lead_id):
 
     sticky_notes = list(lead.sticky_notes.select_related('created_by').order_by('-is_pinned', '-updated_at', '-id'))
     payments = list(lead.payments.select_related('created_by', 'financial_account').order_by('-payment_date', '-id'))
-    financial_accounts = list(FinancialAccount.objects.filter(is_active=True).order_by('-is_default_cash', '-is_default_bank', 'name'))
+    financial_accounts = list(FinancialAccount.objects.filter(workspace=lead.company.workspace, is_active=True).order_by('-is_default_cash', '-is_default_bank', 'name'))
     camera_photos = list(lead.camera_photos.select_related('uploaded_by').all()) if lead.category == 'cctv' else []
 
     # Format requirements_data with schema labels if available
@@ -1048,7 +1141,7 @@ def crm_lead_detail_view(request, lead_id):
         'stages_list': stages_qs,
         'specs_display': specs_display,
         'camera_photos': camera_photos,
-        'today': timezone.now().date(),
+        'today': timezone.localdate(),
     }
     return render(request, 'job_tickets/crm/lead_detail.html', context)
 
@@ -1061,7 +1154,7 @@ def crm_lead_update_view(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         messages.error(request, "Permission denied. You can only edit leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1082,9 +1175,9 @@ def crm_lead_update_view(request, lead_id):
         deal_val_str = request.POST.get('deal_value', '').strip()
         if deal_val_str:
             try:
-                lead.deal_value = Decimal(deal_val_str)
-            except Exception:
-                pass
+                lead.deal_value = _crm_money(deal_val_str)
+            except ValidationError:
+                return _crm_error(request, 'Enter a valid deal value with up to two decimal places.', lead)
 
         follow_up_str = request.POST.get('next_follow_up', '').strip()
         lead.next_follow_up = follow_up_str if follow_up_str else None
@@ -1119,10 +1212,10 @@ def crm_lead_update_view(request, lead_id):
             lead.referral_phone = ''
 
         # Auto-sync customer details to client directory
-        client = lead.client
+        client = lead.client if lead.client_id and lead.client.workspace_id == lead.company.workspace_id else None
         if not client and lead.customer_phone:
             variants = phone_lookup_variants(lead.customer_phone)
-            client = Client.objects.filter(phone__in=variants).first()
+            client = Client.objects.filter(workspace=getattr(request, 'current_workspace', None), phone__in=variants).first()
             if client:
                 lead.client = client
         if client:
@@ -1279,7 +1372,7 @@ def crm_lead_stage_update_api(request, lead_id):
     if not _staff_check(request):
         return JsonResponse({'error': 'Unauthorized'}, status=403)
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         return JsonResponse({
             'ok': False,
@@ -1306,6 +1399,7 @@ def crm_lead_stage_update_api(request, lead_id):
             'message': 'Please provide a reason for changing this closed lead to another status.',
         }, status=400)
 
+    stage_changed = lead.stage != new_stage
     old_stage_display = lead.stage_name
     lead.stage = new_stage
 
@@ -1335,7 +1429,7 @@ def crm_lead_stage_update_api(request, lead_id):
     LeadActivityLog.objects.create(
         lead=lead,
         user=request.user,
-        action_type='stage_change',
+        action_type='stage_change' if stage_changed else 'note',
         note=log_note
     )
     if lead.assigned_to and lead.assigned_to_id != request.user.id:
@@ -1367,7 +1461,7 @@ def crm_lead_transfer_initiate(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         messages.error(request, "Permission denied. You can only transfer leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1424,7 +1518,7 @@ def crm_lead_transfer_cancel(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if lead.transfer_requested_by_id != request.user.id and not request.user.is_superuser:
         messages.error(request, "Only the initiating staff member or administrator can revoke this transfer.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1467,7 +1561,7 @@ def crm_lead_transfer_accept(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if lead.transfer_to_id != request.user.id and not request.user.is_superuser:
         messages.error(request, "You are not the designated recipient for this lead transfer.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1521,7 +1615,7 @@ def crm_lead_transfer_decline(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if lead.transfer_to_id != request.user.id and not request.user.is_superuser:
         messages.error(request, "You are not the designated recipient for this transfer.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1563,7 +1657,7 @@ def crm_lead_quotation_upload_view(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         messages.error(request, "Permission denied. You can only delete leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1574,9 +1668,9 @@ def crm_lead_quotation_upload_view(request, lead_id):
     deal_val_str = request.POST.get('deal_value', '').strip()
     if deal_val_str:
         try:
-            lead.deal_value = Decimal(deal_val_str)
-        except Exception:
-            pass
+            lead.deal_value = _crm_money(deal_val_str)
+        except ValidationError:
+            return _crm_error(request, 'Enter a valid deal value with up to two decimal places.', lead)
 
     quote_num = request.POST.get('quotation_number', '').strip()
     if quote_num:
@@ -1606,6 +1700,7 @@ def crm_lead_quotation_upload_view(request, lead_id):
 
 @login_required
 @require_POST
+@transaction.atomic
 def crm_lead_payment_add_view(request, lead_id):
     """
     Record an installment / payment received against a Sales Lead.
@@ -1614,30 +1709,26 @@ def crm_lead_payment_add_view(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         messages.error(request, "Permission denied. You can only delete leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
 
     amount_str = request.POST.get('amount', '').strip()
     try:
-        amount = Decimal(amount_str)
-    except Exception:
-        amount = Decimal('0.00')
-
-    if amount <= Decimal('0.00'):
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
-            return JsonResponse({'status': 'error', 'message': 'Payment amount must be greater than zero.'}, status=400)
-        messages.error(request, "Payment amount must be greater than zero.")
-        return redirect('crm_lead_detail', lead_id=lead.id)
+        amount = _crm_money(amount_str)
+    except ValidationError:
+        return _crm_error(request, 'Enter a valid payment amount with up to two decimal places.', lead)
+    if not amount:
+        return _crm_error(request, 'Payment amount must be greater than zero.', lead)
 
     payment_date_str = request.POST.get('payment_date', '').strip()
     payment_date = timezone.localdate()
     if payment_date_str:
         try:
             payment_date = timezone.datetime.strptime(payment_date_str, '%Y-%m-%d').date()
-        except Exception:
-            payment_date = timezone.localdate()
+        except ValueError:
+            return _crm_error(request, 'Enter a valid payment date.', lead)
 
     payment_method = request.POST.get('payment_method', LeadPayment.PAYMENT_METHOD_UPI).strip()
     reference_no = request.POST.get('reference_no', '').strip()
@@ -1650,18 +1741,23 @@ def crm_lead_payment_add_view(request, lead_id):
     account_txn = None
 
     if account_id:
-        fin_account = FinancialAccount.objects.filter(id=account_id, is_active=True).first()
-        if fin_account:
-            try:
-                account_txn = fin_account.deposit(
-                    amount=amount,
-                    description=f"CRM Payment - {lead.lead_code} ({lead.customer_name})",
-                    reference_no=reference_no,
-                    transaction_date=payment_date,
-                    user=request.user
-                )
-            except Exception:
-                pass
+        if not account_id.isdecimal() or len(account_id) > 18:
+            return _crm_error(request, 'Select a valid account.', lead)
+        fin_account = FinancialAccount.objects.filter(
+            id=account_id, workspace=lead.company.workspace, is_active=True
+        ).first()
+        if not fin_account:
+            return _crm_error(request, 'Select an active account for this company.', lead)
+        try:
+            account_txn = fin_account.deposit(
+                amount=amount, description=f"CRM Payment - {lead.lead_code} ({lead.customer_name})",
+                reference_no=reference_no, transaction_date=payment_date, user=request.user,
+            )
+            if account_txn is None:
+                raise ValueError('Missing deposit')
+        except Exception:
+            transaction.set_rollback(True)
+            return _crm_error(request, 'Deposit failed. No payment was recorded.', lead)
 
     payment = LeadPayment.objects.create(
         lead=lead,
@@ -1724,6 +1820,7 @@ def crm_lead_payment_add_view(request, lead_id):
 
 @login_required
 @require_POST
+@transaction.atomic
 def crm_lead_payment_delete_view(request, payment_id):
     """
     Delete a recorded payment and reverse any associated financial account deposit.
@@ -1732,24 +1829,20 @@ def crm_lead_payment_delete_view(request, payment_id):
         return HttpResponseForbidden("Access denied.")
 
     payment = get_object_or_404(
-        LeadPayment.objects.select_related('lead', 'financial_account', 'account_transaction'),
-        id=payment_id
+        LeadPayment.objects.select_for_update(),
+        lead__company=_crm_company(request), id=payment_id
     )
     lead = payment.lead
+    if not lead.can_user_edit(request.user):
+        return HttpResponseForbidden('Access denied.')
     amount = payment.amount
     payment_code = payment.payment_code
-
-    # Reverse financial transaction if linked
-    if payment.financial_account and payment.account_transaction:
-        from django.db import transaction
-        try:
-            with transaction.atomic():
-                acc = FinancialAccount.objects.select_for_update().get(pk=payment.financial_account.pk)
-                acc.current_balance -= amount
-                acc.save(update_fields=['current_balance', 'updated_at'])
-                payment.account_transaction.delete()
-        except Exception:
-            pass
+    if payment.financial_account_id and payment.account_transaction_id:
+        acc = get_object_or_404(FinancialAccount.objects.select_for_update(),
+                                pk=payment.financial_account_id, workspace=lead.company.workspace)
+        acc.current_balance -= amount
+        acc.save(update_fields=['current_balance', 'updated_at'])
+        payment.account_transaction.delete()
 
     # Log activity
     LeadActivityLog.objects.create(
@@ -1793,7 +1886,7 @@ def crm_lead_add_note_view(request, lead_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         messages.error(request, "Permission denied. You can only record notes for leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1863,7 +1956,7 @@ def crm_lead_delete_view(request, lead_id):
     if not _staff_check(request) or not user_has_staff_access(request.user, "crm_delete"):
         return HttpResponseForbidden("Access denied. CRM Delete permission required.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         messages.error(request, "Permission denied. You can only delete leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1902,7 +1995,7 @@ def crm_lead_restore_view(request, lead_id):
     if not _staff_check(request) or not user_has_staff_access(request.user, "crm_delete"):
         return HttpResponseForbidden("Access denied. CRM Delete permission required.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         messages.error(request, "Permission denied. You can only delete leads assigned to you.")
         return redirect('crm_lead_detail', lead_id=lead.id)
@@ -1933,7 +2026,7 @@ def crm_lead_permanent_delete_view(request, lead_id):
     if not request.user.is_superuser:
         return HttpResponseForbidden("Only administrators can permanently purge deleted leads.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id, is_deleted=True)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id, is_deleted=True)
     code = lead.lead_code
     lead.delete()
     messages.success(request, f"Sales Lead #{code} permanently removed from database.")
@@ -1955,7 +2048,7 @@ def crm_settings_view(request):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied. Staff privilege required.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     selected_dept, user_departments, is_dept_leader = _resolve_crm_department(request, company)
     leader_depts = [d for d in user_departments if user_is_crm_dept_leader(request.user, d)]
     if not leader_depts and not request.user.is_superuser:
@@ -2041,7 +2134,7 @@ def crm_category_fields_save_api(request, category_id):
     if not request.user.is_authenticated or not request.user.is_superuser:
         return JsonResponse({'error': 'Superuser permission required'}, status=403)
 
-    cat = get_object_or_404(CRMLeadCategory, id=category_id)
+    cat = get_object_or_404(CRMLeadCategory, company=_crm_company(request), id=category_id)
 
     try:
         data = json.loads(request.body.decode('utf-8'))
@@ -2081,7 +2174,7 @@ def crm_category_save_view(request):
     if not request.user.is_authenticated or not request.user.is_superuser:
         return HttpResponseForbidden("Access denied. Superuser privilege required.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     selected_dept, _, _ = _resolve_crm_department(request, company)
 
     category_id = request.POST.get('category_id', '').strip()
@@ -2162,7 +2255,7 @@ def crm_category_delete_view(request, category_id):
     if not request.user.is_authenticated or not request.user.is_superuser:
         return HttpResponseForbidden("Access denied. Superuser privilege required.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     cat = get_object_or_404(CRMLeadCategory, id=category_id, company=company)
 
     lead_count = SalesLead.objects.filter(company=company, department=cat.department, category=cat.code).count()
@@ -2185,7 +2278,7 @@ def crm_stage_save_view(request):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     selected_dept, _, is_leader = _resolve_crm_department(request, company)
     explicit_dept = (request.POST.get('dept') or '').strip()
     if explicit_dept.isdigit() and int(explicit_dept) != selected_dept.id:
@@ -2268,7 +2361,7 @@ def crm_stage_delete_view(request, stage_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     stg = get_object_or_404(CRMPipelineStage, id=stage_id, company=company)
     if not user_is_crm_dept_leader(request.user, stg.department):
         return HttpResponseForbidden("Access denied. Department Leader permission required.")
@@ -2294,7 +2387,7 @@ def crm_stage_reorder_view(request, stage_id, direction):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     stg = get_object_or_404(CRMPipelineStage, id=stage_id, company=company)
     if not user_is_crm_dept_leader(request.user, stg.department):
         return HttpResponseForbidden("Access denied.")
@@ -2336,7 +2429,7 @@ def crm_department_save_view(request):
     if not request.user.is_authenticated or not request.user.is_superuser:
         return HttpResponseForbidden("Access denied. Superuser privilege required.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     dept_id = request.POST.get('department_id', '').strip()
     name = request.POST.get('name', '').strip()
     color = request.POST.get('color', '#2563eb').strip() or '#2563eb'
@@ -2419,7 +2512,7 @@ def crm_department_delete_view(request, dept_id):
     if not request.user.is_authenticated or not request.user.is_superuser:
         return HttpResponseForbidden("Access denied.")
 
-    company = CompanyProfile.get_profile()
+    company = _crm_company(request)
     dept = get_object_or_404(CRMDepartment, id=dept_id, company=company)
     other_active = CRMDepartment.objects.filter(company=company, is_active=True).exclude(id=dept.id).order_by('display_order', 'id')
     if not other_active.exists():
@@ -2457,7 +2550,7 @@ def crm_lead_sticky_note_save_api(request, lead_id):
     if not _staff_check(request):
         return JsonResponse({'error': 'Unauthorized'}, status=403)
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         return JsonResponse({'status': 'error', 'message': 'Permission denied. You can only modify notes on leads assigned to you.'}, status=403)
 
@@ -2534,7 +2627,7 @@ def crm_lead_sticky_note_delete_api(request, note_id):
     if not _staff_check(request):
         return JsonResponse({'error': 'Unauthorized'}, status=403)
 
-    note = get_object_or_404(LeadStickyNote, id=note_id)
+    note = get_object_or_404(LeadStickyNote, lead__company=_crm_company(request), id=note_id)
     note.delete()
     return JsonResponse({'success': True})
 
@@ -2546,7 +2639,7 @@ def crm_lead_sticky_note_toggle_pin_api(request, note_id):
     if not _staff_check(request):
         return JsonResponse({'error': 'Unauthorized'}, status=403)
 
-    note = get_object_or_404(LeadStickyNote, id=note_id)
+    note = get_object_or_404(LeadStickyNote, lead__company=_crm_company(request), id=note_id)
     note.is_pinned = not note.is_pinned
     note.save(update_fields=['is_pinned', 'updated_at'])
     return JsonResponse({'success': True, 'is_pinned': note.is_pinned})
@@ -2565,7 +2658,7 @@ def crm_lead_camera_photo_upload_api(request, lead_id):
     if not _staff_check(request):
         return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=403)
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         return JsonResponse({'success': False, 'error': 'Permission denied. You can only upload photos for leads assigned to you.'}, status=403)
 
@@ -2679,7 +2772,7 @@ def crm_lead_camera_photo_delete_api(request, lead_id, photo_id):
     if not _staff_check(request):
         return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=403)
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     if not lead.can_user_edit(request.user):
         return JsonResponse({'success': False, 'error': 'Permission denied. You can only delete photos for leads assigned to you.'}, status=403)
     photo = get_object_or_404(LeadCameraAnglePhoto, id=photo_id, lead=lead)
@@ -2708,7 +2801,7 @@ def crm_lead_camera_photo_file(request, lead_id, photo_id):
     if not _staff_check(request):
         return HttpResponseForbidden("Access denied.")
 
-    lead = get_object_or_404(SalesLead, id=lead_id)
+    lead = get_object_or_404(SalesLead, company=_crm_company(request), id=lead_id)
     photo = get_object_or_404(LeadCameraAnglePhoto, id=photo_id, lead=lead)
 
     if photo.image_data:

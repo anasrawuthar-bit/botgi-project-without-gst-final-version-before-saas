@@ -324,7 +324,7 @@ def company_profile_settings(request):
     
     workspace = getattr(request, 'current_workspace', None)
     profile = CompanyProfile.get_profile(workspace=workspace)
-    whatsapp_settings = WhatsAppIntegrationSettings.get_settings()
+    whatsapp_settings = WhatsAppIntegrationSettings.get_settings(workspace)
     smtp_settings = SMTPSettings.get_settings(workspace=workspace)
 
     # Racks data for #rack-management tab
@@ -386,7 +386,10 @@ def company_profile_settings(request):
             smtp_form = SMTPSettingsForm(request.POST, instance=smtp_settings)
             if smtp_form.is_valid():
                 saved_smtp = smtp_form.save(commit=False)
-                if any(f in smtp_form.changed_data for f in ['host', 'port', 'username', 'password', 'use_tls', 'use_ssl']):
+                if request.POST.get('password') or any(
+                    f in smtp_form.changed_data for f in ['host', 'port', 'username', 'use_tls', 'use_ssl', 'from_email']
+                ):
+                    saved_smtp.last_tested_at = None
                     saved_smtp.is_verified = False
                 saved_smtp.save()
                 if 'smtp_automation_submit' in request.POST:
@@ -1557,17 +1560,27 @@ def smtp_test_connection_api(request):
     smtp_settings = SMTPSettings.get_settings(workspace=workspace)
 
     recipient = (request.POST.get('test_email') or request.user.email or '').strip()
-    if not recipient:
+    from django.core.validators import validate_email
+    from django.core.exceptions import ValidationError
+    try:
+        validate_email(recipient)
+    except ValidationError:
         return JsonResponse({'ok': False, 'error': 'Please provide a valid recipient email address for testing.'})
 
-    # If the user submitted live form credentials along with the test request, update and save them
+    # Commit tested credentials only if no other administrator changed them.
+    fields = ('host', 'port', 'username', 'password', 'from_email', 'use_tls', 'use_ssl')
+    original = {key: getattr(smtp_settings, key) for key in fields}
     live_host = request.POST.get('host')
     if live_host is not None:
+        if (smtp_settings.password and not request.POST.get('password') and
+                (live_host.strip() != smtp_settings.host or
+                 request.POST.get('username', '').strip() != smtp_settings.username)):
+            return JsonResponse({'ok': False, 'error': 'Enter the password for the new SMTP server or account.'})
         smtp_settings.host = live_host.strip()
         try:
             smtp_settings.port = int(request.POST.get('port', 587))
         except (ValueError, TypeError):
-            smtp_settings.port = 587
+            return JsonResponse({'ok': False, 'error': 'Enter a valid SMTP port.'})
         smtp_settings.username = request.POST.get('username', '').strip()
         new_pass = request.POST.get('password', '')
         if new_pass:
@@ -1587,13 +1600,23 @@ def smtp_test_connection_api(request):
 
         smtp_settings.use_tls = use_tls_val
         smtp_settings.use_ssl = use_ssl_val
-        smtp_settings.save()
+        if not smtp_settings.host or not 1 <= smtp_settings.port <= 65535:
+            return JsonResponse({'ok': False, 'error': 'Enter a valid SMTP host and port.'})
+        if smtp_settings.password and not (use_tls_val or use_ssl_val):
+            return JsonResponse({'ok': False, 'error': 'Enable SSL or TLS for authenticated SMTP.'})
+        smtp_settings.is_verified = False
+        smtp_settings.last_tested_at = None
 
     if not smtp_settings.host:
         return JsonResponse({'ok': False, 'error': 'SMTP Host Server is required before sending test email.'})
 
-    success, message = test_smtp_connection(smtp_settings, recipient)
+    success, message = test_smtp_connection(smtp_settings, recipient, persist=False)
     if success:
+        tested = {key: getattr(smtp_settings, key) for key in fields}
+        saved = SMTPSettings.objects.filter(pk=smtp_settings.pk, **original).update(
+            **tested, is_verified=True, last_tested_at=smtp_settings.last_tested_at)
+        if not saved:
+            return JsonResponse({'ok': False, 'error': 'SMTP settings changed during testing. Reload and retry.'}, status=409)
         return JsonResponse({'ok': True, 'message': message})
     else:
         return JsonResponse({'ok': False, 'error': message})

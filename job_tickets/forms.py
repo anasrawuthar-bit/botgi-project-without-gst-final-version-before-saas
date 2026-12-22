@@ -1100,7 +1100,7 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
             'is_enabled',
             'delivery_method',
             'bridge_base_url',
-            'bridge_api_secret',
+            'bridge_api_secret', 'external_url', 'external_token',
             'api_version',
             'phone_number_id',
             'messaging_account_id',
@@ -1134,7 +1134,9 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
             'is_enabled': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'delivery_method': forms.Select(attrs={'class': 'form-select'}),
             'bridge_base_url': forms.URLInput(attrs={'class': 'form-control', 'placeholder': 'http://127.0.0.1:3001'}),
-            'bridge_api_secret': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Optional shared secret for external bridge'}),
+            'external_url': forms.URLInput(attrs={'class':'form-control'}),
+            'external_token': forms.PasswordInput(attrs={'class':'form-control','autocomplete':'new-password','placeholder':'Leave blank to retain saved token'}),
+            'bridge_api_secret': forms.PasswordInput(attrs={'class': 'form-control', 'placeholder': 'Optional shared secret for external bridge'}),
             'api_version': forms.TextInput(attrs={'class': 'form-control'}),
             'phone_number_id': forms.TextInput(attrs={'class': 'form-control'}),
             'messaging_account_id': forms.TextInput(attrs={'class': 'form-control'}),
@@ -1177,7 +1179,7 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
         text_fields = [
             'delivery_method',
             'bridge_base_url',
-            'bridge_api_secret',
+            'bridge_api_secret', 'external_url', 'external_token',
             'api_version',
             'phone_number_id',
             'messaging_account_id',
@@ -1199,6 +1201,16 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
             if isinstance(value, str):
                 cleaned_data[field_name] = value.strip()
 
+        for key, url in [('external_token', 'external_url'), ('bridge_api_secret', 'bridge_base_url')]:
+            endpoint = (cleaned_data.get(url) or '').rstrip('/')
+            if not cleaned_data.get(key) and endpoint == (getattr(self.instance, url) or '').rstrip('/'):
+                cleaned_data[key] = getattr(self.instance, key)
+        if cleaned_data.get('delivery_method') == 'external':
+            from .whatsender import valid_endpoint
+            if not valid_endpoint(cleaned_data.get('external_url')):
+                self.add_error('external_url', 'Use the gateway base URL. Remote servers require HTTPS.')
+            if not cleaned_data.get('external_token'):
+                self.add_error('external_token', 'Enter the WhatSender API token.')
         if not cleaned_data.get('is_enabled'):
             return cleaned_data
 
@@ -1209,7 +1221,7 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
         }
         if delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE:
             required_fields['bridge_base_url'] = 'Bridge Base URL is required when WhatsApp Bridge delivery is selected.'
-        else:
+        elif delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
             required_fields.update(
                 {
                     'api_version': 'API version is required when WhatsApp Cloud API delivery is selected.',
@@ -1254,7 +1266,7 @@ class SMTPSettingsForm(forms.ModelForm):
             'host': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. smtp.yourdomain.com'}),
             'port': forms.NumberInput(attrs={'class': 'form-control', 'placeholder': '587'}),
             'username': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. user@yourdomain.com'}),
-            'password': forms.PasswordInput(render_value=True, attrs={'class': 'form-control', 'placeholder': '••••••••••••••••'}),
+            'password': forms.PasswordInput(render_value=False, attrs={'class': 'form-control', 'placeholder': '••••••••••••••••'}),
             'use_tls': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'use_ssl': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'from_email': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Company Name <noreply@yourdomain.com>'}),
@@ -1265,6 +1277,13 @@ class SMTPSettingsForm(forms.ModelForm):
         import datetime
         cleaned_data = super().clean()
         port = cleaned_data.get('port')
+        if port is not None and not 1 <= port <= 65535:
+            self.add_error('port', 'Enter a port from 1 to 65535.')
+        if self.instance.password and not cleaned_data.get('password'):
+            if any(field in self.changed_data for field in ('host', 'username')):
+                self.add_error('password', 'Enter the password for the new SMTP server or account.')
+            else:
+                cleaned_data['password'] = self.instance.password
         use_tls = cleaned_data.get('use_tls')
         use_ssl = cleaned_data.get('use_ssl')
 

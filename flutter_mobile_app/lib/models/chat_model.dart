@@ -172,6 +172,7 @@ class ChatReplyModel {
 }
 
 class ChatMessageModel {
+  final String? clientId;
   final int id;
   final int senderId;
   final String senderName;
@@ -192,6 +193,7 @@ class ChatMessageModel {
   final ChatReplyModel? replyTo;
 
   const ChatMessageModel({
+    this.clientId,
     required this.id,
     required this.senderId,
     required this.senderName,
@@ -236,6 +238,7 @@ class ChatMessageModel {
     final taskCardJson = json['task_card'] as Map<String, dynamic>?;
 
     return ChatMessageModel(
+      clientId: json['client_id'] as String?,
       id: json['id'] as int? ?? 0,
       senderId: json['sender_id'] as int? ?? 0,
       senderName: json['sender_name'] as String? ?? 'User',

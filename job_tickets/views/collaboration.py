@@ -1,5 +1,6 @@
 import json
 import uuid
+from .sync import replay_safe
 from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse
@@ -7,25 +8,71 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_http_methods
 from job_tickets.models import Task, ChatChannel, ChannelMember
-from job_tickets.workspaces import get_current_workspace
+from job_tickets.workspaces import get_current_workspace, collaboration_workspace
 from .mobile_api_views import authenticate_mobile_request, _mobile_request_workspace, user_has_staff_access
 from .team_chat_views import _has_channel_access, _serialize_message
 
 
+@require_http_methods(['GET', 'HEAD'])
+def protected_file(request, path):
+    from django.http import FileResponse, Http404
+    from job_tickets.models import ChatMessage, TaskAttachment
+    from .team_chat_views import _chat_thumb_name
+    from .mobile_api_views import _work_space
+    if request.headers.get('Authorization'):
+        user, error = authenticate_mobile_request(request)
+        if error:
+            return error
+        workspace = _work_space(request, user)
+    elif request.user.is_authenticated:
+        user = request.user
+        workspace = collaboration_workspace(user, get_current_workspace(request))
+    else:
+        raise Http404
+    if path.startswith('chat_transit/'):
+        qs = ChatMessage.objects.select_related('channel').filter(
+            channel__workspace=workspace, is_deleted_for_everyone=False, is_purged_from_transit=False
+        ).exclude(deleted_for_users=user)
+        msg = qs.filter(media_file=path).first()
+        if not msg and path.endswith('_thumb.jpg'):
+            candidates = qs.filter(media_file__startswith=path[:-10] + '.', message_type=ChatMessage.MSG_PHOTO)
+            msg = next((m for m in candidates if _chat_thumb_name(m.media_file.name) == path), None)
+        if not msg or not _has_channel_access(msg.channel, user):
+            raise Http404
+        storage = msg.media_file.storage
+    else:
+        attachment = get_object_or_404(TaskAttachment.objects.select_related('task'), file=path, task__workspace=workspace)
+        task = attachment.task
+        if not (user == task.get_assigned_user() or user.pk == task.created_by_id or
+                (user.is_staff and user_has_staff_access(user, 'task_management'))):
+            raise Http404
+        storage = attachment.file.storage
+    try:
+        response = FileResponse(storage.open(path, 'rb'))
+    except FileNotFoundError:
+        raise Http404
+    response['Cache-Control'] = 'private, no-store'
+    response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
 @csrf_exempt
+@replay_safe
 def mobile(request, **kwargs):
     user, error = authenticate_mobile_request(request)
     if error:
         return error
     request.current_workspace = None
-    return handle(request, user, _mobile_request_workspace(request, user), **kwargs)
+    return handle(request, user, collaboration_workspace(user, _mobile_request_workspace(request, user)), **kwargs)
 
 
 @csrf_protect
+@replay_safe
 def web(request, **kwargs):
     if not request.user.is_authenticated:
         return JsonResponse({'error': 'Login required'}, status=401)
-    return handle(request, request.user, get_current_workspace(request), **kwargs)
+    return handle(request, request.user, collaboration_workspace(request.user, get_current_workspace(request)), **kwargs)
 
 
 @require_http_methods(['GET', 'POST'])

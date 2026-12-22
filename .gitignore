@@ -27,4 +27,4 @@ scratch/
 flutter_mobile_app old/
 botgi_crm/firebase-service-account.json
 **/google-services.json
-
+.webpush-private.pem

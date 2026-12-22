@@ -1,3 +1,4 @@
+import secrets
 import socket
 import ssl
 import smtplib
@@ -9,11 +10,15 @@ from django.utils import timezone
 def get_smtp_backend(smtp_settings):
     """Creates a dynamic Django SMTP email backend from model settings with smart TLS/SSL auto-guard."""
     host = (smtp_settings.host or '').strip()
+    if not host:
+        raise ValueError('SMTP host is required.')
     try:
         port = int(smtp_settings.port)
     except (ValueError, TypeError):
-        port = 587
+        raise ValueError("Invalid SMTP port.")
 
+    if not 1 <= port <= 65535:
+        raise ValueError('Invalid SMTP port.')
     use_tls = bool(smtp_settings.use_tls)
     use_ssl = bool(smtp_settings.use_ssl)
 
@@ -33,11 +38,15 @@ def get_smtp_backend(smtp_settings):
             use_ssl = False
             use_tls = True
 
+    if smtp_settings.password and not (use_ssl or use_tls):
+        raise ValueError('Enable TLS or SSL for authenticated SMTP.')
+    if smtp_settings.password and not (smtp_settings.username or '').strip():
+        raise ValueError('Enter the SMTP username.')
     return EmailBackend(
         host=host,
         port=port,
-        username=smtp_settings.username.strip() if smtp_settings.username else None,
-        password=smtp_settings.password.strip() if smtp_settings.password else None,
+        username=smtp_settings.username.strip() if smtp_settings.username else "",
+        password=smtp_settings.password or "",
         use_tls=use_tls,
         use_ssl=use_ssl,
         timeout=10,
@@ -45,7 +54,7 @@ def get_smtp_backend(smtp_settings):
     )
 
 
-def test_smtp_connection(smtp_settings, recipient_email):
+def test_smtp_connection(smtp_settings, recipient_email, *, persist=True):
     """
     Sends a live test verification email to confirm socket handshake,
     credentials authentication, and outbound delivery.
@@ -58,7 +67,8 @@ def test_smtp_connection(smtp_settings, recipient_email):
             or 'noreply@yourdomain.com'
         )
 
-        subject = "ZynDesk SMTP Configuration Test - Successful Handshake"
+        test_id = secrets.token_hex(3).upper()
+        subject = f"ZynDesk email test {test_id}"
         body = (
             f"Hello,\n\n"
             f"This is an automated test email confirming that your SMTP server connection on ZynDesk is active, "
@@ -77,40 +87,54 @@ def test_smtp_connection(smtp_settings, recipient_email):
             to=[recipient_email],
             connection=backend,
         )
-        message.send(fail_silently=False)
+        if message.send(fail_silently=False) != 1:
+            raise smtplib.SMTPException('The server did not accept the test email.')
 
         smtp_settings.is_verified = True
         smtp_settings.last_tested_at = timezone.now()
-        smtp_settings.save(update_fields=['is_verified', 'last_tested_at'])
-        return True, f"Test email sent successfully to {recipient_email}."
+        if persist:
+            smtp_settings.save(update_fields=['is_verified', 'last_tested_at'])
+        return True, f"Mail server accepted test {test_id} for {recipient_email}. Check your inbox or spam folder."
     except smtplib.SMTPAuthenticationError as e:
         smtp_settings.is_verified = False
-        smtp_settings.save(update_fields=['is_verified'])
+        if persist:
+            smtp_settings.save(update_fields=['is_verified'])
         err_msg = e.smtp_error.decode('utf-8', errors='ignore') if isinstance(e.smtp_error, bytes) else str(e.smtp_error)
         return False, f"Authentication Failed (535): Invalid username or password for '{smtp_settings.username}'. Please check your mailbox password in your mail provider (Hostinger/Gmail) and try again. ({err_msg})"
     except (socket.timeout, TimeoutError):
         smtp_settings.is_verified = False
-        smtp_settings.save(update_fields=['is_verified'])
+        if persist:
+            smtp_settings.save(update_fields=['is_verified'])
         return False, f"Connection Timed Out: Could not reach {smtp_settings.host}:{smtp_settings.port} within 10 seconds. Check if host/port or SSL/TLS settings are correct."
     except smtplib.SMTPServerDisconnected as e:
         smtp_settings.is_verified = False
-        smtp_settings.save(update_fields=['is_verified'])
+        if persist:
+            smtp_settings.save(update_fields=['is_verified'])
         return False, f"Server Disconnected: {smtp_settings.host} closed the connection unexpectedly. Ensure Port {smtp_settings.port} matches your SSL/TLS settings. ({str(e)})"
     except ssl.SSLError as e:
         smtp_settings.is_verified = False
-        smtp_settings.save(update_fields=['is_verified'])
+        if persist:
+            smtp_settings.save(update_fields=['is_verified'])
         return False, f"SSL/TLS Security Error: {str(e)}. Please check whether Port {smtp_settings.port} expects SSL (465) or TLS (587)."
     except socket.gaierror:
         smtp_settings.is_verified = False
-        smtp_settings.save(update_fields=['is_verified'])
+        if persist:
+            smtp_settings.save(update_fields=['is_verified'])
         return False, f"DNS Lookup Failed: Host '{smtp_settings.host}' could not be resolved. Please verify the SMTP host server name."
+    except smtplib.SMTPSenderRefused:
+        if persist:
+            smtp_settings.is_verified = False
+            smtp_settings.save(update_fields=['is_verified'])
+        return False, "Sender rejected. Use your SMTP account email or a sender approved by your provider."
     except smtplib.SMTPException as e:
         smtp_settings.is_verified = False
-        smtp_settings.save(update_fields=['is_verified'])
+        if persist:
+            smtp_settings.save(update_fields=['is_verified'])
         return False, f"SMTP Error: {str(e)}"
     except Exception as e:
         smtp_settings.is_verified = False
-        smtp_settings.save(update_fields=['is_verified'])
+        if persist:
+            smtp_settings.save(update_fields=['is_verified'])
         return False, f"SMTP Connection Failed: {str(e)}"
 
 
@@ -148,4 +172,5 @@ def send_security_otp_email(smtp_settings, recipient_email, otp_code, action_lab
         to=[recipient_email],
         connection=backend,
     )
-    message.send(fail_silently=False)
+    if message.send(fail_silently=False) != 1:
+        raise smtplib.SMTPException('The server did not accept the verification email.')

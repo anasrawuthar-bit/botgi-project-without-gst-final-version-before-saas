@@ -18,6 +18,8 @@ import 'chat_service.dart';
 import 'jobs_service.dart';
 import 'notification_service.dart';
 import 'tasks_service.dart';
+import 'token_store.dart';
+import 'outbox.dart';
 
 /// Global navigator key attached to MaterialApp so notification taps can navigate
 /// directly to the target screen from anywhere (foreground, background, or cold start).
@@ -38,8 +40,34 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // backgrounded or terminated. If a data-only push ever arrives, show a local alert.
   if (message.notification == null && message.data.isNotEmpty) {
     try {
-      await NotificationService.instance.init();
       final data = PushMessagingService.normalizePayload(message.data);
+      final notifications = NotificationService.instance..background = true;
+      if (Platform.isAndroid && data['type'] == 'task_alarm') {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.reload();
+        await AppConfig.initialize();
+        final store = TokenStore();
+        final auth = AuthService(store);
+        if (!await auth.restoreWorkerSession()) return;
+        final user = auth.currentUser!;
+        if (data['recipient_id'] != user['id'].toString() ||
+            data['workspace_id'] != (user['workspace_id'] ?? 'legacy').toString()) {
+          return;
+        }
+        final queue = Outbox.instance;
+        try {
+          await queue.attach(auth, drain: false);
+          if (!queue.loaded) return;
+          await prefs.reload();
+          if (await store.readToken() != auth.accessToken) return;
+          await notifications.init();
+          await notifications.deliverAlarmPush(data);
+        } finally {
+          queue.detach();
+        }
+        return;
+      }
+      await notifications.init();
       final title = (data['title'] ?? 'Zyndesk').toString();
       final body = (data['body'] ?? '').toString();
       final channelId = PushMessagingService.resolveChannelId(data);
@@ -211,7 +239,16 @@ class PushMessagingService {
   }
 
   /// Detach session callbacks when logging out.
+  Timer? _registrationRetry;
+  int _retrySeconds = 10;
+  int _generation = 0;
+  final _presenting = <String>{};
+
   void detachSession() {
+    _generation++;
+    _registrationRetry?.cancel();
+    _retrySeconds = 10;
+    _presenting.clear();
     _attachedAuthService = null;
     _onForegroundEventRefresh = null;
     _pendingTapPayload = null;
@@ -298,6 +335,9 @@ class PushMessagingService {
   }
 
   Future<void> _persistAndUploadToken(AuthService authService, String token) async {
+    final generation = _generation;
+    if (_attachedAuthService != authService || !authService.isAuthenticated) return;
+    _registrationRetry?.cancel();
     _cachedFcmToken = token;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -305,6 +345,7 @@ class PushMessagingService {
     } catch (_) {}
 
     try {
+      if (generation != _generation || _cachedFcmToken != token) return;
       final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/devices/push-token/');
       final platformName = !kIsWeb && Platform.isIOS ? 'ios' : 'android';
       final deviceLabel = !kIsWeb
@@ -321,11 +362,24 @@ class PushMessagingService {
           'token': token,
           'platform': platformName,
           'device_name': deviceLabel,
+          'handles_alarm_push': !kIsWeb && Platform.isAndroid &&
+              await TokenStore().getKeepSignedIn(),
         }),
       );
+      if (generation != _generation || _cachedFcmToken != token) return;
+      _registrationRetry?.cancel();
+      _retrySeconds = 10;
       _lastSyncStatus = 'Registered on server';
       _lastSyncError = null;
     } catch (e) {
+      if (generation != _generation || _cachedFcmToken != token) return;
+      _registrationRetry?.cancel();
+      _registrationRetry = Timer(Duration(seconds: _retrySeconds), () {
+        if (generation == _generation && token == _cachedFcmToken) {
+          unawaited(_persistAndUploadToken(authService, token));
+        }
+      });
+      _retrySeconds = (_retrySeconds * 2).clamp(10, 300).toInt();
       _lastSyncStatus = 'Server upload failed';
       _lastSyncError = e.toString();
       debugPrint('Backend FCM push-token upload failed: $e');
@@ -344,15 +398,36 @@ class PushMessagingService {
   final chatUpdates = StreamController<int>.broadcast();
 
   Future<void> _handleForegroundMessage(RemoteMessage message) async {
+    if (_attachedAuthService?.isAuthenticated != true) return;
+    final generation = _generation;
     final data = normalizePayload(message.data);
+    final user = _attachedAuthService?.currentUser;
+    if (data['recipient_id'] != null && data['recipient_id'].toString()!=user?['id']?.toString()) return;
+    if (data['workspace_id'] != null && user?.containsKey('workspace_id')==true &&
+        data['workspace_id'].toString()!=(user?['workspace_id']??'legacy').toString()) {
+      return;
+    }
     final eventId = (data['event_id'] ?? '').toString().trim();
     if (eventId.isNotEmpty) {
       if (NotificationService.instance.hasSeenEvent(eventId)) {
         return;
       }
-      NotificationService.instance.markEventSeen(eventId);
+      if (!_presenting.add(eventId)) return;
     }
+    try {
+      await _presentForeground(message, data);
+      if (generation == _generation && eventId.isNotEmpty) {
+        NotificationService.instance.markEventSeen(eventId);
+      }
+    } catch (error) {
+      debugPrint('Foreground notification failed: $error');
+      if (generation == _generation) _onForegroundEventRefresh?.call();
+    } finally {
+      _presenting.remove(eventId);
+    }
+  }
 
+  Future<void> _presentForeground(RemoteMessage message, Map<String, dynamic> data) async {
     final type = (data['type'] ?? '').toString().trim();
 
     // Suppress redundant chat banner/sound if user is currently reading that exact conversation

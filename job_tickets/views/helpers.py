@@ -925,8 +925,14 @@ def summarize_stock_sales(finished_jobs_qs, service_logs=None, direct_entries=No
             total_units -= quantity
             sale_lines_count += 1
 
-            if product_obj and product_obj.id in product_rows:
-                row = product_rows[product_obj.id]
+            if product_obj:
+                row = product_rows.setdefault(product_obj.id, {
+                    'product_id': product_obj.id, 'name': product_obj.name,
+                    'sku': product_obj.sku or '-', 'category': product_obj.category or '-',
+                    'units_sold': 0, 'sale_lines': 0, 'revenue': Decimal('0.00'),
+                    'cogs': Decimal('0.00'), 'profit': Decimal('0.00'),
+                    'average_unit_price': Decimal('0.00'),
+                })
                 row['units_sold'] -= quantity
                 row['revenue'] -= revenue
                 row['cogs'] -= cogs
@@ -1137,7 +1143,8 @@ def get_monthly_summary_context(
     def summarize_closed_bill_receivables(jobs_queryset):
         bills = list(
             InventoryBill.objects
-            .filter(entry_type='sale', job_ticket__in=jobs_queryset)
+            .filter(entry_type='sale', is_reversed=False, reversal_of__isnull=True, job_ticket__in=jobs_queryset)
+            .select_related('job_ticket')
             .annotate(bill_total=Coalesce(Sum('lines__total_amount', output_field=DecimalField()), Decimal('0.00')))
             .order_by('entry_date', 'id')
         )
@@ -1151,6 +1158,12 @@ def get_monthly_summary_context(
         for bill in bills:
             total_amount = _money_or_zero(getattr(bill, 'bill_total', Decimal('0.00')))
             paid_amount = _money_or_zero(payment_totals.get((bill.id, direction), Decimal('0.00')))
+            job = bill.job_ticket
+            if total_amount <= 0:
+                total_amount = _inventory_bill_total(bill)
+            paid_amount = max(paid_amount, _money_or_zero(job.amount_paid))
+            if job.payment_status == 'paid':
+                paid_amount = max(paid_amount, total_amount)
             balance_amount = total_amount - paid_amount
             if balance_amount < Decimal('0.00'):
                 balance_amount = Decimal('0.00')
@@ -1213,10 +1226,11 @@ def get_monthly_summary_context(
         scope_to_workspace(
             InventoryEntry.objects.filter(
                 entry_type='sale',
+                bill__reversal_of__isnull=True,
                 entry_date__gte=period_start_date,
                 entry_date__lt=period_end_date,
                 job_ticket__isnull=True,
-            ),
+            ).exclude(bill__is_reversed=True),
             workspace,
         ).select_related('product', 'bill')
     )
@@ -1224,10 +1238,11 @@ def get_monthly_summary_context(
         scope_to_workspace(
             InventoryEntry.objects.filter(
                 entry_type='sale_return',
+                bill__reversal_of__isnull=True,
                 entry_date__gte=period_start_date,
                 entry_date__lt=period_end_date,
                 job_ticket__isnull=True,
-            ),
+            ).exclude(bill__is_reversed=True),
             workspace,
         ).select_related('product', 'bill')
     )
@@ -1265,9 +1280,10 @@ def get_monthly_summary_context(
         scope_to_workspace(
             InventoryEntry.objects.filter(
                 entry_type='purchase',
+                bill__reversal_of__isnull=True,
                 entry_date__gte=period_start_date,
                 entry_date__lt=period_end_date,
-            ),
+            ).exclude(bill__is_reversed=True),
             workspace,
         )
     )
@@ -1275,9 +1291,10 @@ def get_monthly_summary_context(
         scope_to_workspace(
             InventoryEntry.objects.filter(
                 entry_type='purchase_return',
+                bill__reversal_of__isnull=True,
                 entry_date__gte=period_start_date,
                 entry_date__lt=period_end_date,
-            ),
+            ).exclude(bill__is_reversed=True),
             workspace,
         )
     )
@@ -1304,10 +1321,8 @@ def get_monthly_summary_context(
 
     total_discounts = _sum_job_discounts(monthly_closed_jobs)
     closed_gross_revenue = service_revenue + stock_sales_income + vendor_revenue
-    overall_revenue = _net_amount_after_discount(
-        closed_gross_revenue,
-        total_discounts,
-    )
+    # Returns from prior periods can make current net sales negative.
+    overall_revenue = closed_gross_revenue - total_discounts
     overall_expense = service_expense + stock_sales_cogs + vendor_expense + closed_job_expenses
     overall_profit = overall_revenue - overall_expense
     overall_margin = (overall_profit / overall_revenue * 100) if overall_revenue > 0 else Decimal('0.00')
@@ -2574,27 +2589,7 @@ def get_report_period(request):
             
     # 2. Preset: This Month
     elif preset == 'this_month':
-        start_date = today.replace(day=1)
-        # Calculate the first day of the next month (exclusive end boundary)
-        if today.month == 12:
-            end_date_boundary = today.replace(year=today.year + 1, month=1, day=1)
-        else:
-            end_date_boundary = today.replace(month=today.month + 1, day=1)
-            
-        end_date_for_input = end_date_boundary - timedelta(days=1)
-        
-        start_of_period = timezone.make_aware(datetime(start_date.year, start_date.month, start_date.day))
-        end_of_period = timezone.make_aware(datetime(end_date_boundary.year, end_date_boundary.month, end_date_boundary.day))
-        period_name = f"Monthly: {start_date.strftime('%B %Y')}"
-        
-        return {
-            'start': start_of_period,
-            'end': end_of_period,
-            'name': period_name,
-            'start_date_str': start_date.strftime('%Y-%m-%d'),
-            'end_date_str': end_date_for_input.strftime('%Y-%m-%d'),
-            'preset': 'this_month',
-        }
+        return dict(get_report_period_default(), preset=preset)
 
     # 3. Preset: Previous / Last Month
     elif preset in ('last_month', 'previous_month'):
@@ -2641,24 +2636,8 @@ def get_report_period_default():
     today = timezone.localdate()
     start_date = today.replace(day=1)
     
-    # Calculate the first day of the NEXT month. This is the boundary.
-    if start_date.month == 12:
-        # If December, next month is January of next year
-        end_date_boundary = start_date.replace(year=start_date.year + 1, month=1)
-    else:
-        # Otherwise, just increment the month
-        end_date_boundary = start_date.replace(month=start_date.month + 1)
-        
-    # The end date for the input field is the last day of the current month
-    end_date_for_input = end_date_boundary - timedelta(days=1)
-    
-    # 1. Start of Period (00:00:00)
-    start_of_period = timezone.make_aware(datetime(start_date.year, start_date.month, start_date.day))
-    
-    # 2. End of Period (The start of the next month, 00:00:00)
-    # NOTE: We use end_date_boundary here, which is the correct non-inclusive end for queries
-    end_of_period = timezone.make_aware(datetime(end_date_boundary.year, end_date_boundary.month, end_date_boundary.day))
-    
+    end_date_for_input = today
+    start_of_period, end_of_period = report_date_bounds(start_date, today)
     return {
         'start': start_of_period,
         'end': end_of_period,
@@ -2690,7 +2669,8 @@ def resolve_monthly_summary_period(request):
             start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
             end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
             if end_date < start_date:
-                raise ValueError("End date cannot be before start date")
+                start_date, end_date = end_date, start_date
+                start_date_str, end_date_str = start_date.isoformat(), end_date.isoformat()
         except ValueError:
             start_date = None
             end_date = None
@@ -2698,27 +2678,14 @@ def resolve_monthly_summary_period(request):
             end_date_str = ''
 
     if start_date is None or end_date is None:
-        if preset in ('last_month', 'previous_month'):
-            first_day_this_month = today.replace(day=1)
-            end_date = first_day_this_month - timedelta(days=1)
-            start_date = end_date.replace(day=1)
-        elif preset == 'this_month':
-            start_date = today.replace(day=1)
-            end_date = today
-        else:
-            start_date = today.replace(day=1)
-            if start_date.month == 12:
-                next_month_start = start_date.replace(year=start_date.year + 1, month=1, day=1)
-            else:
-                next_month_start = start_date.replace(month=start_date.month + 1, day=1)
-            end_date = next_month_start - timedelta(days=1)
-            preset = ''
-
-        start_date_str = start_date.strftime('%Y-%m-%d')
-        end_date_str = end_date.strftime('%Y-%m-%d')
-
-    start_of_period = timezone.make_aware(datetime.combine(start_date, datetime.min.time()))
-    end_of_period = timezone.make_aware(datetime.combine(end_date + timedelta(days=1), datetime.min.time()))
+        resolved = get_report_period(request)
+        start_of_period, end_of_period = resolved['start'], resolved['end']
+        start_date_str, end_date_str = resolved['start_date_str'], resolved['end_date_str']
+        preset = resolved['preset']
+    else:
+        start_of_period, end_of_period = report_date_bounds(start_date, end_date)
+        start_date_str, end_date_str = start_date.isoformat(), end_date.isoformat()
+        preset = ''
 
     return {
         'start_of_period': start_of_period,

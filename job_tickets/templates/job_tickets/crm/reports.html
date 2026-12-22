@@ -279,7 +279,7 @@
                 </div>
                 <div class="h2 fw-bold text-warning mb-1">₹{{ outstanding_receivables|floatformat:2 }}</div>
                 <div class="small text-muted" style="font-size: 0.75rem;">
-                    Pending balance on active pipeline deals
+                    Current balance &middot; Active &#8377;{{ active_balance|floatformat:2 }} &middot; Won &#8377;{{ won_balance|floatformat:2 }}
                 </div>
             </div>
         </div>
@@ -295,7 +295,7 @@
                 <span class="text-muted small">Compare how each staff member manages, wins, loses, and actively handles leads</span>
             </div>
             <span class="badge bg-secondary-subtle text-secondary fw-semibold">
-                {{ staff_comparison|length }} Staff Members
+                {{ staff_comparison|length }} rows
             </span>
         </div>
         <div class="table-responsive">
@@ -327,7 +327,7 @@
                                 </div>
                                 <div>
                                     <div class="fw-bold text-dark">{{ row.name }}</div>
-                                    <div class="text-muted" style="font-size: 0.72rem;">@{{ row.username }}</div>
+                                    <div class="text-muted" style="font-size: 0.72rem;">{% if row.username %}@{{ row.username }}{% endif %}</div>
                                 </div>
                             </div>
                         </td>
@@ -370,9 +370,9 @@
                             ₹{{ row.cash_collected|floatformat:0 }}
                         </td>
                         <td class="text-center">
-                            <a href="{% url 'crm_pipeline' %}?staff={{ row.user.id }}" class="btn btn-xs btn-outline-primary py-1 px-2 rounded text-nowrap" title="View Leads for this Staff">
+                            {% if row.user %}<a href="{% url 'crm_pipeline' %}?staff={{ row.user.id }}" class="btn btn-xs btn-outline-primary py-1 px-2 rounded text-nowrap" title="View Leads for this Staff">
                                 <i class="fa-solid fa-filter me-1"></i>View
-                            </a>
+                            </a>{% endif %}
                         </td>
                     </tr>
                     {% empty %}
@@ -430,7 +430,7 @@
                                 <tr>
                                     <td>
                                         <span class="d-inline-block rounded-circle me-1.5" style="width: 10px; height: 10px; background-color: {{ cat.color }};"></span>
-                                        <span class="fw-semibold text-dark">{{ cat.name }}</span>
+                                        <span class="fw-semibold text-dark">{{ cat.name }}</span>{% if cat.department__name %}<small class="d-block text-muted">{{ cat.department__name }}</small>{% endif %}
                                     </td>
                                     <td class="text-center fw-bold">{{ cat.count }}</td>
                                     <td class="text-center text-success fw-bold">{{ cat.won_count }}</td>
@@ -471,7 +471,7 @@
                                 <tr>
                                     <td>
                                         <span class="d-inline-block rounded-circle me-1.5" style="width: 10px; height: 10px; background-color: {{ stg.color }};"></span>
-                                        <span class="fw-semibold text-dark">{{ stg.name }}</span>
+                                        <span class="fw-semibold text-dark">{{ stg.name }}</span>{% if stg.department__name %}<small class="d-block text-muted">{{ stg.department__name }}</small>{% endif %}
                                         {% if stg.is_won %}<span class="badge bg-success-subtle text-success ms-1 small">Won</span>{% endif %}
                                         {% if stg.is_lost %}<span class="badge bg-danger-subtle text-danger ms-1 small">Lost</span>{% endif %}
                                     </td>
@@ -588,7 +588,7 @@
                                 <td class="ps-3 fw-bold text-muted">{{ forloop.counter }}</td>
                                 <td>
                                     <div class="fw-semibold text-dark">{{ row.name }}</div>
-                                    <div class="text-muted" style="font-size: 0.7rem;">@{{ row.username }}</div>
+                                    <div class="text-muted" style="font-size: 0.7rem;">{% if row.username %}@{{ row.username }}{% endif %}</div>
                                 </td>
                                 <td class="text-center">{{ row.created_count }}</td>
                                 <td class="text-center">{{ row.referred_count }}</td>

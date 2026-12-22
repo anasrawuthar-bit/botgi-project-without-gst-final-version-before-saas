@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_config.dart';
 import '../services/auth_service.dart';
+import '../services/notification_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_surface_card.dart';
 
@@ -212,6 +213,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 16),
 
+            FutureBuilder<bool?>(
+              future: NotificationService.instance.exactAlarmAccess(),
+              builder: (context, snapshot) {
+                if (!snapshot.hasData) return const SizedBox.shrink();
+                final exact = snapshot.data!;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: AppSurfaceCard(
+                    child: ListTile(
+                      leading: const Icon(Icons.alarm),
+                      title: const Text('Alarm timing'),
+                      subtitle: Text(exact
+                          ? 'Exact alarms allowed'
+                          : 'Android may delay offline reminders. Tap to allow alarms and reminders.'),
+                      trailing: Icon(exact ? Icons.check_circle_outline : Icons.chevron_right),
+                      onTap: exact ? null : () async {
+                        await NotificationService.instance.requestExactAlarmAccess();
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
             // App Version Card
             _buildAppVersionCard(),
             const SizedBox(height: 16),

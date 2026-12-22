@@ -1,3 +1,6 @@
+import 'outbox.dart';
+import 'work_snapshot.dart';
+import 'notification_service.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -34,6 +37,13 @@ class AuthService extends ChangeNotifier {
 
   void clearSessionExpired() {
     _sessionExpired = false;
+  }
+
+  Future<bool> restoreWorkerSession() async {
+    if(!await _tokenStore.getKeepSignedIn())return false;
+    _accessToken=await _tokenStore.readToken();
+    _currentUser=await _tokenStore.readUser();
+    return isAuthenticated && _currentUser?['id']!=null;
   }
 
   Future<bool> restoreSession() async {
@@ -232,12 +242,15 @@ class AuthService extends ChangeNotifier {
   Future<void> logout({bool expired = false}) async {
     if (_isLoggingOut) return;
     _isLoggingOut = true;
+    Outbox.instance.detach();
+    unawaited(WorkSnapshot.clear(this));
     _sessionExpired = expired;
     final token = _accessToken;
     final fcmToken = await PushMessagingService.instance.getKnownToken();
     _accessToken = null;
     _currentUser = null;
     PushMessagingService.instance.detachSession();
+    await NotificationService.instance.resetSession();
 
     try {
       await _tokenStore.clearToken();

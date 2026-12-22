@@ -219,6 +219,11 @@
                     {% endif %}
 
                     <!-- Upload attachment from technician -->
+                    <form method="post" action="{% url 'task_message_send' task.id %}" class="d-flex gap-2 mb-2">
+                        {% csrf_token %}
+                        <textarea name="body" required class="form-control" rows="2" aria-label="Task note" placeholder="Add a task note"></textarea>
+                        <button type="submit" class="btn btn-outline-primary btn-sm">Save note</button>
+                    </form>
                     <form method="post" action="{% url 'task_message_send' task.id %}" enctype="multipart/form-data" class="d-flex gap-2">
                         {% csrf_token %}
                         <input type="hidden" name="body" value="Uploaded attachment(s) from technician.">

@@ -62,6 +62,65 @@ class TeamChatAndTaskTests(TestCase):
             unique_id="T002"
         )
 
+    def test_offline_create_replay_only_posts_one_card(self):
+        channel = ChatChannel.get_or_create_workspace_group(self.workspace)
+        for _ in range(2):
+            response = self.client.post('/api/mobile/tasks/', json.dumps({
+                'title':'Queued job', 'assign_to_me':True, 'destination_channel_id':channel.pk,
+            }), content_type='application/json', HTTP_X_SYNC_ID='create1',
+                HTTP_X_SYNC_USER=str(self.tech_user.pk),
+                HTTP_AUTHORIZATION='Bearer ' + issue_mobile_jwt(self.tech_user))
+            self.assertTrue(response.json()['ok'])
+        task = Task.objects.get(title='Queued job')
+        self.assertEqual(task.assigned_user, self.tech_user)
+        self.assertEqual(channel.messages.filter(linked_task=task).count(), 1)
+
+    def test_alarm_snapshot_includes_direct_assignments_beyond_first_page(self):
+        Task.objects.bulk_create([
+            Task(workspace=self.workspace, title=str(i), task_code=f'OFF-{i}', assigned_user=self.tech_user)
+            for i in range(201)
+        ])
+        response = self.client.get('/api/mobile/tasks/?mine=1&alarm_sync=1',
+            HTTP_AUTHORIZATION='Bearer ' + issue_mobile_jwt(self.tech_user))
+        self.assertTrue(response.json()['complete'])
+        self.assertEqual(len(response.json()['tasks']), 201)
+
+    def test_offline_status_is_idempotent_and_rejects_stale_changes(self):
+        from .views.sync import revision
+        task = Task.objects.create(workspace=self.workspace, title='Offline task', assigned_to=self.tech_profile)
+        headers = dict(HTTP_X_SYNC_ID='status1', HTTP_X_SYNC_USER=str(self.tech_user.pk),
+                       HTTP_X_TASK_REVISION=revision(task),
+                       HTTP_AUTHORIZATION='Bearer ' + issue_mobile_jwt(self.tech_user))
+        url = f'/api/mobile/tasks/{task.pk}/status/'
+        post = lambda: self.client.post(url, json.dumps({'status':'done'}), content_type='application/json', **headers)
+        self.assertEqual(post().status_code, 200)
+        self.assertTrue(post().json()['replayed'])
+        headers['HTTP_X_SYNC_ID'] = 'status2'
+        self.assertEqual(post().status_code, 409)
+        headers['HTTP_X_SYNC_WORKSPACE'] = '999999'
+        self.assertEqual(post().status_code, 403)
+        headers['HTTP_X_SYNC_USER'] = str(self.tech_user2.pk)
+        self.assertEqual(post().status_code, 401)
+
+    def test_offline_attachment_and_checklist_replay(self):
+        from tempfile import TemporaryDirectory
+        task = Task.objects.create(workspace=self.workspace, title='Queued', assigned_to=self.tech_profile)
+        headers = dict(HTTP_X_SYNC_ID='file1', HTTP_X_SYNC_USER=str(self.tech_user.pk),
+                       HTTP_AUTHORIZATION='Bearer ' + issue_mobile_jwt(self.tech_user))
+        with TemporaryDirectory() as root, self.settings(MEDIA_ROOT=root):
+            for _ in range(2):
+                response = self.client.post(f'/api/mobile/tasks/{task.pk}/attachments/',
+                    {'file': SimpleUploadedFile('test.txt', b'upload')}, **headers)
+                self.assertEqual(response.status_code, 200)
+            self.assertEqual(task.attachments.count(), 1)
+        self.client.force_login(self.staff_user)
+        for _ in range(2):
+            response = self.client.post(f'/api/work/task/{task.pk}/', json.dumps({'label':'Inspect'}),
+                content_type='application/json', HTTP_X_SYNC_ID='check1', HTTP_X_SYNC_USER=str(self.staff_user.pk))
+            self.assertEqual(response.status_code, 200)
+        task.refresh_from_db()
+        self.assertEqual(len(task.checklist), 1)
+
     def test_group_channel_and_member_creation(self):
         """Verify workspace team group chat auto-initialization and memberships."""
         channel = ChatChannel.get_or_create_workspace_group(self.workspace)
@@ -442,12 +501,15 @@ class TeamChatAndTaskTests(TestCase):
             alarm_time=future_time,
         )
 
-        # Tech claims the task
         self.client.force_login(self.tech_user)
+        self.assertEqual(self.client.get('/api/tasks/due-alarms/').json()['alarms'], [])
         claim_res = self.client.post(f'/api/tasks/claim/{task.id}/')
         self.assertEqual(claim_res.status_code, 200)
         self.assertTrue(claim_res.json()['ok'])
 
+        alarms = self.client.get('/api/tasks/due-alarms/').json()['alarms']
+        self.assertEqual([alarm['id'] for alarm in alarms], [task.id])
+        self.assertFalse(alarms[0]['is_due'])
         # Polling active_alarms must NOT return the future alarm
         unread_res = self.client.get('/api/chat/unread-count/')
         active_alarms = unread_res.json().get('active_alarms', [])

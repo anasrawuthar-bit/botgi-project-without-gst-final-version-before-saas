@@ -49,33 +49,30 @@ def _compute_user_badge_count(user, workspace_id=None):
     try:
         from job_tickets.models import ChannelMember, ChatChannel, Task
 
-        unread = 0
-        if workspace_id:
-            group_ch = ChatChannel.objects.filter(
-                channel_type=ChatChannel.CHANNEL_TYPE_GROUP,
-                workspace_id=workspace_id,
-            ).first()
-            if group_ch:
-                mem = ChannelMember.objects.filter(channel=group_ch, user=user).first()
-                last_id = mem.last_read_message_id if mem else 0
-                unread += group_ch.messages.filter(id__gt=last_id).exclude(sender=user).count()
-
-        dm_channels = ChatChannel.objects.filter(
-            channel_type=ChatChannel.CHANNEL_TYPE_DIRECT,
-            members__user=user,
+        from django.db.models import OuterRef, Subquery, Value
+        from django.db.models.functions import Coalesce
+        from job_tickets.models import ChatMessage
+        channels = ChatChannel.objects.filter(workspace_id=workspace_id).filter(
+            Q(channel_type=ChatChannel.CHANNEL_TYPE_GROUP)
+            | Q(channel_type=ChatChannel.CHANNEL_TYPE_DIRECT, members__user=user)
         )
-        for dm in dm_channels:
-            mem = ChannelMember.objects.filter(channel=dm, user=user).first()
-            last_id = mem.last_read_message_id if mem else 0
-            unread += dm.messages.filter(id__gt=last_id).exclude(sender=user).count()
+        marker = ChannelMember.objects.filter(
+            channel_id=OuterRef('channel_id'), user=user
+        ).values('last_read_message_id')[:1]
+        unread = ChatMessage.objects.filter(
+            channel__in=channels, is_deleted_for_everyone=False,
+            id__gt=Coalesce(Subquery(marker), Value(0)),
+        ).exclude(sender=user).exclude(deleted_for_users=user).count()
 
         active_tasks = Task.objects.filter(
             Q(assigned_user=user) | Q(assigned_to__user=user),
+            workspace_id=workspace_id,
             status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
         ).count()
-        return max(1, unread + active_tasks)
+        return unread + active_tasks
     except Exception:
-        return 1
+        logger.exception("Could not calculate notification badge")
+        return 0
 
 
 def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priority, collapse_key, workspace_id):
@@ -89,11 +86,10 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
 
         tokens_qs = (
             MobileDeviceToken.objects
-            .filter(user_id__in=user_ids, is_active=True)
+            .filter(user_id__in=user_ids, is_active=True, user__is_active=True)
             .select_related('user')
         )
-        if workspace_id:
-            tokens_qs = tokens_qs.filter(workspace_id=workspace_id)
+        tokens_qs = tokens_qs.filter(workspace_id=workspace_id)
         token_rows = list(tokens_qs)
         if not token_rows:
             return
@@ -103,6 +99,7 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
         str_data['body'] = body
         str_data['channel_id_android'] = channel_id
 
+        accepted = 0
         invalid_tokens = []
 
         # Group or send individually with per-user badge count
@@ -113,6 +110,8 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
             badge_count = badge_cache[row.user_id]
 
             msg_data = dict(str_data)
+            msg_data['recipient_id'] = str(row.user_id)
+            msg_data['workspace_id'] = str(row.workspace_id or 'legacy')
             msg_data['badge_count'] = str(badge_count)
 
             android_notif = messaging.AndroidNotification(
@@ -126,11 +125,14 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
                 tag=collapse_key,
             )
 
+            # Updated Android clients reconcile an alarm with their offline schedule.
+            local_alarm = (row.platform == 'android' and row.handles_alarm_push
+                           and msg_data.get('type') == 'task_alarm')
             android_cfg = messaging.AndroidConfig(
                 priority='high' if high_priority else 'normal',
                 collapse_key=collapse_key,
-                notification=android_notif,
-                ttl=3600,
+                notification=None if local_alarm else android_notif,
+                ttl=300 if local_alarm else 3600,
             )
 
             apns_cfg = messaging.APNSConfig(
@@ -145,7 +147,7 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
 
             message = messaging.Message(
                 token=row.token,
-                notification=messaging.Notification(title=title, body=body),
+                notification=None if local_alarm else messaging.Notification(title=title, body=body),
                 data=msg_data,
                 android=android_cfg,
                 apns=apns_cfg,
@@ -153,6 +155,7 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
 
             try:
                 messaging.send(message, app=app)
+                accepted += 1
             except messaging.UnregisteredError:
                 invalid_tokens.append(row.token)
             except Exception as send_err:
@@ -164,6 +167,7 @@ def _send_fcm_worker(user_ids, title, body, data, channel_id, sound, high_priori
 
         if invalid_tokens:
             MobileDeviceToken.objects.filter(token__in=invalid_tokens).update(is_active=False)
+        return accepted
     except Exception as exc:
         logger.exception("Unexpected error in FCM dispatch worker: %s", exc)
 
@@ -179,6 +183,7 @@ def send_push_to_users(
     high_priority=True,
     collapse_key=None,
     workspace_id=None,
+    alarm_claim=None,
 ):
     """Queue an asynchronous FCM push notification to the given Django User IDs."""
     clean_ids = [int(uid) for uid in set(user_ids or []) if uid]
@@ -186,9 +191,18 @@ def send_push_to_users(
         return
 
     def deliver():
+        delivered = web_count = 0
         try:
-            _send_fcm_worker(clean_ids, title, body, data, channel_id, sound, high_priority, collapse_key, workspace_id)
+            delivered = _send_fcm_worker(clean_ids, title, body, data, channel_id, sound, high_priority, collapse_key, workspace_id)
+            from .browser_delivery import send_browser_push
+            web_count = send_browser_push(clean_ids, workspace_id, data or {})
+        except Exception:
+            logger.exception('Push dispatch failed')
         finally:
+            if alarm_claim and not delivered and not web_count:
+                from job_tickets.models import Task
+                task_id, stamp = alarm_claim
+                Task.objects.filter(pk=task_id, alarm_push_sent_at=stamp).update(alarm_push_sent_at=None)
             connections.close_all()
 
     transaction.on_commit(lambda: threading.Thread(target=deliver, daemon=True).start(), robust=True)
@@ -216,7 +230,10 @@ def dispatch_chat_message_push(chat_msg):
             # Workspace group chat: notify all active users with tokens in this workspace except sender
             tok_qs = MobileDeviceToken.objects.filter(is_active=True).exclude(user=sender)
             tok_qs = tok_qs.filter(workspace_id=channel.workspace_id)
-            recipient_ids = list(tok_qs.values_list('user_id', flat=True).distinct())
+            from job_tickets.models import WebPushSubscription
+            browser_ids = WebPushSubscription.objects.filter(workspace_id=channel.workspace_id).values_list('user_id',flat=True)
+            recipient_ids = list(set(tok_qs.values_list('user_id', flat=True)).union(browser_ids))
+            recipient_ids = [uid for uid in recipient_ids if uid != sender.pk]
             title = f"{sender.get_full_name() or sender.username} • {channel.name}"
 
         if not recipient_ids:
@@ -287,7 +304,9 @@ def dispatch_task_push(task, *, event_type='task_assigned', actor=None):
         elif task.is_open_to_all:
             tok_qs = MobileDeviceToken.objects.filter(is_active=True)
             tok_qs = tok_qs.filter(workspace_id=task.workspace_id)
-            recipient_ids = list(tok_qs.values_list('user_id', flat=True).distinct())
+            from job_tickets.models import WebPushSubscription
+            browser_ids = WebPushSubscription.objects.filter(workspace_id=task.workspace_id).values_list('user_id',flat=True)
+            recipient_ids = list(set(tok_qs.values_list('user_id', flat=True)).union(browser_ids))
 
         if actor and actor.id in recipient_ids and len(recipient_ids) > 1:
             recipient_ids = [uid for uid in recipient_ids if uid != actor.id]
@@ -301,11 +320,11 @@ def dispatch_task_push(task, *, event_type='task_assigned', actor=None):
 
         now = timezone.now()
         trigger_dt = task.alarm_time or task.due_date
-        is_future_alarm = bool(task.has_alarm and trigger_dt and trigger_dt > now + timezone.timedelta(seconds=5))
+        is_future_alarm = bool(task.has_alarm and trigger_dt and trigger_dt > now)
         is_unclaimed_pool = bool(task.is_open_to_all and not task.assigned_user_id and not task.assigned_to_id)
 
         # Only ring alarm immediately for an assigned task whose alarm time is ALREADY due (never for Open Pool or future alarms)
-        if task.has_alarm and not is_future_alarm and not is_unclaimed_pool and task.alarm_time is not None:
+        if task.has_alarm and not is_future_alarm and not is_unclaimed_pool and trigger_dt is not None and task.status in ('open', 'in_progress'):
             channel_id = 'task_alarms_v2'
             sound = 'task_alarm'
             title = f"🔔 [TASK ALARM] {task.title}"
@@ -329,11 +348,20 @@ def dispatch_task_push(task, *, event_type='task_assigned', actor=None):
         else:
             body = f"Priority: {task.get_priority_display()} • Tap to open directive."
 
+        alarm_claim = None
         if push_type == 'task_alarm':
             from job_tickets.models import Task
-            Task.objects.filter(id=task.id, alarm_push_sent_at__isnull=True).update(
-                alarm_push_sent_at=timezone.now()
-            )
+            stamp = timezone.now()
+            claimed = Task.objects.filter(
+                pk=task.pk, workspace_id=task.workspace_id, has_alarm=True,
+                assigned_user_id=task.assigned_user_id, assigned_to_id=task.assigned_to_id,
+                alarm_time=task.alarm_time, due_date=task.due_date,
+                status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
+                alarm_push_sent_at__isnull=True,
+            ).update(alarm_push_sent_at=stamp)
+            if not claimed:
+                return
+            alarm_claim = (task.pk, stamp)
 
         send_push_to_users(
             recipient_ids,
@@ -342,11 +370,13 @@ def dispatch_task_push(task, *, event_type='task_assigned', actor=None):
             channel_id=channel_id,
             sound=sound,
             high_priority=True,
+            alarm_claim=alarm_claim,
             collapse_key=f'task_{task.id}',
             workspace_id=task.workspace_id,
             data={
                 'type': push_type,
-                'event_id': f'task_{task.id}_{event_type}',
+                'event_id': (f'task_{task.id}_alarm_{trigger_dt.isoformat()}' if push_type == 'task_alarm'
+                             else f'task_{task.id}_{event_type}'),
                 'task_id': str(task.id),
                 'task_code': task.task_code or f'TSK-{task.id}',
                 'has_alarm': 'true' if task.has_alarm else 'false',

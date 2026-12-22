@@ -27,7 +27,9 @@ class ProductRecord {
 
   factory ProductRecord.fromJson(Map<String, dynamic> json) {
     return ProductRecord(
-      id: (json['id'] is int) ? json['id'] as int : int.tryParse('${json['id']}') ?? 0,
+      id: (json['id'] is int)
+          ? json['id'] as int
+          : int.tryParse('${json['id']}') ?? 0,
       name: (json['name'] ?? '').toString(),
       sku: (json['sku'] ?? '').toString(),
       category: (json['category'] ?? '').toString(),
@@ -69,7 +71,9 @@ class ClientRecord {
 
   factory ClientRecord.fromJson(Map<String, dynamic> json) {
     return ClientRecord(
-      id: (json['id'] is int) ? json['id'] as int : int.tryParse('${json['id']}') ?? 0,
+      id: (json['id'] is int)
+          ? json['id'] as int
+          : int.tryParse('${json['id']}') ?? 0,
       name: (json['name'] ?? '').toString(),
       phone: (json['phone'] ?? '').toString(),
       email: (json['email'] ?? '').toString(),
@@ -115,7 +119,9 @@ class PendingApprovalItem {
 
   factory PendingApprovalItem.fromJson(Map<String, dynamic> json) {
     return PendingApprovalItem(
-      id: (json['id'] is int) ? json['id'] as int : int.tryParse('${json['id']}') ?? 0,
+      id: (json['id'] is int)
+          ? json['id'] as int
+          : int.tryParse('${json['id']}') ?? 0,
       jobCode: (json['job_code'] ?? '').toString(),
       jobStatus: (json['job_status'] ?? '').toString(),
       customerName: (json['customer_name'] ?? '').toString(),
@@ -187,6 +193,7 @@ class TopProductSummary {
 
 class ReportsSummary {
   ReportsSummary({
+    this.crm,
     required this.startDate,
     required this.endDate,
     required this.preset,
@@ -234,12 +241,15 @@ class ReportsSummary {
   final String vendorProfit;
   final List<TopProductSummary> topProducts;
 
+  final Map<String, dynamic>? crm;
+
   factory ReportsSummary.fromJson(Map<String, dynamic> json) {
     final period = json['period'] as Map<String, dynamic>? ?? {};
     final summary = json['summary'] as Map<String, dynamic>? ?? {};
     final topProductsRaw = json['top_products'];
 
     return ReportsSummary(
+      crm: json['crm'] as Map<String, dynamic>?,
       startDate: (period['start_date'] ?? '').toString(),
       endDate: (period['end_date'] ?? '').toString(),
       preset: (period['preset'] ?? '').toString(),
@@ -256,9 +266,21 @@ class ReportsSummary {
           ? summary['vendor_jobs'] as int
           : int.tryParse('${summary['vendor_jobs']}') ?? 0,
       overallRevenue: (summary['overall_revenue'] ?? '0.00').toString(),
-      overallExpense: (summary['overall_expense'] ?? '0.00').toString(),
-      overallProfit: (summary['overall_profit'] ?? '0.00').toString(),
-      overallMargin: (summary['overall_margin'] ?? '0.00').toString(),
+      overallExpense:
+          (summary['period_total_expenses'] ??
+                  summary['overall_expense'] ??
+                  '0.00')
+              .toString(),
+      overallProfit:
+          (summary['period_net_profit'] ?? summary['overall_profit'] ?? '0.00')
+              .toString(),
+      overallMargin:
+          (double.tryParse(
+                    (summary['net_profit_margin'] ?? summary['overall_margin'])
+                        .toString(),
+                  ) ??
+                  0)
+              .toStringAsFixed(1),
       serviceRevenue: (summary['service_revenue'] ?? '0.00').toString(),
       serviceProfit: (summary['service_profit'] ?? '0.00').toString(),
       stockSalesIncome: (summary['stock_sales_income'] ?? '0.00').toString(),

@@ -1,3 +1,5 @@
+import '../services/outbox.dart';
+import 'package:file_picker/file_picker.dart';
 import 'dart:async';
 import '../widgets/work_tools.dart';
 import 'dart:io';
@@ -40,16 +42,27 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   StreamSubscription<Map<String, dynamic>>? _chatSubscription;
   bool _isUpdatingStatus = false;
   bool _isClaiming = false;
+  StreamSubscription<String>? _syncSubscription;
 
   @override
   void initState() {
     super.initState();
     _loadTask();
     _subscribeToChat();
+    _syncSubscription = Outbox.instance.delivered.stream.listen((path) async {
+      if (!mounted || !path.startsWith('tasks/${widget.taskId}/')) return;
+      try {
+        final latest = await widget.tasksService.fetchTaskDetail(widget.taskId);
+        if (mounted) setState(() => _task = latest);
+      } catch (_) {
+        // Keep the last confirmed task until the next refresh.
+      }
+    });
   }
 
   @override
   void dispose() {
+    _syncSubscription?.cancel();
     _chatSubscription?.cancel();
     super.dispose();
   }
@@ -144,8 +157,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       _isUpdatingStatus = true;
     });
     try {
-      await widget.tasksService.updateTaskStatus(widget.taskId, status);
+      final synced = await widget.tasksService.updateTaskStatus(widget.taskId, status, _task?.revision);
+      if (status == 'done' || status == 'cancelled') {
+        await NotificationService.instance.turnOffAlarm(widget.taskId);
+      }
       if (!mounted) return;
+      if (!synced) {
+        AppSnackbar.showInfo(context,'Status saved on device. Check pending changes for delivery.');
+        return;
+      }
       setState(() {
         if (_task != null) {
           _task = _task!.copyWith(
@@ -159,6 +179,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         context,
         'Status updated to ${_statusLabel(status)}',
       );
+      await _loadTask();
     } catch (e) {
       if (!mounted) return;
       AppSnackbar.showError(context, e);
@@ -203,6 +224,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       appBar: AppBar(
         title: const Text('Task & Directives', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: [
+          if (_task!=null && widget.tasksService.authService.currentUser?['is_staff']==true)
+            IconButton(icon:const Icon(Icons.edit_outlined),tooltip:'Edit task',
+              onPressed:()=>_editTask(_task!)),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: () {
@@ -243,6 +267,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             const SizedBox(height: 12),
                           ],
                           _buildDirectivesCard(_task!),
+                          ExpansionTile(title:Text('Task notes (${_task!.messages.length})'),
+                            children:[for(final note in _task!.messages)
+                              ListTile(title:Text(note.body),subtitle:Text(note.sender))]),
+                          OutlinedButton.icon(onPressed:()=>_editTask(_task!,comment:true),
+                            icon:const Icon(Icons.note_add_outlined),label:const Text('Add task note')),
+                          OutlinedButton.icon(onPressed: _attachFile,
+                            icon: const Icon(Icons.attach_file),label: const Text('Attach file')),
                           if (_task!.attachments.isNotEmpty) ...[
                             const SizedBox(height: 12),
                             _buildAttachmentsCard(_task!),
@@ -686,15 +717,85 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     );
   }
 
+  Future<void> _editTask(TaskModel task, {bool comment=false}) async {
+    var title = task.title;
+    var description = comment ? '' : task.description;
+    var priority = task.priority;
+    final payload = await showDialog<Map<String,dynamic>>(
+      context:context,
+      builder:(dialog)=>AlertDialog(
+        title:Text(comment?'Add task note':'Edit task'),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          if (!comment) TextFormField(initialValue:title,maxLength:200,
+            decoration:const InputDecoration(labelText:'Title'),onChanged:(value)=>title=value.trim()),
+          TextFormField(initialValue:description,minLines:2,maxLines:5,
+            decoration:InputDecoration(labelText:comment?'Note':'Description'),
+            onChanged:(value)=>description=value.trim()),
+          if(!comment) DropdownButtonFormField<String>(
+            initialValue:priority,decoration:const InputDecoration(labelText:'Priority'),
+            items:[for(final p in ['low','medium','high','urgent'])
+              DropdownMenuItem(value:p,child:Text(p.toUpperCase()))],
+            onChanged:(p)=>priority=p??priority),
+        ])),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Cancel')),
+          FilledButton(onPressed:(){
+            if(comment?description.isEmpty:title.isEmpty)return;
+            Navigator.pop(dialog,<String,dynamic>{
+              if(comment) 'body':description,
+              if(!comment)...{'title':title,'description':description,'priority':priority},
+            });
+          },child:const Text('Save')),
+        ],
+      ),
+    );
+    if(!mounted || payload==null)return;
+    try {
+      final result=await Outbox.instance.submit(widget.tasksService.authService,
+        'tasks/${task.id}/${comment?"message/":""}',payload,
+        'Task #${task.id} · ${comment?"note":"edit"}',
+        task:task.id, revision:comment?null:task.revision);
+      if(mounted && result==null) AppSnackbar.showInfo(context,'Saved on device. Check pending changes.');
+    } catch(e) {
+      if(mounted) AppSnackbar.showError(context,e);
+    }
+  }
+
+  Future<void> _attachFile() async {
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      final path = files.firstOrNull?.path;
+      if (!mounted || path == null) return;
+      final id = widget.taskId;
+      final sent = await Outbox.instance.submit(widget.tasksService.authService,
+        'tasks/$id/attachments/', {}, 'Task #$id · attachment',
+        task:id, filePath:path, fileField:'file');
+      if (!mounted) return;
+      if (sent == null) {
+        AppSnackbar.showInfo(context,'Saved on device. Check pending uploads.');
+      } else {
+        await _loadTask();
+      }
+    } catch(e) {
+      if(mounted) AppSnackbar.showError(context,e);
+    }
+  }
+
+  Future<TaskModel?> _saveAlarm(TaskModel task, String time) async {
+    final result = await Outbox.instance.submit(widget.tasksService.authService,
+      'tasks/${task.id}/', {'has_alarm':time.isNotEmpty,'alarm_time':time},
+      'Task #${task.id} · alarm', task:task.id,revision:task.revision);
+    if (result?['task'] != null) return TaskModel.fromJson(result!['task']);
+    if(mounted) AppSnackbar.showInfo(context,'Alarm change pending. Check sync status.');
+    return null;
+  }
+
   Future<void> _turnOffAlarm(TaskModel task) async {
     try {
-      final updated = await widget.tasksService.updateTask(
-        taskId: task.id,
-        hasAlarm: false,
-        alarmTime: '',
-      );
+      final updated = await _saveAlarm(task,'');
       await NotificationService.instance.turnOffAlarm(task.id);
       if (mounted) {
+        if (updated == null) return;
         setState(() => _task = updated);
         AppSnackbar.showSuccess(context, 'Alarm turned off.');
       }
@@ -731,21 +832,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
     try {
-      final updated = await widget.tasksService.updateTask(
-        taskId: task.id,
-        hasAlarm: true,
-        alarmTime: formatted,
-      );
+      final updated = await _saveAlarm(task,dt.toUtc().toIso8601String());
       await NotificationService.instance.turnOffAlarm(task.id);
       if (dt.isAfter(DateTime.now())) {
         await NotificationService.instance.scheduleAlarmNotification(
-          taskId: updated.id,
-          title: updated.title,
+          taskId: task.id,
+          title: task.title,
           scheduledTime: dt,
-          description: updated.description,
+          description: task.description,
         );
       }
       if (mounted) {
+        if (updated == null) return;
         setState(() => _task = updated);
         AppSnackbar.showSuccess(context, 'Alarm updated to $formatted');
       }

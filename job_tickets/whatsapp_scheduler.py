@@ -21,7 +21,9 @@ def _scheduler_loop():
     while True:
         try:
             close_old_connections()
-            call_command('send_daily_whatsapp_report')
+            from django.conf import settings
+            if getattr(settings, 'WHATSAPP_BRIDGE_AUTO_START', True):
+                call_command('send_daily_whatsapp_report')
         except Exception as exc:
             logger.warning("[whatsapp_scheduler] Error in scheduled daily report runner: %s", exc)
 

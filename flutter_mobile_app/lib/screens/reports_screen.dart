@@ -48,10 +48,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             }
 
             if (snapshot.hasError) {
-              return AppErrorView(
-                error: snapshot.error,
-                onRetry: _reload,
-              );
+              return AppErrorView(error: snapshot.error, onRetry: _reload);
             }
 
             final reports = snapshot.data;
@@ -102,7 +99,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: _MetricCard(
-                          title: 'Profit',
+                          title: 'Net Profit',
                           value: 'Rs ${reports.overallProfit}',
                         ),
                       ),
@@ -127,6 +124,47 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  if (reports.crm case final crm?) ...[
+                    AppSurfaceCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'CRM',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          _RowValue(
+                            label: 'New inquiries',
+                            value: '${crm["new_inquiries_count"]}',
+                          ),
+                          _RowValue(
+                            label: 'Won / Lost',
+                            value:
+                                '${crm["won_leads_count"]} / ${crm["lost_leads_count"]}',
+                          ),
+                          _RowValue(
+                            label: 'Collected',
+                            value: 'Rs ${crm["total_cash_collected"]}',
+                          ),
+                          const Divider(),
+                          _RowValue(
+                            label: 'Current outstanding',
+                            value: 'Rs ${crm["outstanding_receivables"]}',
+                          ),
+                          _RowValue(
+                            label: 'Active deals',
+                            value: 'Rs ${crm["active_balance"]}',
+                          ),
+                          _RowValue(
+                            label: 'Won deals',
+                            value: 'Rs ${crm["won_balance"]}',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   AppSurfaceCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -136,6 +174,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 8),
+                        _RowValue(
+                          label: 'Total expenses',
+                          value: 'Rs ${reports.overallExpense}',
+                        ),
                         _RowValue(
                           label: 'Service Revenue',
                           value: 'Rs ${reports.serviceRevenue}',
@@ -184,7 +226,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             (product) => Padding(
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
                                   Expanded(
                                     child: Text(
@@ -228,9 +271,9 @@ class _MetricCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             value,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
           ),
         ],
       ),
@@ -251,8 +294,14 @@ class _RowValue extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Expanded(child: Text(label)),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         ],
       ),
     );

@@ -1,6 +1,7 @@
 class TaskModel {
   TaskModel({
     required this.id,
+    this.revision = '',
     required this.title,
     required this.description,
     required this.priority,
@@ -34,6 +35,7 @@ class TaskModel {
   });
 
   final int id;
+  final String revision;
   final String title;
   final String description;
   final String priority;
@@ -65,7 +67,7 @@ class TaskModel {
       final dt = DateTime.tryParse(alarmTime.replaceFirst(' ', 'T'));
       if (dt != null) return dt.toLocal();
     }
-    return null;
+    return DateTime.tryParse(dueDateIso)?.toLocal();
   }
   final bool canAccept;
   final String taskCode;
@@ -79,6 +81,7 @@ class TaskModel {
 
   factory TaskModel.fromJson(Map<String, dynamic> json) {
     return TaskModel(
+      revision: json['revision'] ?? '',
       id: (json['id'] is int) ? json['id'] as int : int.tryParse('${json['id']}') ?? 0,
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
@@ -161,6 +164,9 @@ class TaskModel {
   }) {
     return TaskModel(
       id: id ?? this.id,
+      revision: revision,
+      dueDateIso: dueDateIso,
+      alarmTimeIso: alarmTime ?? alarmTimeIso,
       title: title ?? this.title,
       description: description ?? this.description,
       priority: priority ?? this.priority,

@@ -14,6 +14,8 @@ from .helpers import (
     _normalize_checklist_answer,
     _staff_access_required,
 )
+from .sync import replay_safe
+from job_tickets.workspaces import collaboration_workspace
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.template.loader import render_to_string
 from django.http import JsonResponse
@@ -3286,8 +3288,7 @@ def task_dashboard(request):
 
     workspace = getattr(request, 'current_workspace', None)
     qs = Task.objects.all()
-    if workspace:
-        qs = qs.filter(workspace=workspace)
+    qs = qs.filter(workspace=workspace)
 
     # Search query
     q = (request.GET.get('q') or '').strip()
@@ -3402,6 +3403,7 @@ def task_dashboard(request):
 
 @login_required
 @require_POST
+@replay_safe
 def task_create(request):
     """Create a new standalone task."""
     denied = _staff_access_required(request, "task_management")
@@ -3449,9 +3451,13 @@ def task_create(request):
             )
             broadcast_task_message(task, init_msg)
         broadcast_task_created(task)
+        if request.headers.get('X-Sync-Id'):
+            return JsonResponse({'ok':True, 'task_id':task.pk})
         messages.success(request, f"Task '{task.title}' created successfully.")
         return redirect('task_detail', task_id=task.id)
 
+    if request.headers.get('X-Sync-Id'):
+        return JsonResponse({'error':form.errors.as_text()}, status=400)
     for field, errs in form.errors.items():
         messages.error(request, f"{field}: {', '.join(errs)}")
     return redirect('task_dashboard')
@@ -3466,8 +3472,7 @@ def task_detail(request, task_id):
 
     workspace = getattr(request, 'current_workspace', None)
     qs = Task.objects.select_related('assigned_to__user', 'created_by', 'job_reference', 'workspace')
-    if workspace:
-        qs = qs.filter(workspace=workspace)
+    qs = qs.filter(workspace=workspace)
     task = get_object_or_404(qs, id=task_id)
 
     attachments = task.attachments.all()
@@ -3487,15 +3492,13 @@ def task_detail(request, task_id):
 
 @login_required
 @require_POST
+@replay_safe
 def task_message_send(request, task_id):
     """Send a message and optional attachments on a task thread."""
-    workspace = getattr(request, 'current_workspace', None)
-    qs = Task.objects.all()
-    if workspace:
-        qs = qs.filter(workspace=workspace)
-    task = get_object_or_404(qs, id=task_id)
+    workspace = collaboration_workspace(request.user, getattr(request, 'current_workspace', None))
+    task = get_object_or_404(Task, workspace=workspace, id=task_id)
 
-    is_tech = hasattr(request.user, 'technician_profile') and task.assigned_to == request.user.technician_profile
+    is_tech = task.get_assigned_user() == request.user
     if request.user.is_staff:
         denied = _staff_access_required(request, "task_management")
         if denied:
@@ -3545,15 +3548,13 @@ def task_message_send(request, task_id):
 
 @login_required
 @require_POST
+@replay_safe
 def task_update_status(request, task_id):
     """Update task status, priority, or assignee."""
-    workspace = getattr(request, 'current_workspace', None)
-    qs = Task.objects.all()
-    if workspace:
-        qs = qs.filter(workspace=workspace)
-    task = get_object_or_404(qs, id=task_id)
+    workspace = collaboration_workspace(request.user, getattr(request, 'current_workspace', None))
+    task = get_object_or_404(Task, workspace=workspace, id=task_id)
 
-    is_tech = hasattr(request.user, 'technician_profile') and task.assigned_to == request.user.technician_profile
+    is_tech = task.get_assigned_user() == request.user
     if request.user.is_staff:
         denied = _staff_access_required(request, "task_management")
         if denied:
@@ -3588,14 +3589,16 @@ def task_update_status(request, task_id):
             is_open = assignment_type == 'open' or request.POST.get('is_open_to_all') in ['true', '1', 'on', True]
             if is_open:
                 task.is_open_to_all = True
-                task.assigned_to = None
-                task.save(update_fields=['assigned_to', 'is_open_to_all', 'updated_at'])
+                task.assigned_to = task.assigned_user = task.claimed_at = None
+                task.save(update_fields=['assigned_to', 'assigned_user', 'claimed_at', 'is_open_to_all', 'updated_at'])
                 broadcast_task_status(task, task.status, task.status, request.user)
             elif 'assigned_to' in request.POST or assignment_type == 'specific':
                 tech_id = request.POST.get('assigned_to')
-                task.assigned_to_id = tech_id if tech_id else None
-                task.is_open_to_all = False
-                task.save(update_fields=['assigned_to', 'is_open_to_all', 'updated_at'])
+                task.assigned_to = get_object_or_404(TechnicianProfile, workspace=workspace, pk=tech_id, user__is_active=True) if tech_id else None
+                task.assigned_user = task.assigned_to.user if task.assigned_to else None
+                task.claimed_at = None
+                task.is_open_to_all = not task.assigned_to
+                task.save(update_fields=['assigned_to', 'assigned_user', 'claimed_at', 'is_open_to_all', 'updated_at'])
                 broadcast_task_status(task, task.status, task.status, request.user)
                 if task.assigned_to_id:
                     broadcast_task_created(task)
@@ -3624,8 +3627,7 @@ def task_delete(request, task_id):
 
     workspace = getattr(request, 'current_workspace', None)
     qs = Task.objects.all()
-    if workspace:
-        qs = qs.filter(workspace=workspace)
+    qs = qs.filter(workspace=workspace)
     task = get_object_or_404(qs, id=task_id)
     workspace_id = task.workspace_id
     title = task.title

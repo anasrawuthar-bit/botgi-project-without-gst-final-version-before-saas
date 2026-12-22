@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+from .sync import replay_safe, revision
 from django.core.files.base import ContentFile
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
@@ -24,7 +25,11 @@ from job_tickets.models import (
     TechnicianProfile,
     CompanyWorkspace,
 )
-from job_tickets.workspaces import get_current_workspace
+from job_tickets.workspaces import get_current_workspace, collaboration_workspace, collaboration_users
+
+
+def _workspace(request):
+    return collaboration_workspace(request.user, get_current_workspace(request))
 
 
 def _chat_thumb_name(media_name):
@@ -70,6 +75,8 @@ def _ensure_chat_photo_thumbnail(media_file):
 
 def _has_channel_access(channel, user):
     """Check if user has permission to read/write in this channel."""
+    if not user.is_superuser and collaboration_workspace(user, channel.workspace) != channel.workspace:
+        return False
     if not channel.is_private:
         return True
     if user.is_superuser:
@@ -79,6 +86,7 @@ def _has_channel_access(channel, user):
         assignee = task.get_assigned_user()
         if (task.created_by_id == user.id) or (assignee and assignee.id == user.id):
             return True
+        return False
     return ChannelMember.objects.filter(channel=channel, user=user).exists()
 
 
@@ -124,7 +132,7 @@ def _serialize_message(msg, current_user, member_read_map=None):
 
     # Quoted reply serialization (skip if deleted)
     reply_payload = None
-    if not msg.is_deleted_for_everyone and msg.reply_to_id and msg.reply_to:
+    if not msg.is_deleted_for_everyone and msg.reply_to_id and msg.reply_to and msg.reply_to.channel_id == msg.channel_id and not msg.reply_to.deleted_for_users.filter(pk=current_user.pk).exists():
         r = msg.reply_to
         reply_payload = {
             'id': r.id,
@@ -142,6 +150,7 @@ def _serialize_message(msg, current_user, member_read_map=None):
 
     data = {
         'id': msg.id,
+        'client_id': msg.client_id if msg.sender_id == current_user.id else None,
         'sender_id': msg.sender_id,
         'sender_name': sender_name,
         'sender_username': msg.sender.username,
@@ -170,6 +179,7 @@ def _serialize_message(msg, current_user, member_read_map=None):
         assignee_user = t.get_assigned_user()
         data['task_card'] = {
             'id': t.id,
+            'revision': revision(t),
             'task_code': t.task_code or f"TSK-{t.id}",
             'title': t.title,
             'description': t.description,
@@ -223,30 +233,26 @@ def team_chat_dashboard(request):
     Unified Team Workplace Chat & Task Collaboration Center.
     Accessible to all logged in users (staff & technicians).
     """
-    workspace = get_current_workspace(request)
+    workspace = _workspace(request)
     group_channel = ChatChannel.get_or_create_workspace_group(workspace)
 
     # Ensure current user is a registered member of group channel
     ChannelMember.objects.get_or_create(channel=group_channel, user=request.user)
 
     # Team members in this workspace (excluding current user)
-    workspace_users = User.objects.filter(is_active=True).exclude(id=request.user.id).order_by('first_name', 'username')
-    if workspace:
-        workspace_users = workspace_users.filter(
-            Q(technician_profile__workspace=workspace) | Q(is_staff=True)
-        ).distinct()
+    workspace_users = collaboration_users(workspace).exclude(pk=request.user.pk).order_by('first_name', 'username')
 
     # Direct Message (1-on-1) Channels & Unread counts mapped by user
     dm_channels_qs = ChatChannel.objects.filter(
         channel_type=ChatChannel.CHANNEL_TYPE_DIRECT,
-        members__user=request.user,
+        workspace=workspace, members__user=request.user,
     ).prefetch_related('members__user')
 
     user_dm_map = {}
     for dm in dm_channels_qs:
         mem = ChannelMember.objects.filter(channel=dm, user=request.user).first()
         last_id = mem.last_read_message_id if mem else 0
-        unread = dm.messages.filter(id__gt=last_id).exclude(sender=request.user).count()
+        unread = dm.messages.filter(id__gt=last_id).exclude(sender=request.user).exclude(deleted_for_users=request.user).filter(is_deleted_for_everyone=False).count()
         other_user = None
         for m in dm.members.all():
             if m.user_id != request.user.id:
@@ -274,9 +280,7 @@ def team_chat_dashboard(request):
         })
 
     # Tasks for filtering sidebar
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    task_qs = Task.objects.filter(workspace=workspace)
     task_qs = task_qs.select_related('assigned_user', 'assigned_to__user', 'created_by', 'job_reference').prefetch_related('attachments')
 
     # Open Pool Tasks (only unassigned and unclaimed)
@@ -309,15 +313,13 @@ def team_chat_dashboard(request):
     ).order_by('-completed_at', '-updated_at', '-created_at')
 
     # Repair job tickets for linking (supports both workspace-scoped and standalone instances)
-    job_qs = JobTicket.objects.all()
-    if workspace:
-        job_qs = job_qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+    job_qs = JobTicket.objects.filter(workspace=workspace)
     active_jobs = job_qs.order_by('-created_at')[:100]
 
     # Calculate unread counts
     membership = ChannelMember.objects.filter(channel=group_channel, user=request.user).first()
     last_read_id = membership.last_read_message_id if membership else 0
-    group_unread_count = group_channel.messages.filter(id__gt=last_read_id).exclude(sender=request.user).count()
+    group_unread_count = group_channel.messages.filter(id__gt=last_read_id).exclude(sender=request.user).exclude(deleted_for_users=request.user).filter(is_deleted_for_everyone=False).count()
 
     context = {
         'workspace': workspace,
@@ -344,11 +346,11 @@ def team_chat_dashboard(request):
 @login_required
 def chat_dm_channel_api(request, user_id):
     """Get or create 1-on-1 DM channel between current user and target user."""
-    target_user = get_object_or_404(User, id=user_id, is_active=True)
+    target_user = get_object_or_404(collaboration_users(_workspace(request)), id=user_id)
     if target_user.id == request.user.id:
         return JsonResponse({'error': 'Cannot start a DM with yourself.'}, status=400)
     
-    workspace = get_current_workspace(request)
+    workspace = _workspace(request)
     dm_channel = ChatChannel.get_or_create_dm_channel(request.user, target_user, workspace=workspace)
     partner_name = target_user.get_full_name() or target_user.username
 
@@ -368,7 +370,7 @@ def chat_dm_channel_api(request, user_id):
 def chat_messages_api(request, channel_id):
     """Retrieve messages for a channel with incremental polling (after_id)."""
     channel = get_object_or_404(ChatChannel, id=channel_id)
-    if not _has_channel_access(channel, request.user):
+    if channel.workspace_id != getattr(_workspace(request), "pk", None) or not _has_channel_access(channel, request.user):
         return JsonResponse({'error': 'Access denied to this channel.'}, status=403)
 
     after_id = int(request.GET.get('after_id', 0))
@@ -392,11 +394,7 @@ def chat_messages_api(request, channel_id):
     # Update user's read receipt
     if messages:
         max_id = max(m.id for m in messages)
-        ChannelMember.objects.update_or_create(
-            channel=channel,
-            user=request.user,
-            defaults={'last_read_message_id': max_id, 'last_read_at': timezone.now()}
-        )
+        ChannelMember.advance_read(channel, request.user, max_id)
         new_receipts = [
             MessageReadReceipt(message=m, user=request.user)
             for m in messages if m.sender_id != request.user.id
@@ -436,10 +434,11 @@ def chat_messages_api(request, channel_id):
 @csrf_exempt
 @login_required
 @require_POST
+@replay_safe
 def chat_send_message_api(request, channel_id):
     """Post a message (text, voice note, photo, document, task card, reply) into a channel."""
     channel = get_object_or_404(ChatChannel, id=channel_id)
-    if not _has_channel_access(channel, request.user):
+    if channel.workspace_id != getattr(_workspace(request), "pk", None) or not _has_channel_access(channel, request.user):
         return JsonResponse({'error': 'Access denied to this channel.'}, status=403)
 
     msg_type = (request.POST.get('message_type') or ChatMessage.MSG_TEXT).strip()
@@ -452,14 +451,14 @@ def chat_send_message_api(request, channel_id):
     linked_task = None
     if linked_task_id:
         try:
-            linked_task = Task.objects.get(id=int(linked_task_id))
+            linked_task = Task.objects.get(id=int(linked_task_id), workspace=channel.workspace)
         except (Task.DoesNotExist, ValueError):
             pass
 
     reply_to = None
     if reply_to_id:
         try:
-            reply_to = channel.messages.filter(id=int(reply_to_id)).first()
+            reply_to = channel.messages.exclude(deleted_for_users=request.user).filter(id=int(reply_to_id), is_deleted_for_everyone=False).first()
         except (ValueError, TypeError):
             reply_to = None
 
@@ -484,11 +483,16 @@ def chat_send_message_api(request, channel_id):
     if text_content:
         usernames = set(re.findall(r'@([a-zA-Z0-9_\.\-]+)', text_content))
         if usernames:
-            mentioned_users = list(User.objects.filter(username__in=usernames, is_active=True))
+            mentioned_users = list(collaboration_users(channel.workspace).filter(username__in=usernames))
 
-    msg = ChatMessage.objects.create(
-        channel=channel,
-        sender=request.user,
+    client_id = request.POST.get('client_id') or None
+    if client_id and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(client_id)):
+        return JsonResponse({'error': 'Invalid send identifier'}, status=400)
+    if msg_type not in {'text', 'voice', 'photo', 'document', 'task_card'}:
+        return JsonResponse({'error': 'Invalid message type'}, status=400)
+    if media_file and media_file.size > 25 * 1024 * 1024:
+        return JsonResponse({'error': 'Upload exceeds 25 MB'}, status=413)
+    fields = dict(
         message_type=msg_type,
         text_content=text_content,
         reply_to=reply_to,
@@ -499,6 +503,15 @@ def chat_send_message_api(request, channel_id):
         media_file_size=file_size,
         media_duration_seconds=duration_sec,
     )
+    if client_id:
+        msg, created = ChatMessage.objects.get_or_create(
+            channel=channel, sender=request.user, client_id=client_id, defaults=fields)
+        if not created:
+            if msg.deleted_for_users.filter(pk=request.user.pk).exists():
+                return JsonResponse({'error': 'Message unavailable'}, status=409)
+            return JsonResponse({'ok': True, 'message': _serialize_message(msg, request.user)})
+    else:
+        msg = ChatMessage.objects.create(channel=channel, sender=request.user, **fields)
 
     if msg.message_type == ChatMessage.MSG_PHOTO and msg.media_file:
         _ensure_chat_photo_thumbnail(msg.media_file)
@@ -507,11 +520,7 @@ def chat_send_message_api(request, channel_id):
         msg.mentions.set(mentioned_users)
 
     # Update sender read receipt
-    ChannelMember.objects.update_or_create(
-        channel=channel,
-        user=request.user,
-        defaults={'last_read_message_id': msg.id, 'last_read_at': timezone.now()}
-    )
+    ChannelMember.advance_read(channel, request.user, msg.id)
 
     return JsonResponse({
         'ok': True,
@@ -527,7 +536,7 @@ def message_info_api(request, message_id):
         ChatMessage.objects.select_related('channel', 'sender').prefetch_related('mentions'),
         id=message_id
     )
-    if not _has_channel_access(msg.channel, request.user):
+    if msg.channel.workspace_id != getattr(_workspace(request), "pk", None) or not _has_channel_access(msg.channel, request.user):
         return JsonResponse({'error': 'Access denied to this message.'}, status=403)
 
     receipts_qs = MessageReadReceipt.objects.filter(message=msg).select_related('user').order_by('read_at')
@@ -634,7 +643,7 @@ def perform_chat_message_delete(msg, user, scope='me'):
 def chat_delete_message_api(request, message_id):
     """Delete a chat message for the current user or for everyone in the channel."""
     msg = get_object_or_404(ChatMessage.objects.select_related('channel'), id=message_id)
-    if not _has_channel_access(msg.channel, request.user):
+    if msg.channel.workspace_id != getattr(_workspace(request), "pk", None) or not _has_channel_access(msg.channel, request.user):
         return JsonResponse({'ok': False, 'error': 'Access denied.'}, status=403)
 
     scope = request.POST.get('scope')
@@ -661,10 +670,8 @@ def chat_delete_message_api(request, message_id):
 @require_GET
 def task_detail_api(request, task_id):
     """Retrieve full task details, activity logs, and actionable permissions."""
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task = get_object_or_404(task_qs, id=task_id)
 
     assignee = task.get_assigned_user()
@@ -711,6 +718,7 @@ def task_detail_api(request, task_id):
         'ok': True,
         'task': {
             'id': task.id,
+            'revision': revision(task),
             'task_code': task.task_code or f"TSK-{task.id}",
             'title': task.title,
             'description': task.description or '',
@@ -750,12 +758,11 @@ def task_detail_api(request, task_id):
 @csrf_exempt
 @login_required
 @require_POST
+@replay_safe
 def task_complete_api(request, task_id):
     """Mark a task as completed."""
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task = get_object_or_404(task_qs, id=task_id)
 
     assignee = task.get_assigned_user()
@@ -796,12 +803,11 @@ def task_complete_api(request, task_id):
 @csrf_exempt
 @login_required
 @require_POST
+@replay_safe
 def task_unable_to_complete_api(request, task_id):
     """Mark a task as unable to complete with an explanation reason."""
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task = get_object_or_404(task_qs, id=task_id)
 
     assignee = task.get_assigned_user()
@@ -839,16 +845,15 @@ def task_unable_to_complete_api(request, task_id):
 @require_POST
 def task_claim_api(request, task_id):
     """Claim an open pool task for the logged-in user."""
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task = get_object_or_404(task_qs, id=task_id)
 
     if not task.is_claimable:
         return JsonResponse({'error': 'This task is already claimed or no longer available.'}, status=400)
 
-    task.claim(request.user)
+    if not task.claim(request.user):
+        return JsonResponse({'error': 'Task already claimed.'}, status=409)
 
     # Ensure claiming user is added as member to task's private thread if one exists
     for pc in task.chat_channels.all():
@@ -882,10 +887,8 @@ def task_claim_api(request, task_id):
 @require_POST
 def task_release_api(request, task_id):
     """Release a task back to the open pool."""
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task = get_object_or_404(task_qs, id=task_id)
 
     assignee = task.get_assigned_user()
@@ -915,12 +918,11 @@ def task_release_api(request, task_id):
 @csrf_exempt
 @login_required
 @require_POST
+@replay_safe
 def task_reassign_api(request, task_id):
     """Reassign task to another team member."""
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task = get_object_or_404(task_qs, id=task_id)
 
     assignee = task.get_assigned_user()
@@ -931,7 +933,7 @@ def task_reassign_api(request, task_id):
     if not new_user_id:
         return JsonResponse({'error': 'Please select a team member to assign.'}, status=400)
 
-    new_user = get_object_or_404(User, id=new_user_id, is_active=True)
+    new_user = get_object_or_404(collaboration_users(workspace), id=new_user_id)
     task.reassign(new_user, request.user)
 
     # Ensure new assignee is added to private threads
@@ -964,15 +966,14 @@ def task_reassign_api(request, task_id):
 @csrf_exempt
 @login_required
 @require_POST
+@replay_safe
 def task_update_alarm_api(request, task_id):
     """
     Update or reschedule the alarm date & time for a task.
     Allowed for the assigned user, task creator, or staff members.
     """
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task = get_object_or_404(task_qs, id=task_id)
 
     assignee = task.get_assigned_user()
@@ -1039,6 +1040,7 @@ def task_update_alarm_api(request, task_id):
 @csrf_exempt
 @login_required
 @require_POST
+@replay_safe
 def task_create_chat_api(request):
     """
     Create a new task directly from chat or quick modal.
@@ -1046,13 +1048,12 @@ def task_create_chat_api(request):
     Supports sound alarm alerts and private discussion threads.
     """
     try:
-        workspace = get_current_workspace(request)
+        workspace = _workspace(request)
         try:
             source = task_source(request.POST, request.user, workspace)
         except ValueError:
             return JsonResponse({'ok': False, 'error': 'Message unavailable'}, status=400)
-        if not workspace and not source:
-            workspace = CompanyWorkspace.objects.filter(status=CompanyWorkspace.STATUS_ACTIVE).first()
+
 
         title = (request.POST.get('title') or '').strip()
         if not title:
@@ -1103,19 +1104,19 @@ def task_create_chat_api(request):
 
         if assignment_type == 'specific' and assigned_user_id:
             try:
-                assigned_user = User.objects.get(id=int(assigned_user_id), is_active=True)
+                assigned_user = collaboration_users(workspace).get(id=int(assigned_user_id))
                 is_open_to_all = False
                 if hasattr(assigned_user, 'technician_profile'):
                     assigned_to = assigned_user.technician_profile
             except (User.DoesNotExist, ValueError):
-                pass
+                return JsonResponse({'error': 'Invalid assignee'}, status=400)
 
         # Linked Repair Job Ticket (optional)
         job_reference = None
         job_ref_id = request.POST.get('job_reference_id')
         if job_ref_id:
             try:
-                job_reference = JobTicket.objects.filter(id=int(job_ref_id)).first()
+                job_reference = JobTicket.objects.filter(id=int(job_ref_id), workspace=workspace).first()
             except (ValueError, TypeError):
                 job_reference = None
 
@@ -1225,6 +1226,7 @@ def _serialize_task_for_dashboard(t, current_user):
 
     return {
         'id': t.id,
+        'revision': revision(t),
         'task_code': t.task_code or f"TSK-{t.id}",
         'title': t.title,
         'description': t.description or '',
@@ -1251,10 +1253,8 @@ def _serialize_task_for_dashboard(t, current_user):
 @require_GET
 def team_tasks_list_api(request):
     """Return categorized task lists and counts for live SPA dashboard updates without page reload."""
-    workspace = get_current_workspace(request)
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    workspace = _workspace(request)
+    task_qs = Task.objects.filter(workspace=workspace)
     task_qs = task_qs.select_related('assigned_user', 'assigned_to__user', 'created_by', 'job_reference').prefetch_related('attachments')
 
     open_pool_qs = task_qs.filter(
@@ -1306,24 +1306,24 @@ def chat_unread_count_api(request):
     Lightweight real-time polling endpoint for live unread counts
     and direct message synchronization.
     """
-    workspace = get_current_workspace(request)
+    workspace = _workspace(request)
     group_channel = ChatChannel.get_or_create_workspace_group(workspace)
 
     membership = ChannelMember.objects.filter(channel=group_channel, user=request.user).first()
     last_read_id = membership.last_read_message_id if membership else 0
-    group_unread = group_channel.messages.filter(id__gt=last_read_id).exclude(sender=request.user).count()
+    group_unread = group_channel.messages.filter(id__gt=last_read_id).exclude(sender=request.user).exclude(deleted_for_users=request.user).filter(is_deleted_for_everyone=False).count()
 
     # Direct messages
     dm_channels_qs = ChatChannel.objects.filter(
         channel_type=ChatChannel.CHANNEL_TYPE_DIRECT,
-        members__user=request.user,
+        workspace=workspace, members__user=request.user,
     ).prefetch_related('members__user')
 
     dm_channels_data = []
     for dm in dm_channels_qs:
         mem = ChannelMember.objects.filter(channel=dm, user=request.user).first()
         last_id = mem.last_read_message_id if mem else 0
-        unread = dm.messages.filter(id__gt=last_id).exclude(sender=request.user).count()
+        unread = dm.messages.filter(id__gt=last_id).exclude(sender=request.user).exclude(deleted_for_users=request.user).filter(is_deleted_for_everyone=False).count()
         other_user = None
         for m in dm.members.all():
             if m.user_id != request.user.id:
@@ -1337,9 +1337,7 @@ def chat_unread_count_api(request):
                 'other_user_id': other_user.id if other_user else None,
             })
 
-    task_qs = Task.objects.all()
-    if workspace:
-        task_qs = task_qs.filter(workspace=workspace)
+    task_qs = Task.objects.filter(workspace=workspace)
 
     open_pool_count = task_qs.filter(
         assigned_user__isnull=True,
@@ -1381,6 +1379,7 @@ def chat_unread_count_api(request):
         if effective_alarm_time and effective_alarm_time <= now:
             active_alarms.append({
                 'id': at.id,
+                'trigger_iso': effective_alarm_time.isoformat(),
                 'task_code': at.task_code or f"TSK-{at.id}",
                 'title': at.title,
                 'priority': at.priority,

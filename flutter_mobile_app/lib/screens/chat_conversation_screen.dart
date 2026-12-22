@@ -1,3 +1,5 @@
+import '../services/outbox.dart';
+import '../widgets/queued_chat_bubble.dart';
 import 'dart:async';
 import '../widgets/work_tools.dart';
 import '../config/app_config.dart';
@@ -13,7 +15,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../models/chat_model.dart';
-import '../models/task_model.dart';
 import '../services/auth_service.dart';
 import '../services/chat_service.dart';
 import '../services/jobs_service.dart';
@@ -55,6 +56,12 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   final FocusNode _focusNode = FocusNode();
 
   List<ChatMessageModel> _messages = [];
+  String get _chatPath => 'chat/${widget.channel.id}/send/';
+  StreamSubscription<(String, Json)>? _outgoing;
+
+  void _refreshQueue() {
+    if (mounted) setState(() {});
+  }
   List<TeamMemberModel> _teamMembers = [];
   bool _showMentionPicker = false;
   String _mentionQuery = '';
@@ -85,6 +92,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   late final String _draftKey;
   bool _muted = false;
   bool _failed = false;
+  final _removed = <int>{};
   (String,String)? _retryUpload;
   double? _uploaded;
   final _anchors = <int, GlobalKey>{};
@@ -132,6 +140,17 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     NotificationService.instance.clearChannelNotification(widget.channel.id);
     _draftKey = '${AppConfig.baseUrl}/${widget.authService.accessToken.hashCode}/${widget.channel.id}';
     _textController.text = _drafts.remove(_draftKey) ?? '';
+    Outbox.instance.addListener(_refreshQueue);
+    _outgoing = Outbox.instance.chatSent.stream.listen((event) {
+      if (!mounted || event.$1 != _chatPath) return;
+      final sent = ChatMessageModel.fromJson(event.$2);
+      if (_messages.any((message) => message.id == sent.id)) return;
+      setState(() {
+        _errorMessage = null;
+        _messages.add(sent);
+        _messages.sort((a,b) => a.id.compareTo(b.id));
+      });
+    });
     _incoming = PushMessagingService.instance.chatUpdates.stream.listen((id){
       if(id==widget.channel.id)_pollNewMessages();
     });
@@ -259,6 +278,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     _incomingAudioPlayer?.dispose();
     _reconnect?.cancel();
     _socket?.close();
+    Outbox.instance.removeListener(_refreshQueue);
+    _outgoing?.cancel();
     _incoming?.cancel();
     if(_textController.text.isNotEmpty)_drafts[_draftKey]=_textController.text;
     _textController.dispose();
@@ -286,7 +307,9 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       final msgs = await widget.chatService.fetchMessages(widget.channel.id);
       if (mounted) {
         setState(() {
-          _messages = msgs;
+          final ids = msgs.map((m) => m.id).toSet();
+          _messages = [...msgs, ..._messages.where((m) => !ids.contains(m.id))]
+            ..sort((a,b) => a.id.compareTo(b.id));
           _syncCursor=msgs.isEmpty?0:msgs.last.id;
           _isLoading = false;
         });
@@ -311,6 +334,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
         sinceId: lastId,
       );
       if (!mounted) return;
+      if (_errorMessage != null) setState(() => _errorMessage = null);
       if(sync.readThrough>_readThrough)setState(()=>_readThrough=sync.readThrough);
       if(sync.messages.isNotEmpty)_syncCursor=sync.messages.last.id;
       bool changed = false;
@@ -320,6 +344,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
 
       if (sync.messages.isNotEmpty || deletedSet.isNotEmpty || hiddenSet.isNotEmpty) {
         setState(() {
+          _removed.addAll({...hiddenSet,...deletedSet});
+          if(_removed.contains(_replyingTo?.id))_replyingTo=null;
           if (hiddenSet.isNotEmpty) {
             final before = _messages.length;
             _messages.removeWhere((m) => hiddenSet.contains(m.id));
@@ -413,38 +439,50 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     });
   }
 
-  Future<void> _handleSendMessage() async {
-    final text = _textController.text.trim();
-    if (text.isEmpty || _isSending) return;
+  Future<void> _handleSendMessage() => _queueChat();
 
+  Future<void> _queueChat({String? file, String? type}) async {
+    final text = _textController.text.trim();
+    if (_isSending || (text.isEmpty && file == null)) return;
     final reply = _replyingTo;
     setState(() {
       _showMentionPicker = false;
       _mentionQuery = '';
       _mentionStartOffset = -1;
       _isSending = true;
+      _retryUpload = null;
+      if (file != null) _uploaded = 0;
     });
-
     try {
-      final sent = await widget.chatService.sendMessage(widget.channel.id, text, replyToId: reply?.id);
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-          if (_textController.text.trim() == text) _textController.clear();
-          if (_replyingTo?.id == reply?.id) _replyingTo = null;
-          _failed = false;
-          if (!_messages.any((m)=>m.id==sent.id)) _messages.add(sent);
-        });
-        _scrollToBottom();
-      }
+      await Outbox.instance.submit(
+        widget.authService, 'chat/${widget.channel.id}/send/',
+        {'text_content': text, 'reply_to_id': ?reply?.id,
+         'message_type': ?type},
+        'Chat ${widget.channel.id} · ${type ?? "message"}',
+        filePath: file, fileField: 'media_file',
+        onSaved: () {
+          if (!mounted) return;
+          setState(() {
+            if (_textController.text.trim() == text) _textController.clear();
+            if (_replyingTo?.id == reply?.id) _replyingTo = null;
+            _failed = false;
+            if (file == null) _isSending = false;
+          });
+          _scrollToBottom();
+        },
+        progress: file == null ? null : (v) {
+          if (mounted && _isSending) setState(() => _uploaded = v);
+        },
+      );
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-          _failed = true;
-        });
-        AppSnackbar.showError(context, e);
-      }
+      if (!mounted) return;
+      setState(() {
+        _failed = file == null;
+        if (file != null) _retryUpload = (file,type!);
+      });
+      AppSnackbar.showError(context,e);
+    } finally {
+      if (mounted && (file != null || _failed)) setState(() { _isSending = false; _uploaded = null; });
     }
   }
 
@@ -697,7 +735,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       MethodChannel('com.corezyn.zyndesk/doc_viewer');
 
   Future<File?> _downloadMediaToTemp(String url, String fileName) async {
-    final uri = Uri.parse(url);
+    final uri = Uri.parse(AppConfig.baseUrl).resolve(url);
+    if (uri.origin != Uri.parse(AppConfig.baseUrl).origin) return null;
     final response = await widget.authService.apiClient
         .get(uri, headers: widget.authService.authHeaders());
     if (response.statusCode != 200) return null;
@@ -876,6 +915,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       await widget.chatService.deleteMessage(msg.id, scope: scope);
       if (!mounted) return;
       setState(() {
+        _removed.add(msg.id);
+        if(_replyingTo?.id==msg.id)_replyingTo=null;
         if (scope == 'everyone') {
           // Replace with deleted placeholder
           final idx = _messages.indexWhere((m) => m.id == msg.id);
@@ -1026,65 +1067,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     }
   }
 
-  Future<void> _sendMedia(String filePath, String messageType) async {
-    setState(() { _isSending = true; _uploaded=0; _retryUpload=null; });
-    final caption = _textController.text.trim();
-    final reply = _replyingTo;
-    try {
-      final sent = await widget.chatService.sendMediaMessage(
-        widget.channel.id,
-        filePath: filePath,
-        text: caption.isNotEmpty ? caption : null,
-        messageType: messageType,
-        onProgress:(value){if(mounted)setState(()=>_uploaded=value);},
-        replyToId: reply?.id,
-      );
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-          if (_textController.text.trim() == caption) _textController.clear();
-          if (_replyingTo?.id == reply?.id) _replyingTo = null;
-          if (!_messages.any((m)=>m.id==sent.id)) _messages.add(sent);
-        });
-        _scrollToBottom();
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() { _isSending = false; _retryUpload=(filePath,messageType); });
-        AppSnackbar.showError(context, e);
-      }
-    } finally {
-      if(mounted)setState(()=>_uploaded=null);
-    }
-  }
-
-  Future<void> _sendTask(TaskModel task) async {
-    setState(() => _isSending = true);
-    final caption = _textController.text.trim();
-    final reply = _replyingTo;
-    try {
-      final sent = await widget.chatService.sendTaskMessage(
-        widget.channel.id,
-        taskId: task.id,
-        text: caption.isNotEmpty ? caption : null,
-        replyToId: reply?.id,
-      );
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-          if (_textController.text.trim() == caption) _textController.clear();
-          if (_replyingTo?.id == reply?.id) _replyingTo = null;
-          if (!_messages.any((m)=>m.id==sent.id)) _messages.add(sent);
-        });
-        _scrollToBottom();
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isSending = false);
-        AppSnackbar.showError(context, e);
-      }
-    }
-  }
+  Future<void> _sendMedia(String filePath, String messageType) =>
+      _queueChat(file:filePath, type:messageType);
 
   void _showAttachmentBottomSheet() {
     showModalBottomSheet(
@@ -1182,14 +1166,11 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       initialTitle: source == null ? null : _messageSnippet(source).characters.take(80).toString(),
       initialDescription: source == null ? null : _messageSnippet(source),
       sourceMessageId: source?.id,
+      destinationChannelId: widget.channel.id,
       initialIsOpenPool: false,
     );
     if (created != null && mounted) {
-      if(source == null && !widget.channel.isGroup) {
-        await _sendTask(created);
-      } else {
-        await _pollNewMessages();
-      }
+      await _pollNewMessages();
     }
   }
 
@@ -1295,6 +1276,10 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isGroup = widget.channel.isGroup;
+    final confirmed = _messages.where((m) => m.isMe).map((m) => m.clientId).toSet();
+    final pending = Outbox.instance.rows.where((row) =>
+        row['path'] == _chatPath && !confirmed.contains(row['id'])).toList().reversed.toList();
+    final empty = _messages.isEmpty && pending.isEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -1366,14 +1351,14 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
           children: [
             // Message Area
             Expanded(
-              child: _isLoading
+              child: _isLoading && empty
                   ? const Center(child: CircularProgressIndicator())
-                  : _errorMessage != null
+                  : _errorMessage != null && empty
                       ? AppErrorView(
                           error: _errorMessage,
                           onRetry: _loadInitialMessages,
                         )
-                      : _messages.isEmpty
+                      : empty
                           ? Center(
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -1407,9 +1392,17 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                                 horizontal: 16,
                                 vertical: 12,
                               ),
-                              itemCount: _messages.length,
+                              itemCount: _messages.length + pending.length,
                               itemBuilder: (context, index) {
-                                final msgIndex = _messages.length - 1 - index;
+                                if (index < pending.length) {
+                                  final row = pending[index];
+                                  return QueuedChatBubble(
+                                    key: ValueKey(row['id']),
+                                    row: row,
+                                    retry: () => Outbox.instance.change(row['id']),
+                                  );
+                                }
+                                final msgIndex = _messages.length + pending.length - 1 - index;
                                 final msg = _messages[msgIndex];
                                 // Date separator: show if first message or day changed
                                 Widget? separator;
@@ -1440,7 +1433,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                                     child: Column(
                                       crossAxisAlignment: msg.isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                                       children: [
-                                        if (msg.replyTo != null) InkWell(onTap:()=>_find(msg.replyTo!.id),child:_buildReplyQuote(msg.replyTo!)),
+                                        if (msg.replyTo != null && !_removed.contains(msg.replyTo!.id)) InkWell(onTap:()=>_find(msg.replyTo!.id),child:_buildReplyQuote(msg.replyTo!)),
                                         _buildMessageBubble(msg, isGroup),
                                       ],
                                     ),
@@ -1568,7 +1561,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                 IconButton(onPressed:()=>setState(()=>_retryUpload=null),icon:const Icon(Icons.close)),
               ]),
             if (_failed && !_isSending && _textController.text.trim().isNotEmpty)
-              TextButton.icon(onPressed:_handleSendMessage,icon:const Icon(Icons.refresh),label:const Text('Not sent · Retry')),
+              TextButton.icon(onPressed:_handleSendMessage,icon:const Icon(Icons.refresh),label:const Text('Not saved · Retry')),
             // Message Composer
             if (_isRecording)
               Container(
@@ -2345,6 +2338,11 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
               ),
             VoiceMessagePlayer(
               url: media.mediaUrl,
+              download: () async {
+                final file = await _downloadMediaToTemp(media.mediaUrl, 'voice_${msg.id}_${media.fileName}');
+                if (file == null) throw StateError('Voice note unavailable');
+                return file.path;
+              },
               isMe: isMe,
               initialDurationSeconds: media.durationSeconds,
             ),

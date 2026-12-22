@@ -9,12 +9,16 @@
 <script>
 (()=>{
  const panel=document.getElementById('workSteps'), form=panel.querySelector('form'), input=form.querySelector('.form-control'), status=panel.querySelector('small');
+ window.addEventListener('work-synced',event=>{
+   if(!panel.inert && event.detail.url==='/api/work/task/{{ task.id }}/')sync();
+ });
  async function sync(body){
    panel.inert=true;
    try{
-     const res=await fetch('/api/work/task/{{ task.id }}/',body?{method:'POST',headers:{'X-CSRFToken':form.elements.csrfmiddlewaretoken.value,'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-     if(!res.ok)throw Error();
-     const {items,recap,source}=await res.json();
+     const url='/api/work/task/{{ task.id }}/';
+     const result=body?await workOutbox.submit(url,null,'Checklist',body):await (await fetch(url)).json();
+     if(result.queued){status.textContent='Saved on device. Waiting to sync.';if(body.label)input.value='';return}
+     const {items,recap,source}=result;
      const quote=panel.querySelector('#stepSource');
      quote.hidden=!source;quote.textContent=source?'From @'+source.name+' · '+source.text:'';
      panel.querySelector('#stepRecap').textContent=recap.join('\n');

@@ -19,7 +19,10 @@ const BRIDGE_SECRET = (process.env.WA_BRIDGE_SECRET || '').trim();
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+// Parse larger Desk uploads only on their authenticated route.
+const jsonBody = express.json({ limit: '1mb' });
+app.use((req, res, next) => /^\/api\/chats\/[^/]+\/send-media$/.test(req.path)
+  ? next() : jsonBody(req, res, next));
 
 if (BRIDGE_SECRET) {
   app.use('/api', (req, res, next) => {
@@ -1074,7 +1077,7 @@ app.get('/api/chats/:chatId/messages', async (req, res) => {
   }
 });
 
-app.post('/api/chats/:chatId/send', async (req, res) => {
+async function sendDeskMessage(req, res) {
   if (!waClient) {
     return res.status(503).json({ ok: false, message: 'WhatsApp client is not initialized.' });
   }
@@ -1088,7 +1091,17 @@ app.post('/api/chats/:chatId/send', async (req, res) => {
   const message = String(req.body?.message || '').trim();
   const rawPhone = String(req.body?.phone || '').trim();
 
-  if (!message) {
+  let media;
+  if (req.path.endsWith('/send-media')) {
+    const { data, mime, filename } = req.body || {};
+    if (typeof data !== 'string' || !data || data.length > 22400000 ||
+        typeof mime !== 'string' || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mime) ||
+        typeof filename !== 'string' || !filename || /[\r\n]/.test(filename)) {
+      return res.status(400).json({ ok: false, message: 'Invalid attachment.' });
+    }
+    media = new MessageMedia(mime, data, filename);
+  }
+  if (!message && !media) {
     return res.status(400).json({ ok: false, message: 'Message text is required.' });
   }
 
@@ -1132,18 +1145,21 @@ app.post('/api/chats/:chatId/send', async (req, res) => {
 
     let response;
     try {
-      response = await waClient.sendMessage(targetChatId, message);
+      response = await waClient.sendMessage(targetChatId, media || message, media ? { caption: message } : {});
     } catch (sendErr) {
       const errStr = String(sendErr?.message || sendErr);
       if (errStr.includes('getChat') || errStr.includes('WWebJS') || errStr.includes('undefined')) {
         console.warn('[bridge] Desk send error encountered, re-injecting and retrying once:', errStr);
         await ensureWWebJSInjected();
-        response = await waClient.sendMessage(targetChatId, message);
+        response = await waClient.sendMessage(targetChatId, media || message, media ? { caption: message } : {});
       } else {
         throw sendErr;
       }
     }
 
+    if (!response?.id || response.ack === -1) {
+      return res.status(502).json({ ok: false, message: 'WhatsApp did not confirm the send. Check the chat before retrying.' });
+    }
     const delivery = serializeSendResult(response);
     return res.json({
       ok: true,
@@ -1164,7 +1180,9 @@ app.post('/api/chats/:chatId/send', async (req, res) => {
     console.error(`[bridge] Desk send to ${targetChatId} failed:`, details);
     return res.status(500).json({ ok: false, message: details });
   }
-});
+}
+app.post('/api/chats/:chatId/send', sendDeskMessage);
+app.post('/api/chats/:chatId/send-media', express.json({ limit: '23mb' }), sendDeskMessage);
 
 app.post('/api/chats/:chatId/mark-read', async (req, res) => {
   if (!waClient || !connected) {

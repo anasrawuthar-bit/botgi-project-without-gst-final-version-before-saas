@@ -54,7 +54,7 @@ def get_monthly_closed_and_ready_breakdown(workspace=None, technician=None):
     if closed_jobs_map:
         bills = list(
             InventoryBill.objects
-            .filter(entry_type='sale', job_ticket_id__in=closed_jobs_map.keys())
+            .filter(entry_type='sale', is_reversed=False, reversal_of__isnull=True, job_ticket_id__in=closed_jobs_map.keys())
             .annotate(bill_total=Coalesce(Sum('lines__total_amount', output_field=DecimalField()), Decimal('0.00')))
             .order_by('entry_date', 'id')
         )
@@ -102,11 +102,12 @@ def get_monthly_closed_and_ready_breakdown(workspace=None, technician=None):
         t_user_id = technician.user_id
         tech_stock_entries = scope_to_workspace(
             InventoryEntry.objects.filter(
+                ~Q(bill__is_reversed=True),
                 entry_type__in=['sale', 'sale_return'],
                 job_ticket__isnull=True,
-                bill__is_reversed=False,
+                bill__reversal_of__isnull=True,
             ).filter(
-                Q(created_by_id=t_user_id) | Q(bill__created_by_id=t_user_id)
+                Q(created_by_id=t_user_id) | Q(created_by__isnull=True, bill__created_by_id=t_user_id)
             ),
             workspace,
         ).values('entry_date', 'entry_type', 'total_amount')
@@ -267,10 +268,11 @@ def reports_dashboard(request):
     # Today's Direct Stock Sales (Retail / Over-The-Counter)
     todays_stock_qs = scope_to_workspace(
         InventoryEntry.objects.filter(
+            ~Q(bill__is_reversed=True),
             entry_type__in=['sale', 'sale_return'],
             entry_date=today,
             job_ticket__isnull=True,
-            bill__is_reversed=False,
+            bill__reversal_of__isnull=True,
         ),
         current_workspace,
     ).select_related('bill', 'party', 'product')
@@ -356,11 +358,12 @@ def reports_dashboard(request):
     tech_user_ids = [tp.user_id for tp in tech_profiles if tp.user_id]
     direct_stock_qs = scope_to_workspace(
         InventoryEntry.objects.filter(
+            ~Q(bill__is_reversed=True),
             entry_type__in=['sale', 'sale_return'],
             entry_date__gte=tech_start.date() if hasattr(tech_start, 'date') else tech_start,
             entry_date__lt=tech_end.date() if hasattr(tech_end, 'date') else tech_end,
             job_ticket__isnull=True,
-            bill__is_reversed=False,
+            bill__reversal_of__isnull=True,
         ).filter(
             Q(created_by_id__in=tech_user_ids) | Q(bill__created_by_id__in=tech_user_ids)
         ),
@@ -900,14 +903,18 @@ def _build_technician_report_context(request, tech_id):
     # Direct Stock Sales (Over-The-Counter Retail) attributed to this technician
     stock_qs = scope_to_workspace(
         InventoryEntry.objects.filter(
+            ~Q(bill__is_reversed=True),
             entry_type__in=['sale', 'sale_return'],
             job_ticket__isnull=True,
-            bill__is_reversed=False,
+            bill__reversal_of__isnull=True,
         ).filter(
-            Q(created_by_id=technician.user_id) | Q(bill__created_by_id=technician.user_id)
+            Q(created_by_id=technician.user_id) | Q(created_by__isnull=True, bill__created_by_id=technician.user_id)
         ),
         workspace,
     ).select_related('bill', 'party', 'product').order_by('-entry_date', '-id')
+
+    if not technician.user_id:
+        stock_qs = stock_qs.none()
 
     if start_date_str and end_date_str:
         try:
@@ -1521,9 +1528,10 @@ def staff_technician_reports(request):
     tech_user_ids = [t.user_id for t in techs if t.user_id]
     direct_stock_qs = scope_to_workspace(
         InventoryEntry.objects.filter(
+            ~Q(bill__is_reversed=True),
             entry_type__in=['sale', 'sale_return'],
             job_ticket__isnull=True,
-            bill__is_reversed=False,
+            bill__reversal_of__isnull=True,
         ).filter(
             Q(created_by_id__in=tech_user_ids) | Q(bill__created_by_id__in=tech_user_ids)
         ),

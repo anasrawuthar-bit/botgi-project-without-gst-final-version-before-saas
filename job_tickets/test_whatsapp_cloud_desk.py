@@ -41,6 +41,71 @@ class WhatsAppCloudDeskAndLeadsTests(TestCase):
         self.client = Client()
         self.client.force_login(self.staff)
 
+    def test_duplicate_and_late_events_do_not_change_latest_message(self):
+        from django.utils import timezone
+        now = int(timezone.now().timestamp())
+        phone = '919876543210'
+        def receive(key, stamp):
+            event = {'id': key, 'timestamp': str(stamp), 'from':phone, 'type':'text', 'text':{'body':key}}
+            process_whatsapp_webhook_payload({'entry':[{'changes':[{'value':{'messages':[event]}}]}]})
+        receive('latest', now)
+        receive('latest', now)
+        receive('older', now - 120)
+        thread = WhatsAppDeskThread.objects.get(wa_id=phone)
+        self.assertEqual(thread.unread_count, 2)
+        self.assertEqual(thread.last_message_preview, 'latest')
+        self.assertEqual(thread.messages.last().body, 'latest')
+        self.assertEqual(WhatsAppPendingLead.objects.get(phone=phone).messages_count, 2)
+        self.assertEqual(int(thread.last_customer_message_at.timestamp()), now)
+
+    def test_out_of_order_status_does_not_overwrite_newer_ticks(self):
+        thread = WhatsAppDeskThread.objects.create(wa_id='919000000000', last_message_from_me=True)
+        for key in ['old', 'new']:
+            WhatsAppDeskMessage.objects.create(thread=thread, external_message_id=key, from_me=True, ack=1)
+        def status(key, state):
+            process_whatsapp_webhook_payload({'entry':[{'changes':[{'value':{
+                'statuses':[{'id':key, 'status':state}]}}]}]})
+        status('new', 'delivered')
+        status('old', 'read')
+        status('new', 'sent')
+        status('new', 'unknown')
+        thread.refresh_from_db()
+        self.assertEqual(thread.last_message_ack, 2)
+        self.assertEqual(list(thread.messages.values_list('ack', flat=True)), [3, 2])
+
+    @patch('job_tickets.whatsapp_views.requests.post')
+    def test_bridge_attachment_never_falls_back_to_caption_only(self, post):
+        import base64
+        self.settings_obj.delivery_method = WhatsAppIntegrationSettings.DELIVERY_BRIDGE
+        self.settings_obj.save()
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {'ok': True}
+        response = self.client.post(reverse('whatsapp_inbox_send_api', args=['919876543210@c.us']),
+            {'file': SimpleUploadedFile('test.pdf', b'pdf-data', content_type='application/pdf'), 'message':'caption'})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(post.call_args.args[0].endswith('/send-media'))
+        body = post.call_args.kwargs['json']
+        self.assertEqual(base64.b64decode(body['data']), b'pdf-data')
+        self.assertEqual(body['message'], 'caption')
+
+    def test_mismatched_recipient_rejected(self):
+        with patch('job_tickets.whatsapp_views.send_cloud_text_message') as send:
+            response = self.client.post(reverse('whatsapp_inbox_send_api', args=['919111222333']),
+                data=json.dumps({'message':'test', 'phone':'919000000000'}), content_type='application/json')
+            self.assertEqual(response.status_code, 400)
+            send.assert_not_called()
+
+    def test_crm_context_uses_closed_bills_not_estimates(self):
+        from .models import JobTicket, ServiceLog
+        for status in ['Closed', 'Ready for Pickup']:
+            job = JobTicket.objects.create(job_code='WA'+str(len(status)), customer_phone='9876543210',
+                customer_name='Test', device_type='PC', reported_issue='test', estimated_amount=999,
+                status=status, discount_amount=5)
+            ServiceLog.objects.create(job_ticket=job, description='Test', service_charge=55)
+        data = self.client.get(reverse('whatsapp_inbox_crm_context_api', args=['919876543210'])).json()
+        self.assertEqual(data['customer']['total_spend'], '50.00')
+        self.assertEqual(data['customer']['active_tickets_count'], 1)
+
     def test_meta_ad_webhook_creates_thread_and_deduplicates_pending_lead(self):
         payload = {
             'entry': [{

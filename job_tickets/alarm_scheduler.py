@@ -28,24 +28,15 @@ def dispatch_due_task_alarms():
             status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
         )
         .filter(Q(assigned_user__isnull=False) | Q(assigned_to__isnull=False))
-        .select_related('assigned_user', 'assigned_to', 'assigned_to__user')[:50]
+        .filter(Q(alarm_time__lte=now, alarm_time__gte=stale_cutoff) |
+                Q(alarm_time__isnull=True, due_date__lte=now, due_date__gte=stale_cutoff))
+        .select_related('assigned_user', 'assigned_to', 'assigned_to__user')
+        .order_by('id')
     )
 
     for task in candidates:
         trigger_dt = task.alarm_time or task.due_date
         if not trigger_dt or trigger_dt > now:
-            continue
-
-        # Claim atomically so concurrent workers never double-fire
-        updated = Task.objects.filter(
-            id=task.id,
-            alarm_push_sent_at__isnull=True,
-        ).update(alarm_push_sent_at=now)
-        if not updated:
-            continue
-
-        if trigger_dt < stale_cutoff:
-            # Skip historical overdue alarms without ringing suddenly
             continue
 
         dispatch_task_push(task, event_type='task_alarm', actor=None)

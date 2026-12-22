@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'dart:io';
 import 'dart:ui';
 
@@ -65,7 +66,8 @@ class _CachedChatImageState extends State<CachedChatImage> {
   @override
   void didUpdateWidget(covariant CachedChatImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.imageUrl != widget.imageUrl ||
+    if (jsonEncode(oldWidget.httpHeaders) != jsonEncode(widget.httpHeaders) ||
+        oldWidget.imageUrl != widget.imageUrl ||
         oldWidget.thumbUrl != widget.thumbUrl ||
         oldWidget.autoDownload != widget.autoDownload) {
       _initImageState();
@@ -73,9 +75,8 @@ class _CachedChatImageState extends State<CachedChatImage> {
   }
 
   String _cacheKey(String url) {
-    final encoded = base64Url.encode(utf8.encode(url)).replaceAll('=', '');
-    final safe = encoded.length > 64 ? encoded.substring(encoded.length - 64) : encoded;
-    return 'chatimg_${url.hashCode.toUnsigned(32).toRadixString(16)}_$safe.img';
+    final scope = jsonEncode([url, widget.httpHeaders]);
+    return 'chatimg_${sha256.convert(utf8.encode(scope))}.img';
   }
 
   Future<File> _cacheFileFor(String url) async {
@@ -88,7 +89,8 @@ class _CachedChatImageState extends State<CachedChatImage> {
   }
 
   Future<File?> _getOrDownloadSimple(String url) {
-    final existing = _inFlight[url];
+    final key = _cacheKey(url);
+    final existing = _inFlight[key];
     if (existing != null) return existing;
 
     final future = () async {
@@ -108,11 +110,11 @@ class _CachedChatImageState extends State<CachedChatImage> {
       } catch (_) {
         return null;
       } finally {
-        _inFlight.remove(url);
+        _inFlight.remove(key);
       }
     }();
 
-    _inFlight[url] = future;
+    _inFlight[key] = future;
     return future;
   }
 

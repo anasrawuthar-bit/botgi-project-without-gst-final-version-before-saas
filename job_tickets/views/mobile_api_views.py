@@ -1,5 +1,11 @@
 import os
 import uuid
+from job_tickets.workspaces import collaboration_workspace, collaboration_users
+
+
+def _work_space(request, user):
+    return collaboration_workspace(user, _mobile_request_workspace(request, user))
+from .sync import replay_safe, revision
 from django.db.models import Avg, Count, Q
 from .helpers import *  # noqa: F401,F403
 from .helpers import (
@@ -175,6 +181,7 @@ def mobile_api_login(request):
             'expires_in': MOBILE_JWT_EXP_SECONDS,
             'user': {
                 'id': user.id,
+                'workspace_id': getattr(_work_space(request, user), 'pk', None),
                 'username': user.username,
                 'full_name': user.get_full_name() or '',
                 'email': user.email or '',
@@ -275,6 +282,7 @@ def mobile_api_qr_login(request):
             'expires_in': MOBILE_JWT_EXP_SECONDS,
             'user': {
                 'id': user.id,
+                'workspace_id': getattr(_work_space(request, user), 'pk', None),
                 'username': user.username,
                 'full_name': user.get_full_name() or '',
                 'email': user.email or '',
@@ -348,7 +356,7 @@ def mobile_api_register_push_token(request):
         platform = MobileDeviceToken.PLATFORM_ANDROID
 
     device_name = (payload.get('device_name') or request.META.get('HTTP_USER_AGENT') or '')[:200]
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
 
     MobileDeviceToken.objects.update_or_create(
         token=token,
@@ -357,6 +365,7 @@ def mobile_api_register_push_token(request):
             'workspace': workspace,
             'platform': platform,
             'device_name': device_name,
+            'handles_alarm_push': platform == 'android' and payload.get('handles_alarm_push') is True,
             'is_active': True,
         },
     )
@@ -379,6 +388,7 @@ def mobile_api_me(request):
         {
             'user': {
                 'id': user.id,
+                'workspace_id': getattr(_work_space(request, user), 'pk', None),
                 'username': user.username,
                 'full_name': user.get_full_name() or '',
                 'email': user.email or '',
@@ -2462,7 +2472,23 @@ def mobile_api_reports_summary(request):
     if not user.is_staff or not user_has_staff_access(user, "reports_financial"):
         return JsonResponse({'error': 'forbidden', 'message': 'Only staff can access reports.'}, status=403)
 
+    workspace = _work_space(request, user)
+    from ..models import CompanyWorkspace
+    if workspace is None and CompanyWorkspace.objects.exists():
+        return JsonResponse({'error': 'workspace_required'}, status=403)
     period = resolve_monthly_summary_period(request)
+    crm = None
+    if user_has_staff_access(user, 'crm') and user_has_staff_access(user, 'crm_reports'):
+        from .crm_views import crm_report_metrics, _crm_company
+        request.current_workspace = workspace
+        metrics = crm_report_metrics(
+            _crm_company(request), user, period['start_of_period'].date(),
+            period['end_of_period'].date() - timezone.timedelta(days=1),
+        )
+        crm = {key: metrics[key] for key in (
+            'new_inquiries_count', 'won_leads_count', 'lost_leads_count',
+            'total_cash_collected', 'active_balance', 'won_balance', 'outstanding_receivables',
+        )}
     report_context = get_monthly_summary_context(
         period['start_of_period'],
         period['end_of_period'],
@@ -2470,6 +2496,7 @@ def mobile_api_reports_summary(request):
         period['end_date_str'],
         preset=period['preset'],
         show_jobs='',
+        workspace=workspace,
     )
 
     top_products = []
@@ -2539,6 +2566,7 @@ def mobile_api_reports_summary(request):
                 'vendor_expense': str(report_context['vendor_expense']),
                 'vendor_profit': str(report_context['vendor_profit']),
             },
+            'crm': crm,
             'top_products': top_products,
         }
     )
@@ -2570,6 +2598,7 @@ def _serialize_task_for_mobile(task, user=None, detailed=False):
 
     data = {
         'id': task.id,
+        'revision': revision(task),
         'task_code': task.task_code or f"TSK-{task.id}",
         'title': task.title,
         'description': task.description,
@@ -2632,13 +2661,14 @@ def _serialize_task_for_mobile(task, user=None, detailed=False):
 
 
 @csrf_exempt
+@replay_safe
 def mobile_api_tasks(request):
     """List or create standalone tasks for technician or staff."""
     user, error_response = authenticate_mobile_request(request)
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
     is_tech = hasattr(user, 'technician_profile')
 
     if request.method == 'POST':
@@ -2648,7 +2678,13 @@ def mobile_api_tasks(request):
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
             payload = request.POST
 
-        from .team_chat_views import task_source
+        from .team_chat_views import task_source, _has_channel_access
+        destination = None
+        if payload.get('destination_channel_id'):
+            from job_tickets.models import ChatChannel
+            destination = get_object_or_404(ChatChannel, workspace=workspace, pk=payload['destination_channel_id'])
+            if not _has_channel_access(destination, user):
+                return JsonResponse({'error':'Conversation unavailable'}, status=403)
         try:
             source = task_source(payload, user, workspace)
         except ValueError:
@@ -2703,15 +2739,15 @@ def mobile_api_tasks(request):
             assigned_to = None
             assigned_user = None
         elif assigned_user_id:
-            assigned_user = User.objects.filter(id=assigned_user_id, is_active=True).first()
+            assigned_user = get_object_or_404(collaboration_users(workspace), pk=assigned_user_id)
             if assigned_user and hasattr(assigned_user, 'technician_profile'):
                 assigned_to = assigned_user.technician_profile
         elif assigned_to_id:
-            assigned_to = TechnicianProfile.objects.filter(id=assigned_to_id).first()
+            assigned_to = get_object_or_404(TechnicianProfile, workspace=workspace, pk=assigned_to_id, user__is_active=True)
             if assigned_to:
                 assigned_user = assigned_to.user
-        elif is_tech and (payload.get('assign_to_me') or payload.get('assigned_to_me')):
-            assigned_to = user.technician_profile
+        elif payload.get('assign_to_me') or payload.get('assigned_to_me'):
+            assigned_to = getattr(user, 'technician_profile', None)
             assigned_user = user
 
         is_private_chat = bool(payload.get('is_private_chat'))
@@ -2720,9 +2756,9 @@ def mobile_api_tasks(request):
         job_code = (payload.get('job_code') or '').strip()
         job_ref = None
         if job_reference_id:
-            job_ref = JobTicket.objects.filter(id=job_reference_id).first()
+            job_ref = get_object_or_404(JobTicket, workspace=workspace, pk=job_reference_id)
         elif job_code:
-            job_ref = JobTicket.objects.filter(job_code=job_code).first()
+            job_ref = get_object_or_404(JobTicket, workspace=workspace, job_code=job_code)
 
         task = Task.objects.create(
             workspace=workspace,
@@ -2761,6 +2797,8 @@ def mobile_api_tasks(request):
         try:
             if source:
                 channel = source.channel
+            elif destination:
+                channel = destination
             elif is_private_chat:
                 channel = ChatChannel.get_or_create_task_channel(task)
             else:
@@ -2774,7 +2812,8 @@ def mobile_api_tasks(request):
                 linked_task=task,
             )
         except Exception:
-            pass
+            if request.headers.get('X-Sync-Id'):
+                raise
 
         initial_message = (payload.get('initial_message') or '').strip()
         if initial_message:
@@ -2800,31 +2839,37 @@ def mobile_api_tasks(request):
     mine_filter = request.GET.get('mine') in ('1', 'true', 'yes') or request.GET.get('scope') == 'mine'
     created_by_filter = request.GET.get('created_by') in ('1', 'true', 'yes') or request.GET.get('scope') in ('created_by', 'assigned_by_me')
 
+    if mine_filter and request.GET.get('alarm_sync') == '1':
+        # A complete, lightweight snapshot avoids dropping alarms outside the first page.
+        active = Task.objects.filter(
+            Q(assigned_to__user=user) | Q(assigned_user=user),
+            workspace=workspace, status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS],
+        )
+        return JsonResponse({'tasks': [
+            dict(id=t.pk, title=t.title, description=t.description[:240], status=t.status,
+                 priority=t.priority, priority_display=t.get_priority_display(), is_mine=True,
+                 has_alarm=t.has_alarm, alarm_time_iso=t.alarm_time.isoformat() if t.alarm_time else '',
+                 due_date_iso=t.due_date.isoformat() if t.due_date else '')
+            for t in active.only('id','title','description','priority','status','has_alarm','alarm_time','due_date')
+        ], 'complete': True})
+
     if pool_filter:
-        base_qs = scope_to_workspace(Task.objects.all(), workspace).filter(
+        base_qs = Task.objects.filter(workspace=workspace).filter(
             assigned_to__isnull=True,
             assigned_user__isnull=True,
             claimed_at__isnull=True,
             status=Task.STATUS_OPEN,
         )
     elif created_by_filter:
-        base_qs = scope_to_workspace(Task.objects.all(), workspace).filter(created_by=user)
-    elif is_tech and not user.is_staff:
-        if mine_filter:
-            base_qs = scope_to_workspace(Task.objects.all(), workspace).filter(assigned_to=user.technician_profile)
-        else:
-            base_qs = Task.objects.filter(assigned_to=user.technician_profile)
-    elif mine_filter:
-        if is_tech:
-            base_qs = scope_to_workspace(Task.objects.all(), workspace).filter(
-                Q(assigned_to=user.technician_profile) | Q(assigned_to__user=user)
-            )
-        else:
-            base_qs = scope_to_workspace(Task.objects.all(), workspace).filter(Q(assigned_to__user=user) | Q(assigned_user=user))
+        base_qs = Task.objects.filter(workspace=workspace).filter(created_by=user)
+    elif mine_filter or not user.is_staff:
+        base_qs = Task.objects.filter(workspace=workspace).filter(
+            Q(assigned_to__user=user) | Q(assigned_user=user)
+        )
     else:
-        base_qs = scope_to_workspace(Task.objects.all(), workspace)
+        base_qs = Task.objects.filter(workspace=workspace)
 
-    workspace_all = scope_to_workspace(Task.objects.all(), workspace)
+    workspace_all = Task.objects.filter(workspace=workspace)
     pool_count = workspace_all.filter(
         assigned_to__isnull=True,
         assigned_user__isnull=True,
@@ -2835,7 +2880,7 @@ def mobile_api_tasks(request):
     # User's assigned tasks count (my tasks)
     if is_tech:
         my_tasks_count = workspace_all.filter(
-            Q(assigned_to=user.technician_profile) | Q(assigned_to__user=user),
+            Q(assigned_user=user) | Q(assigned_to__user=user),
             status__in=[Task.STATUS_OPEN, Task.STATUS_IN_PROGRESS]
         ).count()
     else:
@@ -2916,6 +2961,7 @@ def mobile_api_tasks(request):
 
 
 @csrf_exempt
+@replay_safe
 def mobile_api_task_detail(request, task_id):
     """Get or update full task details including attachments and messages."""
     user, error_response = authenticate_mobile_request(request)
@@ -2925,19 +2971,16 @@ def mobile_api_task_detail(request, task_id):
     if user.is_staff and not user_has_staff_access(user, "task_management"):
         return JsonResponse({'error': 'forbidden', 'message': 'Task management access required.'}, status=403)
 
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
     is_tech = hasattr(user, 'technician_profile')
 
     task = get_object_or_404(
-        scope_to_workspace(
-            Task.objects.select_related('assigned_to__user', 'created_by', 'job_reference'),
-            workspace,
-        ),
+        Task.objects.select_related('assigned_to__user', 'created_by', 'job_reference').filter(workspace=workspace),
         pk=task_id,
     )
 
     tech_profile = getattr(user, 'technician_profile', None)
-    if is_tech and not user.is_staff and task.assigned_to != tech_profile:
+    if not user.is_staff and user != task.get_assigned_user() and user.pk != task.created_by_id:
         if not task.is_claimable:
             return JsonResponse({'error': 'forbidden', 'message': 'You are not assigned to this task.'}, status=403)
 
@@ -2988,15 +3031,15 @@ def mobile_api_task_detail(request, task_id):
                 update_fields.append('due_date')
             if 'assigned_to_id' in payload:
                 aid = payload['assigned_to_id']
-                if aid:
-                    tech = TechnicianProfile.objects.filter(id=aid).first()
-                    if tech:
-                        task.assigned_to = tech
-                        update_fields.append('assigned_to')
-                else:
-                    task.assigned_to = None
-                    update_fields.append('assigned_to')
+                tech = get_object_or_404(TechnicianProfile, workspace=workspace, pk=aid, user__is_active=True) if aid else None
+                task.assigned_to = tech
+                task.assigned_user = tech.user if tech else None
+                task.is_open_to_all = not tech
+                task.claimed_at = None
+                update_fields.extend(['assigned_to', 'assigned_user', 'is_open_to_all', 'claimed_at'])
 
+        if ('has_alarm' in payload or 'alarm_time' in payload) and task.status in (Task.STATUS_DONE, Task.STATUS_CANCELLED):
+            return JsonResponse({'error': 'Task is closed.'}, status=409)
         if 'has_alarm' in payload:
             task.has_alarm = bool(payload['has_alarm'])
             update_fields.append('has_alarm')
@@ -3015,8 +3058,8 @@ def mobile_api_task_detail(request, task_id):
                     if alarm_dt and timezone.is_naive(alarm_dt):
                         alarm_dt = timezone.make_aware(alarm_dt)
                     task.alarm_time = alarm_dt
-                except Exception:
-                    pass
+                except (TypeError, ValueError, OverflowError):
+                    return JsonResponse({'error': 'Invalid alarm time.'}, status=400)
             else:
                 task.alarm_time = None
             update_fields.append('alarm_time')
@@ -3039,7 +3082,7 @@ def mobile_api_technicians(request):
     user, error_response = authenticate_mobile_request(request)
     if error_response:
         return error_response
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
     techs = get_assignable_technician_queryset(workspace).select_related('user')
     tech_data = [
         {
@@ -3059,7 +3102,7 @@ def mobile_api_jobs_quicklist(request):
     user, error_response = authenticate_mobile_request(request)
     if error_response:
         return error_response
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
     qs = scope_to_workspace(JobTicket.objects.exclude(status='Closed'), workspace)
     if not user.is_staff and hasattr(user, 'technician_profile'):
         qs = qs.filter(assigned_to=user.technician_profile)
@@ -3108,15 +3151,16 @@ def _validate_task_attachment(file_obj):
 
 @csrf_exempt
 @require_POST
+@replay_safe
 def mobile_api_task_attachment_upload(request, task_id):
     """Upload an attachment or photo to a task."""
     user, error_response = authenticate_mobile_request(request)
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
-    task = get_object_or_404(scope_to_workspace(Task.objects.all(), workspace), pk=task_id)
-    is_tech = hasattr(user, 'technician_profile') and task.assigned_to == user.technician_profile
+    workspace = _work_space(request, user)
+    task = get_object_or_404(Task.objects.filter(workspace=workspace), pk=task_id)
+    is_tech = task.get_assigned_user() == user
     if user.is_staff:
         if not user_has_staff_access(user, "task_management"):
             return JsonResponse({'error': 'forbidden', 'message': 'Task management access required.'}, status=403)
@@ -3151,15 +3195,16 @@ def mobile_api_task_attachment_upload(request, task_id):
 
 @csrf_exempt
 @require_POST
+@replay_safe
 def mobile_api_task_update_status(request, task_id):
     """Update task status from mobile (in_progress, done, open, cancelled)."""
     user, error_response = authenticate_mobile_request(request)
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
-    task = get_object_or_404(scope_to_workspace(Task.objects.all(), workspace), pk=task_id)
-    is_tech = hasattr(user, 'technician_profile') and task.assigned_to == user.technician_profile
+    workspace = _work_space(request, user)
+    task = get_object_or_404(Task.objects.filter(workspace=workspace), pk=task_id)
+    is_tech = task.get_assigned_user() == user
     if user.is_staff:
         if not user_has_staff_access(user, "task_management"):
             return JsonResponse({'error': 'forbidden', 'message': 'Task management access required.'}, status=403)
@@ -3206,17 +3251,18 @@ def mobile_api_task_accept(request, task_id):
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
     from django.db import transaction
     with transaction.atomic():
-        task = scope_to_workspace(Task.objects.select_for_update(), workspace).filter(id=task_id).first()
+        task = Task.objects.select_for_update().filter(workspace=workspace).filter(id=task_id).first()
         if not task:
             return JsonResponse({'error': 'not_found', 'message': 'Task not found.'}, status=404)
 
         if not task.is_claimable:
             return JsonResponse({'error': 'already_claimed', 'message': 'This task has already been claimed or is closed.'}, status=400)
 
-        task.claim(user)
+        if not task.claim(user):
+            return JsonResponse({'error':'already_claimed'}, status=409)
         msg = TaskMessage.objects.create(
             task=task,
             sender=user,
@@ -3255,8 +3301,8 @@ def mobile_api_task_release(request, task_id):
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
-    task = get_object_or_404(scope_to_workspace(Task.objects.all(), workspace), pk=task_id)
+    workspace = _work_space(request, user)
+    task = get_object_or_404(Task.objects.filter(workspace=workspace), pk=task_id)
 
     assignee = task.get_assigned_user()
     if not (user.is_staff or task.created_by_id == user.id or (assignee and assignee.id == user.id)):
@@ -3293,8 +3339,8 @@ def mobile_api_task_reassign(request, task_id):
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
-    task = get_object_or_404(scope_to_workspace(Task.objects.all(), workspace), pk=task_id)
+    workspace = _work_space(request, user)
+    task = get_object_or_404(Task.objects.filter(workspace=workspace), pk=task_id)
 
     assignee = task.get_assigned_user()
     if not (user.is_staff or task.created_by_id == user.id or (assignee and assignee.id == user.id)):
@@ -3310,7 +3356,7 @@ def mobile_api_task_reassign(request, task_id):
         return JsonResponse({'error': 'missing_param', 'message': 'New assignee ID is required.'}, status=400)
 
     from django.contrib.auth.models import User
-    new_user = get_object_or_404(User, id=new_user_id, is_active=True)
+    new_user = get_object_or_404(collaboration_users(workspace), pk=new_user_id)
     task.reassign(new_user, user)
 
     # Broadcast system notice
@@ -3342,15 +3388,16 @@ def mobile_api_task_reassign(request, task_id):
 
 @csrf_exempt
 @require_POST
+@replay_safe
 def mobile_api_task_message_send(request, task_id):
     """Send a message on a task thread from mobile."""
     user, error_response = authenticate_mobile_request(request)
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
-    task = get_object_or_404(scope_to_workspace(Task.objects.all(), workspace), pk=task_id)
-    is_tech = hasattr(user, 'technician_profile') and task.assigned_to == user.technician_profile
+    workspace = _work_space(request, user)
+    task = get_object_or_404(Task.objects.filter(workspace=workspace), pk=task_id)
+    is_tech = task.get_assigned_user() == user
     if user.is_staff:
         if not user_has_staff_access(user, "task_management"):
             return JsonResponse({'error': 'forbidden', 'message': 'Task management access required.'}, status=403)
@@ -3412,9 +3459,9 @@ def mobile_api_task_messages(request, task_id):
     if error_response:
         return error_response
 
-    workspace = _mobile_request_workspace(request, user)
-    task = get_object_or_404(scope_to_workspace(Task.objects.all(), workspace), pk=task_id)
-    is_tech = hasattr(user, 'technician_profile') and task.assigned_to == user.technician_profile
+    workspace = _work_space(request, user)
+    task = get_object_or_404(Task.objects.filter(workspace=workspace), pk=task_id)
+    is_tech = task.get_assigned_user() == user
     if user.is_staff:
         if not user_has_staff_access(user, "task_management"):
             return JsonResponse({'error': 'forbidden', 'message': 'Task management access required.'}, status=403)
@@ -3592,14 +3639,14 @@ def mobile_api_chat_channels(request):
     from job_tickets.models import ChatChannel, ChannelMember, ChatMessage
     from job_tickets.views.team_chat_views import _has_channel_access
 
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
 
     # 1. Main Workspace Group Channel
     group_channel = ChatChannel.get_or_create_workspace_group(workspace)
     # Ensure current user has a membership record for unread tracking
     group_member, _ = ChannelMember.objects.get_or_create(channel=group_channel, user=user)
     last_group_read = group_member.last_read_message_id or 0
-    group_unread = group_channel.messages.filter(id__gt=last_group_read).exclude(sender=user).count()
+    group_unread = group_channel.messages.filter(id__gt=last_group_read).exclude(sender=user).exclude(deleted_for_users=user).filter(is_deleted_for_everyone=False).count()
     last_group_msg = (
         group_channel.messages
         .exclude(deleted_for_users=user)
@@ -3630,8 +3677,7 @@ def mobile_api_chat_channels(request):
         .prefetch_related('members__user', 'messages__sender')
         .order_by('-updated_at')
     )
-    if workspace:
-        dm_qs = dm_qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+    dm_qs = dm_qs.filter(workspace=workspace)
 
     dm_channels_data = []
     for ch in dm_qs:
@@ -3642,7 +3688,7 @@ def mobile_api_chat_channels(request):
 
         my_mem = next((m for m in ch.members.all() if m.user_id == user.id), None)
         last_read_id = my_mem.last_read_message_id if my_mem else 0
-        unread = ch.messages.filter(id__gt=last_read_id).exclude(sender=user).count()
+        unread = ch.messages.filter(id__gt=last_read_id).exclude(sender=user).exclude(deleted_for_users=user).filter(is_deleted_for_everyone=False).count()
         last_msg = ch.messages.exclude(deleted_for_users=user).select_related('sender').order_by('-id').first()
 
         dm_channels_data.append({
@@ -3665,13 +3711,7 @@ def mobile_api_chat_channels(request):
         })
 
     # 3. Team Members Directory for Starting New DMs
-    team_qs = User.objects.filter(is_active=True).exclude(id=user.id).select_related('technician_profile')
-    if workspace:
-        team_qs = team_qs.filter(
-            Q(companyusermembership__workspace=workspace, companyusermembership__is_active=True) |
-            Q(technician_profile__isnull=False) |
-            Q(is_superuser=True)
-        ).distinct()
+    team_qs = collaboration_users(workspace).exclude(id=user.pk).select_related('technician_profile')
 
     team_members_data = []
     for tm in team_qs.order_by('first_name', 'username')[:60]:
@@ -3713,7 +3753,7 @@ def mobile_api_chat_messages(request, channel_id):
     from job_tickets.views.team_chat_views import _has_channel_access, _serialize_message
 
     channel = get_object_or_404(ChatChannel, id=channel_id)
-    if not _has_channel_access(channel, user):
+    if channel.workspace != _work_space(request, user) or not _has_channel_access(channel, user):
         return JsonResponse({'error': 'forbidden', 'message': 'Access denied to this channel.'}, status=403)
 
     try:
@@ -3744,11 +3784,12 @@ def mobile_api_chat_messages(request, channel_id):
     # Mark as read
     if messages:
         max_id = max(m.id for m in messages)
-        ChannelMember.objects.update_or_create(
-            channel=channel,
-            user=user,
-            defaults={'last_read_message_id': max_id, 'last_read_at': timezone.now()},
-        )
+        ChannelMember.advance_read(channel, user, max_id)
+        from job_tickets.models import MessageReadReceipt
+        MessageReadReceipt.objects.bulk_create([
+            MessageReadReceipt(message=m, user=user)
+            for m in messages if m.sender_id != user.id
+        ], ignore_conflicts=True)
 
     # Read map of other members to determine blue ticks
     member_read_map = dict(
@@ -3771,10 +3812,10 @@ def mobile_api_chat_messages(request, channel_id):
     messages_data = []
     for m in messages:
         item = _serialize_message(m, user, member_read_map=member_read_map)
-        if item.get('media') and item['media'].get('media_url'):
-            url = item['media']['media_url']
-            if not url.startswith(('http://', 'https://')):
-                item['media']['media_url'] = request.build_absolute_uri(url)
+        for key in ("media_url", "thumb_url"):
+            url = (item.get("media") or {}).get(key)
+            if url and not url.startswith(('http://', 'https://')):
+                item["media"][key] = request.build_absolute_uri(url)
         messages_data.append(item)
 
     return JsonResponse({
@@ -3791,6 +3832,7 @@ def mobile_api_chat_messages(request, channel_id):
 
 
 @csrf_exempt
+@replay_safe
 def mobile_api_chat_send_message(request, channel_id):
     """
     Sends a message (text, photo, document, or task card) into the channel from mobile.
@@ -3807,7 +3849,7 @@ def mobile_api_chat_send_message(request, channel_id):
     from job_tickets.views.team_chat_views import _has_channel_access, _serialize_message
 
     channel = get_object_or_404(ChatChannel, id=channel_id)
-    if not _has_channel_access(channel, user):
+    if channel.workspace != _work_space(request, user) or not _has_channel_access(channel, user):
         return JsonResponse({'error': 'forbidden', 'message': 'Access denied to this channel.'}, status=403)
 
     payload = {}
@@ -3828,7 +3870,7 @@ def mobile_api_chat_send_message(request, channel_id):
     linked_task = None
     if linked_task_id:
         try:
-            linked_task = Task.objects.filter(id=int(linked_task_id)).first()
+            linked_task = get_object_or_404(Task, workspace=channel.workspace, pk=int(linked_task_id))
             if linked_task and not msg_type:
                 msg_type = ChatMessage.MSG_TASK_CARD
         except (ValueError, TypeError):
@@ -3837,7 +3879,7 @@ def mobile_api_chat_send_message(request, channel_id):
     reply_to = None
     if reply_to_id:
         try:
-            reply_to = channel.messages.filter(id=int(reply_to_id)).first()
+            reply_to = channel.messages.exclude(deleted_for_users=user).filter(id=int(reply_to_id), is_deleted_for_everyone=False).first()
         except (ValueError, TypeError):
             pass
 
@@ -3867,11 +3909,16 @@ def mobile_api_chat_send_message(request, channel_id):
     if text:
         usernames = set(re.findall(r'@([a-zA-Z0-9_\.\-]+)', text))
         if usernames:
-            mentioned_users = list(User.objects.filter(username__in=usernames, is_active=True))
+            mentioned_users = list(collaboration_users(channel.workspace).filter(username__in=usernames))
 
-    msg = ChatMessage.objects.create(
-        channel=channel,
-        sender=user,
+    client_id = payload.get('client_id') or None
+    if client_id and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(client_id)):
+        return JsonResponse({'error': 'Invalid send identifier'}, status=400)
+    if msg_type not in {'text', 'voice', 'photo', 'document', 'task_card'}:
+        return JsonResponse({'error': 'Invalid message type'}, status=400)
+    if media_file and media_file.size > 25 * 1024 * 1024:
+        return JsonResponse({'error': 'Upload exceeds 25 MB'}, status=413)
+    fields = dict(
         message_type=msg_type,
         text_content=text,
         reply_to=reply_to,
@@ -3881,6 +3928,15 @@ def mobile_api_chat_send_message(request, channel_id):
         media_file_name=file_name,
         media_file_size=file_size,
     )
+    if client_id:
+        msg, created = ChatMessage.objects.get_or_create(
+            channel=channel, sender=user, client_id=client_id, defaults=fields)
+        if not created:
+            if msg.deleted_for_users.filter(pk=user.pk).exists():
+                return JsonResponse({'error': 'Message unavailable'}, status=409)
+            return JsonResponse({'ok': True, 'message': _serialize_message(msg, user)})
+    else:
+        msg = ChatMessage.objects.create(channel=channel, sender=user, **fields)
 
     if mentioned_users:
         msg.mentions.set(mentioned_users)
@@ -3888,17 +3944,13 @@ def mobile_api_chat_send_message(request, channel_id):
     channel.updated_at = timezone.now()
     channel.save(update_fields=['updated_at'])
 
-    ChannelMember.objects.update_or_create(
-        channel=channel,
-        user=user,
-        defaults={'last_read_message_id': msg.id, 'last_read_at': timezone.now()},
-    )
+    ChannelMember.advance_read(channel, user, msg.id)
 
     serialized = _serialize_message(msg, user)
-    if serialized.get('media') and serialized['media'].get('media_url'):
-        url = serialized['media']['media_url']
-        if not url.startswith(('http://', 'https://')):
-            serialized['media']['media_url'] = request.build_absolute_uri(url)
+    for key in ("media_url", "thumb_url"):
+        url = (serialized.get("media") or {}).get(key)
+        if url and not url.startswith(('http://', 'https://')):
+            serialized["media"][key] = request.build_absolute_uri(url)
 
     return JsonResponse({
         'ok': True,
@@ -3928,7 +3980,7 @@ def mobile_api_chat_dm_start(request):
         return JsonResponse({'error': 'bad_request', 'message': 'Target user ID is required.'}, status=400)
 
     try:
-        target_user = User.objects.get(id=int(target_user_id), is_active=True)
+        target_user = collaboration_users(_work_space(request, user)).get(id=int(target_user_id))
     except (User.DoesNotExist, ValueError, TypeError):
         return JsonResponse({'error': 'not_found', 'message': 'Target user not found or inactive.'}, status=404)
 
@@ -3937,7 +3989,7 @@ def mobile_api_chat_dm_start(request):
 
     from job_tickets.models import ChatChannel, ChannelMember
 
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
     channel = ChatChannel.get_or_create_dm_channel(user, target_user, workspace=workspace)
 
     p_name = target_user.get_full_name() or target_user.username
@@ -3968,24 +4020,23 @@ def mobile_api_chat_unread_count(request):
         return error_response
 
     from job_tickets.models import ChatChannel, ChannelMember, ChatMessage
-    workspace = _mobile_request_workspace(request, user)
+    workspace = _work_space(request, user)
 
     # 1. Workspace group unread
     total_unread = 0
     group_channel = ChatChannel.get_or_create_workspace_group(workspace)
     mem = ChannelMember.objects.filter(channel=group_channel, user=user).first()
     last_id = mem.last_read_message_id if mem else 0
-    total_unread += group_channel.messages.filter(id__gt=last_id).exclude(sender=user).count()
+    total_unread += group_channel.messages.filter(id__gt=last_id).exclude(sender=user).exclude(deleted_for_users=user).filter(is_deleted_for_everyone=False).count()
 
     # 2. DMs unread
     dm_channels = ChatChannel.objects.filter(channel_type=ChatChannel.CHANNEL_TYPE_DIRECT, members__user=user)
-    if workspace:
-        dm_channels = dm_channels.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+    dm_channels = dm_channels.filter(workspace=workspace)
 
     for dm in dm_channels:
         dm_mem = ChannelMember.objects.filter(channel=dm, user=user).first()
         dm_last_id = dm_mem.last_read_message_id if dm_mem else 0
-        total_unread += dm.messages.filter(id__gt=dm_last_id).exclude(sender=user).count()
+        total_unread += dm.messages.filter(id__gt=dm_last_id).exclude(sender=user).exclude(deleted_for_users=user).filter(is_deleted_for_everyone=False).count()
 
     return JsonResponse({
         'ok': True,
@@ -4005,7 +4056,7 @@ def mobile_api_chat_delete_message(request, message_id):
     from job_tickets.views.team_chat_views import _has_channel_access, perform_chat_message_delete
 
     msg = get_object_or_404(ChatMessage.objects.select_related('channel'), id=message_id)
-    if not _has_channel_access(msg.channel, user):
+    if msg.channel.workspace != _work_space(request, user) or not _has_channel_access(msg.channel, user):
         return JsonResponse({'error': 'forbidden', 'message': 'Access denied.'}, status=403)
 
     scope = request.POST.get('scope')

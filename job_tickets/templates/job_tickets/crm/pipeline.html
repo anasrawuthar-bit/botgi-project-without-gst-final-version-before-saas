@@ -305,11 +305,11 @@
         <div class="d-flex flex-wrap align-items-center gap-1.5 ms-auto">
             <!-- View Mode Switcher -->
             <div class="btn-group view-switcher border rounded-3 p-1 bg-white shadow-xs" role="group">
-                <a href="?view_mode=board{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                <a href="{% querystring view_mode='board' %}"
                    class="btn btn-sm text-nowrap {% if view_mode == 'board' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
                     <i class="fa-solid fa-table-columns me-1"></i>Board View
                 </a>
-                <a href="?view_mode=list{% if selected_staff != 'my' %}&staff={{ selected_staff }}{% endif %}{% if selected_stage != 'active' %}&stage={{ selected_stage }}{% endif %}{% if selected_category != 'all' %}&category={{ selected_category }}{% endif %}{% if selected_follow_up != 'all' %}&follow_up={{ selected_follow_up }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}" 
+                <a href="{% querystring view_mode='list' %}"
                    class="btn btn-sm text-nowrap {% if view_mode == 'list' %}btn-primary{% else %}btn-light border-0 text-muted{% endif %}">
                     <i class="fa-solid fa-list-ul me-1"></i>List View
                 </a>
@@ -356,6 +356,7 @@
     <!-- Filter & Search Controls Bar -->
     <div class="crm-filter-bar">
         <form method="get" id="crm-filter-form" class="m-0">
+            {% if selected_dept %}<input type="hidden" name="dept" value="{{ selected_dept.id }}">{% endif %}
             <input type="hidden" name="view_mode" value="{{ view_mode }}">
             <input type="hidden" name="staff" id="hidden-staff" value="{{ selected_staff }}">
             <input type="hidden" name="stage" id="hidden-stage" value="{{ selected_stage }}">

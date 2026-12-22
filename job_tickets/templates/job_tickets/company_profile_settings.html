@@ -912,6 +912,25 @@
                                             </div>
                                         </div>
 
+                                        <div data-wa-method-section="external" class="d-none">
+                                            <hr>
+                                            <h5>WhatsApp Bridge · External</h5>
+                                            <p class="small text-muted">Pair in WhatSender Desktop → Channels &amp; Pairing. Keep the app running. ZynDesk sends text and receipt links. Read replies in WhatSender.</p>
+                                            <div class="row g-3">
+                                                <div class="col-md-6"><label for="{{ whatsapp_form.external_url.id_for_label }}">Gateway base URL</label>
+                                                    {{ whatsapp_form.external_url }}{{ whatsapp_form.external_url.errors }}
+                                                    <div class="form-text">Use http://localhost:3005 on this server or HTTPS remotely. Omit /api/v1.</div>
+                                                </div>
+                                                <div class="col-md-6"><label for="{{ whatsapp_form.external_token.id_for_label }}">WhatSender API token</label>
+                                                    {{ whatsapp_form.external_token }}{{ whatsapp_form.external_token.errors }}
+                                                    <div class="form-text">Copy from API Gateway &amp; Token. Re-enter if the URL changes.</div>
+                                                </div>
+                                            </div>
+                                            <div class="d-flex gap-3 align-items-center mt-3 flex-wrap">
+                                                <button type="button" id="wa-external-check" class="btn btn-outline-success btn-sm">Check saved connection</button>
+                                                <span class="small" role="status" id="wa-external-status"></span>
+                                            </div>
+                                        </div>
                                         <div data-wa-method-section="cloud_api">
                                             <hr>
                                             <h5 class="mb-3">Cloud API Credentials</h5>
@@ -1100,6 +1119,8 @@
                                             </div>
 
                                             <hr>
+                                        </div>
+                                        <div data-wa-method-section="bridge external">
                                             <h5 class="mb-3">Bridge Test Message</h5>
                                             <div class="row">
                                                 <div class="col-md-5 mb-3">
@@ -1208,7 +1229,7 @@
                                             </div>
                                             <div class="col-md-5">
                                                 <label class="form-label fw-semibold small text-dark mb-1">
-                                                    <i class="fa-solid fa-clock me-1 text-primary"></i> Scheduled Closing Time
+                                                    <i class="fa-solid fa-clock me-1 text-primary"></i> Send time
                                                 </label>
                                                 {{ whatsapp_form.daily_report_time }}
                                                 <small class="text-muted d-block mt-1">Time to send report (default 21:00 / 9:00 PM).</small>
@@ -2295,92 +2316,16 @@
 
                                     <!-- SMTP Email Configuration Tab Pane -->
                                     <div class="tab-pane fade" id="smtp-settings" role="tabpanel" aria-labelledby="tab-smtp-settings" tabindex="0">
-                                        <!-- Card 1: Mail Server (SMTP) Connection Credentials -->
-                                        <div class="card shadow-sm border mb-4">
-                                            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
-                                                <div class="d-flex align-items-center gap-2">
-                                                    <i class="fa-solid fa-server text-primary"></i>
-                                                    <h6 class="fw-bold mb-0 text-dark">Mail Server (SMTP) Connection Credentials</h6>
-                                                </div>
-                                                <span class="badge bg-light text-secondary border" style="font-size: 0.72rem;">Standard TLS / SSL</span>
-                                            </div>
-                                            <div class="card-body p-3">
-                                                <div class="row g-3">
-                                                    <div class="col-md-8">
-                                                        <label class="form-label small fw-bold text-dark mb-1">SMTP Host Server *</label>
-                                                        {{ smtp_form.host }}
-                                                        <small class="form-text text-muted" style="font-size: 0.73rem;">e.g. <code>smtp.gmail.com</code>, <code>smtp.office365.com</code>, or your domain's mail host.</small>
-                                                    </div>
-                                                    <div class="col-md-4">
-                                                        <label class="form-label small fw-bold text-dark mb-1">SMTP Port *</label>
-                                                        {{ smtp_form.port }}
-                                                        <small class="form-text text-muted" style="font-size: 0.73rem;">Standard: Port 587 (TLS) or 465 (SSL).</small>
-                                                    </div>
+                                        {% include "job_tickets/_smtp_connection.html" %}
 
-                                                    <div class="col-md-6">
-                                                        <label class="form-label small fw-bold text-dark mb-1">Username / Account Email</label>
-                                                        {{ smtp_form.username }}
-                                                        <small class="form-text text-muted" style="font-size: 0.73rem;">Your SMTP username (often your full email address).</small>
-                                                    </div>
-                                                    <div class="col-md-6">
-                                                        <label class="form-label small fw-bold text-dark mb-1">Password / App Password</label>
-                                                        <div class="input-group">
-                                                            {{ smtp_form.password }}
-                                                            <button class="btn btn-outline-secondary" type="button" id="toggle-smtp-pass" title="Toggle visibility">
-                                                                <i class="fa-regular fa-eye" id="smtp-pass-eye"></i>
-                                                            </button>
-                                                        </div>
-                                                        <small class="form-text text-muted" style="font-size: 0.73rem;">For Gmail, use a 16-character App Password (not personal account password).</small>
-                                                    </div>
-
-                                                    <div class="col-md-6">
-                                                        <label class="form-label small fw-bold text-dark mb-1">From Sender Address</label>
-                                                        {{ smtp_form.from_email }}
-                                                        <small class="form-text text-muted" style="font-size: 0.73rem;">Sender name and email (e.g. <code>Your Company &lt;noreply@yourdomain.com&gt;</code>).</small>
-                                                    </div>
-
-                                                    <div class="col-md-6 d-flex align-items-center pt-3">
-                                                        <div class="form-check form-check-inline me-4">
-                                                            {{ smtp_form.use_tls }}
-                                                            <label class="form-check-label small fw-semibold text-dark" for="{{ smtp_form.use_tls.id_for_label }}">Use TLS (Recommended for 587)</label>
-                                                        </div>
-                                                        <div class="form-check form-check-inline">
-                                                            {{ smtp_form.use_ssl }}
-                                                            <label class="form-check-label small fw-semibold text-dark" for="{{ smtp_form.use_ssl.id_for_label }}">Use SSL (For 465)</label>
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                <hr class="my-3">
-
-                                                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
-                                                    <button type="submit" name="smtp_settings_submit" value="1" class="btn btn-primary px-3 py-1.5 fw-semibold shadow-xs">
-                                                        <i class="fa-solid fa-floppy-disk me-1.5"></i>Save Connection Credentials
-                                                    </button>
-
-                                                    <div class="d-flex align-items-center gap-2">
-                                                        <div class="input-group input-group-sm" style="max-width: 280px;">
-                                                            <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-paper-plane"></i></span>
-                                                            <input type="email" id="smtp-test-email-input" class="form-control" placeholder="recipient@example.com" value="{{ request.user.email|default:'' }}">
-                                                        </div>
-                                                        <button type="button" id="btn-test-smtp-connection" class="btn btn-outline-success btn-sm px-3 fw-semibold">
-                                                            <i class="fa-solid fa-vial me-1"></i>Send Test Email
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                <div id="smtp-test-feedback" class="mt-3 d-none"></div>
-                                            </div>
-                                        </div>
-
-                                        <!-- Card 2: Daily Business Summary Email Automation -->
+                                <!-- Card 2: Daily summary -->
                                         <div class="card shadow-sm border mb-4">
                                             <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
                                                 <div class="d-flex align-items-center gap-2">
                                                     <i class="fa-solid fa-envelope-open-text text-primary"></i>
-                                                    <h6 class="fw-bold mb-0 text-dark">Daily Business Summary Email Automation</h6>
+                                                    <h6 class="fw-bold mb-0 text-dark">Daily summary</h6>
                                                 </div>
-                                                <span class="badge bg-light text-primary border" style="font-size: 0.72rem;">Scheduled Dispatch</span>
+                                                <span class="badge bg-light text-primary border" style="font-size: 0.72rem;">{% if smtp_settings.notify_daily_report %}Scheduled{% else %}Off{% endif %}</span>
                                             </div>
                                             <div class="card-body p-3">
                                                 <div class="row g-3 p-3 bg-light border rounded-3 mb-3">
@@ -2388,21 +2333,21 @@
                                                         <div class="form-check">
                                                             {{ smtp_form.notify_daily_report }}
                                                             <label class="form-check-label fw-semibold text-primary" for="{{ smtp_form.notify_daily_report.id_for_label }}">
-                                                                <i class="fa-solid fa-paper-plane me-1"></i> Send Daily Business Summary (Day Report) via Email
+                                                                <i class="fa-solid fa-paper-plane me-1"></i> Email the daily summary
                                                             </label>
                                                         </div>
                                                         <small class="text-muted d-block ms-4">Automatically email the day's tickets, operational metrics, cash drawer balance, and financial daybook summary at scheduled closing time.</small>
                                                     </div>
                                                     <div class="col-md-7">
                                                         <label class="form-label fw-semibold small text-dark mb-1">
-                                                            <i class="fa-solid fa-at me-1 text-primary"></i> Daily Report Recipient Email(s)
+                                                            <i class="fa-solid fa-at me-1 text-primary"></i> Recipients
                                                         </label>
                                                         {{ smtp_form.daily_report_email }}
                                                         <small class="text-muted d-block mt-1">Comma-separate multiple recipients. Leave empty to use company profile email.</small>
                                                     </div>
                                                     <div class="col-md-5">
                                                         <label class="form-label fw-semibold small text-dark mb-1">
-                                                            <i class="fa-solid fa-clock me-1 text-primary"></i> Scheduled Closing Time
+                                                            <i class="fa-solid fa-clock me-1 text-primary"></i> Send time
                                                         </label>
                                                         {{ smtp_form.daily_report_time }}
                                                         <small class="text-muted d-block mt-1">Time to send daily report email (default 21:00 / 9:00 PM).</small>
@@ -2411,7 +2356,7 @@
 
                                                 <div class="d-flex align-items-center justify-content-start">
                                                     <button type="submit" name="smtp_automation_submit" value="1" class="btn btn-primary px-3 py-1.5 fw-semibold shadow-xs">
-                                                        <i class="fa-solid fa-floppy-disk me-1.5"></i>Save Automation Settings
+                                                        <i class="fa-solid fa-floppy-disk me-1.5"></i>Save schedule
                                                     </button>
                                                 </div>
                                             </div>
@@ -3994,17 +3939,38 @@ document.addEventListener('DOMContentLoaded', function () {
         return deliveryMethodSelect ? deliveryMethodSelect.value : 'cloud_api';
     }
 
+    const savedMethod = '{{ whatsapp_form.instance.delivery_method|escapejs }}';
+    async function checkExternal() {
+        const label = document.getElementById('wa-external-status');
+        if (savedMethod !== 'external') {
+            label.textContent = 'Save WhatsApp settings first.';
+            return;
+        }
+        label.textContent = 'Checking saved gateway…';
+        try {
+            const data = await appRequest("{% url 'whatsapp_bridge_status_api' %}");
+            const ready = data.bridge_ok && data.bridge?.connected;
+            label.className = ready ? 'small text-success' : 'small text-danger';
+            label.textContent = ready ? 'Gateway online · WhatsApp linked' :
+                (data.error || 'Gateway online · Link WhatsApp in WhatSender Desktop.');
+        } catch (error) { label.textContent = error.message; }
+    }
+    document.getElementById('wa-external-check')?.addEventListener('click', checkExternal);
     function syncWhatsappMethodUi() {
         const method = currentDeliveryMethod();
         methodSections.forEach(function (section) {
-            section.classList.toggle('d-none', section.dataset.waMethodSection !== method);
+            section.classList.toggle('d-none', !section.dataset.waMethodSection.split(' ').includes(method));
         });
         cloudOnlyFields.forEach(function (field) {
             field.classList.toggle('d-none', method !== 'cloud_api');
         });
 
-        if (method === 'bridge') {
-            fetchBridgeStatus();
+        if (bridgeTestBtn) bridgeTestBtn.disabled = method !== savedMethod;
+        if (method === 'external') {
+            checkExternal();
+        } else if (method === 'bridge') {
+            if (savedMethod === method) fetchBridgeStatus();
+            else setBridgeUi('offline', 'Save WhatsApp settings to start QR login.', '', '');
         } else {
             fetchCloudStatus();
         }
@@ -4348,6 +4314,9 @@ document.addEventListener('DOMContentLoaded', function () {
         deliveryMethodSelect.addEventListener('change', syncWhatsappMethodUi);
     }
     syncWhatsappMethodUi();
+    if (savedMethod === 'bridge') setInterval(() => {
+        if (!document.hidden && currentDeliveryMethod() === 'bridge' && bridgeStatusBadge?.offsetWidth) fetchBridgeStatus();
+    }, 5000);
     const sendDailyReportBtn = document.getElementById('wa-send-daily-report-now-btn');
     const sendDailyReportResult = document.getElementById('wa-daily-report-send-result');
     const sendDailyReportPhone = document.getElementById('wa-daily-report-target-phone');
@@ -5116,84 +5085,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    const testSmtpBtn = document.getElementById('btn-test-smtp-connection');
-    if (testSmtpBtn) {
-        testSmtpBtn.addEventListener('click', function () {
-            const recipientInput = document.getElementById('smtp-test-email-input');
-            const feedbackDiv = document.getElementById('smtp-test-feedback');
-            const recipient = recipientInput ? recipientInput.value.trim() : '';
-            if (!recipient) {
-                alert('Please enter a recipient email address for testing.');
-                return;
-            }
-
-            const hostInput = document.getElementById('{{ smtp_form.host.id_for_label }}');
-            const portInput = document.getElementById('{{ smtp_form.port.id_for_label }}');
-            const userInput = document.getElementById('{{ smtp_form.username.id_for_label }}');
-            const passInput = document.getElementById('{{ smtp_form.password.id_for_label }}');
-            const fromInput = document.getElementById('{{ smtp_form.from_email.id_for_label }}');
-            const tlsCheck = document.getElementById('{{ smtp_form.use_tls.id_for_label }}');
-            const sslCheck = document.getElementById('{{ smtp_form.use_ssl.id_for_label }}');
-
-            testSmtpBtn.disabled = true;
-            testSmtpBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Testing Connection...';
-            feedbackDiv.classList.remove('d-none');
-            feedbackDiv.className = 'mt-3 alert alert-info py-2 px-3 small shadow-sm d-flex align-items-center gap-2';
-            feedbackDiv.innerHTML = '<span class="spinner-border spinner-border-sm text-primary"></span><span>Connecting to SMTP server and validating credentials... Please wait a few seconds.</span>';
-
-            const fd = new FormData();
-            fd.append('test_email', recipient);
-            fd.append('csrfmiddlewaretoken', csrfToken);
-
-            // Pass active form values so testing validates the exact credentials visible on screen
-            if (hostInput) fd.append('host', hostInput.value.trim());
-            if (portInput) fd.append('port', portInput.value.trim());
-            if (userInput) fd.append('username', userInput.value.trim());
-            if (passInput && passInput.value) fd.append('password', passInput.value);
-            if (fromInput) fd.append('from_email', fromInput.value.trim());
-            if (tlsCheck) fd.append('use_tls', tlsCheck.checked ? '1' : '0');
-            if (sslCheck) fd.append('use_ssl', sslCheck.checked ? '1' : '0');
-
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-            fetch("{% url 'smtp_test_connection_api' %}", {
-                method: 'POST',
-                body: fd,
-                signal: controller.signal
-            })
-            .then(res => {
-                clearTimeout(timeoutId);
-                return res.json();
-            })
-            .then(data => {
-                testSmtpBtn.disabled = false;
-                testSmtpBtn.innerHTML = '<i class="fa-solid fa-vial me-1"></i>Send Test Email';
-                feedbackDiv.classList.remove('d-none');
-                if (data.ok) {
-                    feedbackDiv.className = 'mt-3 alert alert-success py-2.5 px-3 small shadow-sm';
-                    feedbackDiv.innerHTML = '<i class="fa-solid fa-circle-check me-1.5 fs-6 text-success"></i><strong>Success!</strong> ' + data.message + ' Refreshing verification status...';
-                    setTimeout(() => window.location.reload(), 1500);
-                } else {
-                    feedbackDiv.className = 'mt-3 alert alert-danger py-2.5 px-3 small shadow-sm';
-                    feedbackDiv.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1.5 fs-6 text-danger"></i><strong>Connection Test Failed:</strong> ' + (data.error || 'Connection failed.');
-                }
-                feedbackDiv.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            })
-            .catch(err => {
-                clearTimeout(timeoutId);
-                testSmtpBtn.disabled = false;
-                testSmtpBtn.innerHTML = '<i class="fa-solid fa-vial me-1"></i>Send Test Email';
-                feedbackDiv.classList.remove('d-none');
-                feedbackDiv.className = 'mt-3 alert alert-danger py-2.5 px-3 small shadow-sm';
-                if (err.name === 'AbortError') {
-                    feedbackDiv.innerHTML = '<i class="fa-solid fa-clock-rotate-left me-1.5 text-danger"></i><strong>Timed Out:</strong> Connection test timed out after 15 seconds. Please check if your host and port are reachable, or switch between SSL (Port 465) and TLS (Port 587).';
-                } else {
-                    feedbackDiv.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1.5 text-danger"></i><strong>Network / Server Error:</strong> ' + (err.message || 'Please check server connectivity.');
-                }
-            });
-        });
-    }
+    {% include "job_tickets/_smtp_test.js" %}
 
     // ── Danger Zone Interactions (Super Admin) ──
     const btnOpenWipeModal = document.getElementById('btn-open-wipe-modal');

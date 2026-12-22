@@ -6,11 +6,13 @@ class VoiceMessagePlayer extends StatefulWidget {
   const VoiceMessagePlayer({
     super.key,
     required this.url,
+    this.download,
     required this.isMe,
     this.initialDurationSeconds = 0,
   });
 
   final String url;
+  final Future<String> Function()? download;
   final bool isMe;
   final int initialDurationSeconds;
 
@@ -75,12 +77,17 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
         await _player.pause();
       } else {
         setState(() => _isLoading = true);
-        await _player.play(UrlSource(widget.url));
+        final local = await widget.download?.call();
+        if (!mounted) return;
+        await _player.play(local == null ? UrlSource(widget.url) : DeviceFileSource(local));
         await _player.setPlaybackRate(_rate);
         if (mounted) setState(() => _isLoading = false);
       }
     } catch (_) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Voice note unavailable. Tap play to retry.')));
+      }
     }
   }
 

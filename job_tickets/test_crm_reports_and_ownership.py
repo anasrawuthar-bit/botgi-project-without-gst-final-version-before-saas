@@ -168,6 +168,60 @@ class CRMReportsAndOwnershipTests(TestCase):
     # ─────────────────────────────────────────────────────────────
     # 1. CRM REPORTS & KPI CALCULATION TESTS
     # ─────────────────────────────────────────────────────────────
+    def test_shared_stage_codes_and_unassigned_balances(self):
+        self.client.force_login(self.admin_user)
+        stages = list(CRMPipelineStage.objects.filter(company=self.company, code='requirements').order_by('pk'))
+        self.assertGreaterEqual(len(stages), 2)
+        first, second = stages[:2]
+        second.is_lost_stage = True
+        second.save()
+        SalesLead.objects.filter(pk=self.lead_s1_active.pk).update(department=first.department, assigned_to=None, category='')
+        SalesLead.objects.filter(pk=self.lead_s2_active.pk).update(department=second.department, stage='requirements')
+        self.lead_s2_active.refresh_from_db()
+        self.assertTrue(self.lead_s2_active.is_closed_lost)
+        ctx = self.client.get(reverse('crm_reports')).context
+        self.assertEqual(ctx['lost_leads_count'], 2)
+        self.assertEqual(ctx['active_balance'], Decimal('50000.00'))
+        self.assertEqual(ctx['totals']['active_value'], ctx['active_pipeline_value'])
+        self.assertEqual(sum(c['count'] for c in ctx['category_metrics']), ctx['new_inquiries_count'])
+        self.assertEqual(sum(c['count'] for c in ctx['stage_metrics']), 4)
+
+    def test_local_midnight_and_old_inquiries(self):
+        from unittest.mock import patch
+        self.client.force_login(self.admin_user)
+        now = timezone.now()
+        old = now - timezone.timedelta(days=60)
+        SalesLead.objects.filter(pk=self.lead_s1_won.pk).update(created_at=old)
+        LeadActivityLog.objects.create(lead=self.lead_s1_won, action_type='stage_change', note='Won')
+        ctx = self.client.get(reverse('crm_reports')).context
+        self.assertEqual(ctx['won_leads_count'], 1)
+        self.assertEqual(sum(c['won_count'] for c in ctx['category_metrics']), 0)
+        self.lead_s1_active.next_follow_up = timezone.localdate()
+        with patch('django.utils.timezone.now', return_value=timezone.make_aware(
+                timezone.datetime.combine(timezone.localdate(), timezone.datetime.min.time()))):
+            self.assertTrue(self.lead_s1_active.is_due_today)
+
+    def test_edit_after_win_does_not_move_conversion(self):
+        self.client.force_login(self.admin_user)
+        event = LeadActivityLog.objects.create(lead=self.lead_s1_won, action_type='stage_change', note='Won')
+        past = timezone.now() - timezone.timedelta(days=45)
+        LeadActivityLog.objects.filter(pk=event.pk).update(created_at=past)
+        SalesLead.objects.filter(pk=self.lead_s1_won.pk).update(created_at=past, updated_at=timezone.now())
+        ctx = self.client.get(reverse('crm_reports')).context
+        self.assertEqual(ctx['won_leads_count'], 0)
+        self.assertEqual(ctx['total_cash_collected'], Decimal('80000.00'))
+
+    def test_current_balances_keep_won_debt_and_ignore_other_overpayments(self):
+        self.client.force_login(self.admin_user)
+        SalesLead.objects.filter(pk=self.lead_s1_won.pk).update(deal_value=Decimal("80000.25"))
+        LeadPayment.objects.create(lead=self.lead_s1_active, amount=Decimal("51000.00"),
+            payment_date=timezone.localdate(), payment_method="upi", created_by=self.staff1,
+            financial_account=self.cash_account)
+        ctx = self.client.get(reverse("crm_reports")).context
+        self.assertEqual(ctx["won_balance"], Decimal("0.25"))
+        self.assertEqual(ctx["active_balance"], Decimal("35000.00"))
+        self.assertEqual(ctx["outstanding_receivables"], Decimal("35000.25"))
+
     def test_crm_reports_view_metrics_and_matrix(self):
         """Dedicated CRM reports page strictly excludes deleted leads and provides staff matrix."""
         self.client.login(username="crm_admin", password="password123")
@@ -233,6 +287,20 @@ class CRMReportsAndOwnershipTests(TestCase):
     # ─────────────────────────────────────────────────────────────
     # 2. LEAD OWNERSHIP & DEFAULT FILTER TESTS
     # ─────────────────────────────────────────────────────────────
+    def test_pipeline_inclusive_week_and_scoped_totals(self):
+        self.client.force_login(self.staff1)
+        today = timezone.localdate()
+        url = reverse('crm_pipeline')
+        for age, expected in [(6, True), (7, False)]:
+            SalesLead.objects.filter(pk=self.lead_s1_active.pk).update(
+                created_at=timezone.now() - timezone.timedelta(days=age))
+            response = self.client.get(url, {'date':'week'})
+            self.assertEqual(self.lead_s1_active in response.context['leads'], expected)
+        response = self.client.get(url, {'date':'all', 'date_from':today.isoformat()})
+        self.assertIn(self.lead_s1_active, response.context['leads'])
+        self.assertEqual(response.context['total_outstanding_balance'],
+                         self.lead_s1_active.balance_amount + self.lead_s1_won.balance_amount)
+
     def test_pipeline_default_shows_only_logged_in_staff_leads(self):
         """Default view on login shows only that staff member's leads (My Leads)."""
         self.client.login(username="staff_amal", password="password123")
@@ -355,19 +423,21 @@ class CRMReportsAndOwnershipTests(TestCase):
         """Pipeline stages currently in use by any leads cannot be deleted."""
         self.client.login(username="crm_admin", password="password123")
         # 'requirements' stage is currently used by lead_s1_active
-        req_stage = CRMPipelineStage.objects.get(company=self.company, code="requirements")
+        req_stage = CRMPipelineStage.objects.get(company=self.company, department__is_default=True, code="requirements")
+        SalesLead.objects.filter(pk=self.lead_s1_active.pk).update(department=req_stage.department)
 
         del_url = reverse("crm_stage_delete", args=[req_stage.id])
         resp = self.client.post(del_url)
 
-        self.assertRedirects(resp, reverse("crm_settings") + "?tab=stages")
+        self.assertRedirects(resp, reverse("crm_settings") + f"?tab=stages&dept={req_stage.department_id}")
         # Stage must still exist in DB
         self.assertTrue(CRMPipelineStage.objects.filter(id=req_stage.id).exists())
 
     def test_in_use_pipeline_stage_cannot_be_renamed_or_modified(self):
         """Pipeline stages currently in use by leads cannot be modified."""
         self.client.login(username="crm_admin", password="password123")
-        req_stage = CRMPipelineStage.objects.get(company=self.company, code="requirements")
+        req_stage = CRMPipelineStage.objects.get(company=self.company, department__is_default=True, code="requirements")
+        SalesLead.objects.filter(pk=self.lead_s1_active.pk).update(department=req_stage.department)
 
         save_url = reverse("crm_stage_save")
         resp = self.client.post(save_url, {
@@ -376,7 +446,7 @@ class CRMReportsAndOwnershipTests(TestCase):
             "code": "modified_stage_code",
         })
 
-        self.assertRedirects(resp, reverse("crm_settings") + "?tab=stages")
+        self.assertRedirects(resp, reverse("crm_settings") + f"?tab=stages&dept={req_stage.department_id}")
         req_stage.refresh_from_db()
         self.assertEqual(req_stage.code, "requirements")
 
@@ -428,7 +498,7 @@ class CRMReportsAndOwnershipTests(TestCase):
 
         for stg in (won_stg, lost_stg):
             resp = self.client.post(reverse("crm_stage_delete", args=[stg.id]))
-            self.assertRedirects(resp, reverse("crm_settings") + "?tab=stages")
+            self.assertRedirects(resp, reverse("crm_settings") + f"?tab=stages&dept={stg.department_id}")
             self.assertTrue(CRMPipelineStage.objects.filter(id=stg.id).exists())
 
     def test_pipeline_hides_won_lost_by_default_and_filters_work(self):
