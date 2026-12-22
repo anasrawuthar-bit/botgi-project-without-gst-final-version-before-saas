@@ -368,13 +368,23 @@ def chat_dm_channel_api(request, user_id):
 @login_required
 @require_GET
 def chat_messages_api(request, channel_id):
-    """Retrieve messages for a channel with incremental polling (after_id)."""
+    """Retrieve messages for a channel with incremental polling (after_id) and history pagination (before_id)."""
     channel = get_object_or_404(ChatChannel, id=channel_id)
     if channel.workspace_id != getattr(_workspace(request), "pk", None) or not _has_channel_access(channel, request.user):
         return JsonResponse({'error': 'Access denied to this channel.'}, status=403)
 
-    after_id = int(request.GET.get('after_id', 0))
-    limit = min(int(request.GET.get('limit', 50)), 100)
+    try:
+        after_id = max(0, int(request.GET.get('after_id', 0) or 0))
+    except (TypeError, ValueError):
+        after_id = 0
+    try:
+        before_id = max(0, int(request.GET.get('before_id', 0) or 0))
+    except (TypeError, ValueError):
+        before_id = 0
+    try:
+        limit = min(max(1, int(request.GET.get('limit', 40) or 40)), 100)
+    except (TypeError, ValueError):
+        limit = 40
 
     qs = (
         channel.messages
@@ -385,14 +395,22 @@ def chat_messages_api(request, channel_id):
         )
         .prefetch_related('mentions')
     )
+    has_more = False
     if after_id > 0:
         messages = list(qs.filter(id__gt=after_id).order_by('id')[:limit])
+    elif before_id > 0:
+        older_batch = list(qs.filter(id__lt=before_id).order_by('-id')[:limit + 1])
+        has_more = len(older_batch) > limit
+        messages = older_batch[:limit]
+        messages.reverse()
     else:
-        messages = list(qs.order_by('-id')[:limit])
+        initial_batch = list(qs.order_by('-id')[:limit + 1])
+        has_more = len(initial_batch) > limit
+        messages = initial_batch[:limit]
         messages.reverse()
 
-    # Update user's read receipt
-    if messages:
+    # Update user's read receipt (skip when paginating older history)
+    if messages and before_id == 0:
         max_id = max(m.id for m in messages)
         ChannelMember.advance_read(channel, request.user, max_id)
         new_receipts = [
@@ -425,6 +443,7 @@ def chat_messages_api(request, channel_id):
         'channel_type': channel.channel_type,
         'is_private': channel.is_private,
         'messages': serialized,
+        'has_more': has_more,
         'deleted_message_ids': deleted_ids,
         'hidden_message_ids': hidden_ids,
         'member_reads': {str(k): (v or 0) for k, v in member_read_map.items()},

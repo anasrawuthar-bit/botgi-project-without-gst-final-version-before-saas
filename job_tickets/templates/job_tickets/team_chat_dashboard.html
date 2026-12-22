@@ -2335,6 +2335,9 @@ function initChatScrollListener() {
             }
         }
         pruneVisibleMentions();
+        if (area.scrollTop < 100 && hasMoreMessages && !isLoadingOlder && oldestMessageId > 0) {
+            loadOlderMessages();
+        }
     }, { passive: true });
 }
 
@@ -2542,12 +2545,26 @@ document.addEventListener('DOMContentLoaded', function () {
     loadMessages(true);
     syncUnreadAndChannels();
 
+    let chatPollTick = 0;
     pollInterval = setInterval(function () {
+        chatPollTick += 1;
+        if (document.hidden && chatPollTick % 3 !== 0) {
+            return;
+        }
         if (currentActiveMode === 'chat') {
             loadMessages(false);
         }
-        syncUnreadAndChannels();
+        if (chatPollTick % 2 === 0 || document.hidden) {
+            syncUnreadAndChannels();
+        }
     }, 3500);
+
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && currentActiveMode === 'chat') {
+            loadMessages(false);
+            syncUnreadAndChannels();
+        }
+    });
 
     const toggleBtn = document.getElementById('mobile-sidebar-toggle');
     if (toggleBtn) {
@@ -2648,6 +2665,9 @@ function selectChannel(channelId, channelName, isPrivate, channelType) {
     composer.value=sessionStorage.getItem(draftKey())||'';
     clearPendingFile();chatMuted=false;chatPreference();
     lastMessageId = 0;
+    oldestMessageId = 0;
+    hasMoreMessages = false;
+    isLoadingOlder = false;
     lastRenderedDateKey = '';
     resetMentionJumpQueue();
     cancelReply();
@@ -2700,6 +2720,98 @@ function openDirectMessage(userId, userName) {
 }
 
 let mentionJumpQueue = [];
+let oldestMessageId = 0;
+let hasMoreMessages = false;
+let isLoadingOlder = false;
+
+function renderLoadOlderBar(area) {
+    if (!area) return;
+    let bar = document.getElementById('chatLoadOlderBar');
+    if (!hasMoreMessages) {
+        if (bar) bar.remove();
+        return;
+    }
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'chatLoadOlderBar';
+        bar.className = 'text-center py-2';
+        bar.innerHTML = `<button type="button" class="btn btn-sm btn-light border rounded-pill px-3 py-1 text-muted small shadow-xs" id="chatLoadOlderBtn" onclick="loadOlderMessages()"><i class="fa-solid fa-clock-rotate-left me-1"></i>Load earlier messages</button>`;
+        area.prepend(bar);
+    } else if (area.firstChild !== bar) {
+        area.prepend(bar);
+    }
+    const btn = document.getElementById('chatLoadOlderBtn');
+    if (btn) {
+        btn.disabled = isLoadingOlder;
+        btn.innerHTML = isLoadingOlder
+            ? `<span class="spinner-border spinner-border-sm me-1" role="status"></span>Loading...`
+            : `<i class="fa-solid fa-clock-rotate-left me-1"></i>Load earlier messages`;
+    }
+}
+
+function loadOlderMessages() {
+    if (isLoadingOlder || !hasMoreMessages || !oldestMessageId) return;
+    const area = document.getElementById('chatMessagesArea');
+    if (!area) return;
+
+    const requestedChannel = currentChannelId;
+    isLoadingOlder = true;
+    renderLoadOlderBar(area);
+
+    fetch(`/api/chat/${currentChannelId}/messages/?before_id=${oldestMessageId}&limit=40`)
+        .then(res => res.json())
+        .then(data => {
+            if (requestedChannel !== currentChannelId) return;
+            isLoadingOlder = false;
+            if (!data.ok || !Array.isArray(data.messages)) {
+                renderLoadOlderBar(area);
+                return;
+            }
+
+            hasMoreMessages = Boolean(data.has_more);
+            if (data.messages.length > 0) {
+                const prevHeight = area.scrollHeight;
+                const prevScrollTop = area.scrollTop;
+                const savedDateKey = lastRenderedDateKey;
+                lastRenderedDateKey = '';
+
+                const frag = document.createDocumentFragment();
+                data.messages.forEach(msg => {
+                    if (!document.getElementById('chat-msg-' + msg.id)) {
+                        renderMessageBubble(msg, frag);
+                        if (!msg.is_me && msg.message_type !== 'system' && msg.is_mentioned) {
+                            if (!mentionJumpQueue.includes(msg.id)) {
+                                mentionJumpQueue.unshift(msg.id);
+                            }
+                        }
+                    }
+                });
+
+                // Restore date key to avoid affecting future appended messages
+                lastRenderedDateKey = savedDateKey;
+                oldestMessageId = data.messages[0].id;
+
+                const bar = document.getElementById('chatLoadOlderBar');
+                if (bar && bar.nextSibling) {
+                    area.insertBefore(frag, bar.nextSibling);
+                } else {
+                    area.prepend(frag);
+                }
+                renderLoadOlderBar(area);
+
+                // Preserve exact scroll position after prepending older messages
+                area.scrollTop = prevScrollTop + (area.scrollHeight - prevHeight);
+                updateJumpMentionButton();
+            } else {
+                hasMoreMessages = false;
+                renderLoadOlderBar(area);
+            }
+        })
+        .catch(() => {
+            isLoadingOlder = false;
+            renderLoadOlderBar(area);
+        });
+}
 
 function resetMentionJumpQueue() {
     mentionJumpQueue = [];
@@ -2847,6 +2959,12 @@ function loadMessages(forceScroll) {
                 if (emptyNotice) emptyNotice.remove();
 
                 const wasInitialLoad = lastMessageId === 0;
+                if (wasInitialLoad) {
+                    hasMoreMessages = Boolean(data.has_more);
+                    if (data.messages.length > 0) {
+                        oldestMessageId = data.messages[0].id;
+                    }
+                }
                 let hasNew = false;
                 let triggerChime = false;
                 let triggerIncomingSound = false;
@@ -2893,6 +3011,9 @@ function loadMessages(forceScroll) {
                             const dot = document.getElementById('scrollBottomUnreadDot');
                             if (dot) dot.classList.remove('d-none');
                         }
+                    }
+                    if (hasMoreMessages) {
+                        renderLoadOlderBar(area);
                     }
                     setTimeout(pruneVisibleMentions, 250);
                     updateJumpMentionButton();
