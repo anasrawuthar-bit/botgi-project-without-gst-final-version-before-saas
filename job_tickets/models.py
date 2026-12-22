@@ -3962,6 +3962,12 @@ class SMTPSettings(models.Model):
         status = "Verified" if self.is_verified else "Unverified"
         return f"SMTP ({self.host}:{self.port}) - {status}"
 
+    @classmethod
+    def get_settings(cls, workspace=None):
+        """Never borrow credentials or report recipients from another workspace."""
+        config = cls.objects.filter(workspace=workspace).first()
+        return config or cls.objects.create(workspace=workspace)
+
 
 class PasswordResetOTP(models.Model):
     """Stores hashed 6-digit email OTPs for forgot-password resets."""
@@ -3989,12 +3995,6 @@ class PasswordResetOTP(models.Model):
 
     def __str__(self):
         return f"PasswordResetOTP({self.user.username}, used={self.is_used})"
-
-    @classmethod
-    def get_settings(cls, workspace=None):
-        """Never borrow credentials or report recipients from another workspace."""
-        config = cls.objects.filter(workspace=workspace).first()
-        return config or cls.objects.create(workspace=workspace)
 
 
 
