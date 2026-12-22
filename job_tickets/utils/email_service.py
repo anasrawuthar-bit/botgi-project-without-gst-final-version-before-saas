@@ -19,6 +19,101 @@ from ..whatsapp_service import generate_daily_report_context
 logger = logging.getLogger(__name__)
 
 
+def mask_email(email: str) -> str:
+    """Return a masked email showing only the first and last few characters."""
+    raw = (email or '').strip()
+    if '@' not in raw:
+        return '***'
+    local, domain = raw.split('@', 1)
+    if len(local) <= 2:
+        masked_local = local[0] + '*' if local else '*'
+    elif len(local) <= 4:
+        masked_local = local[0] + ('*' * (len(local) - 2)) + local[-1]
+    else:
+        masked_local = local[:2] + ('*' * max(3, min(8, len(local) - 4))) + local[-2:]
+
+    domain_parts = domain.rsplit('.', 1)
+    if len(domain_parts) == 2:
+        d_name, tld = domain_parts
+        if len(d_name) <= 2:
+            masked_domain = (d_name[0] if d_name else '') + '***'
+        else:
+            masked_domain = d_name[:2] + ('*' * max(2, min(5, len(d_name) - 2)))
+        return f"{masked_local}@{masked_domain}.{tld}"
+    return f"{masked_local}@{domain[:2]}***"
+
+
+def send_password_reset_otp_email(user, otp_code: str, workspace=None) -> tuple[bool, str]:
+    """Send a 6-digit password reset OTP email via the configured SMTPSettings."""
+    recipient = (getattr(user, 'email', '') or '').strip()
+    if not recipient:
+        return False, 'No email address is configured on this user account.'
+    try:
+        validate_email(recipient)
+    except ValidationError:
+        return False, 'The email address on this user account is invalid.'
+
+    smtp_qs = SMTPSettings.objects.all()
+    smtp_settings = (
+        smtp_qs.filter(workspace=workspace).first()
+        if workspace is not None
+        else smtp_qs.first()
+    ) or smtp_qs.first()
+
+    if not smtp_settings or not (smtp_settings.host or '').strip():
+        return False, 'SMTP email server is not configured. Please contact your administrator.'
+    if not getattr(smtp_settings, 'enable_password_reset_otp', True):
+        return False, 'Password reset via email OTP is currently disabled by your administrator.'
+
+    try:
+        backend = get_smtp_backend(smtp_settings)
+    except ValueError as exc:
+        return False, str(exc)
+
+    profile = CompanyProfile.objects.filter(workspace=workspace).first() if workspace else CompanyProfile.objects.first()
+    company_name = (profile.company_name if profile and profile.company_name else 'ZynDesk').strip()
+    from_addr = (
+        (smtp_settings.from_email or '').strip()
+        or (smtp_settings.username or '').strip()
+        or 'noreply@yourdomain.com'
+    )
+    display_name = user.get_full_name() or user.username
+    subject = f"{company_name} — Password Reset OTP: {otp_code}"
+    plain_text = (
+        f"Hello {display_name},\n\n"
+        f"We received a request to reset the password for your {company_name} account ({user.username}).\n\n"
+        f"Your 6-digit verification OTP is: {otp_code}\n\n"
+        f"This code will expire in 10 minutes. Do not share this code with anyone.\n\n"
+        f"If you did not request a password reset, you can safely ignore this email.\n\n"
+        f"— {company_name}"
+    )
+    html_content = (
+        f"<div style=\"font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;\">"
+        f"<h2 style=\"margin:0 0 12px;color:#0f172a;font-size:20px;\">{company_name} Password Reset</h2>"
+        f"<p style=\"color:#334155;font-size:14px;line-height:1.5;\">Hello <strong>{display_name}</strong>,</p>"
+        f"<p style=\"color:#334155;font-size:14px;line-height:1.5;\">Use the 6-digit OTP below to reset the password for account <strong>{user.username}</strong>:</p>"
+        f"<div style=\"margin:20px 0;padding:16px;text-align:center;background:#f8fafc;border:1px dashed #94a3b8;border-radius:10px;font-size:28px;font-weight:700;letter-spacing:8px;color:#1d4ed8;\">{otp_code}</div>"
+        f"<p style=\"color:#64748b;font-size:12px;line-height:1.5;\">This OTP expires in <strong>10 minutes</strong>. Do not share it with anyone. If you did not request this reset, please ignore this email.</p>"
+        f"</div>"
+    )
+    try:
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=plain_text,
+            from_email=from_addr,
+            to=[recipient],
+            connection=backend,
+        )
+        msg.attach_alternative(html_content, 'text/html')
+        sent = msg.send(fail_silently=False)
+        if sent != 1:
+            return False, 'Mail server did not accept the OTP email.'
+        return True, f"OTP sent to {mask_email(recipient)}."
+    except Exception as exc:
+        logger.exception("Failed sending password reset OTP email to user %s", user.username)
+        return False, f"Failed to send OTP email: {exc}"
+
+
 def generate_daily_email_report_context(target_date=None, workspace=None) -> dict[str, Any]:
     """
     Compiles comprehensive operational, ticket, and financial figures

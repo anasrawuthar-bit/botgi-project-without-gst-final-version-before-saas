@@ -464,12 +464,29 @@ def company_profile_settings(request):
             expires_at__gt=timezone.now()
         ).order_by('-created_at').first()
 
+    from ..utils.email_service import mask_email
+    reset_users_qs = User.objects.filter(is_active=True).exclude(email='').exclude(email__isnull=True).order_by('username')
+    if workspace:
+        reset_users_qs = reset_users_qs.filter(
+            Q(workspace_memberships__workspace=workspace) | Q(id=request.user.id)
+        ).distinct()
+    smtp_reset_users = [
+        {
+            'id': u.id,
+            'username': u.username,
+            'full_name': u.get_full_name() or u.username,
+            'masked_email': mask_email(u.email),
+        }
+        for u in reset_users_qs
+    ]
+
     context = {
         'form': form,
         'profile': profile,
         'whatsapp_form': whatsapp_form,
         'smtp_form': smtp_form,
         'smtp_settings': smtp_settings,
+        'smtp_reset_users': smtp_reset_users,
         'active_recovery_vault': active_recovery_vault,
         'initial_tab': initial_tab,
         'wa_recommended_public_site_url': request.build_absolute_uri('/').rstrip('/'),

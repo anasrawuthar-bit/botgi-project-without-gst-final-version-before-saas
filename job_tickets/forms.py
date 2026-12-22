@@ -1169,6 +1169,13 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if 'delivery_method' in self.fields:
+            self.fields['delivery_method'].choices = [
+                (val, label) for val, label in self.fields['delivery_method'].choices
+                if val != WhatsAppIntegrationSettings.DELIVERY_BRIDGE
+            ]
+            if self.instance and self.instance.delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE:
+                self.initial['delivery_method'] = WhatsAppIntegrationSettings.DELIVERY_EXTERNAL
         for field_name in ('api_version', 'template_language_code', 'daily_report_phone', 'daily_report_time', 'daily_report_template'):
             if field_name in self.fields:
                 self.fields[field_name].required = False
@@ -1261,6 +1268,7 @@ class SMTPSettingsForm(forms.ModelForm):
             'notify_daily_report',
             'daily_report_email',
             'daily_report_time',
+            'enable_password_reset_otp',
         ]
         widgets = {
             'host': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. smtp.yourdomain.com'}),
@@ -1271,6 +1279,7 @@ class SMTPSettingsForm(forms.ModelForm):
             'use_ssl': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             'from_email': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Company Name <noreply@yourdomain.com>'}),
             'notify_daily_report': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+            'enable_password_reset_otp': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
 
     def clean(self):

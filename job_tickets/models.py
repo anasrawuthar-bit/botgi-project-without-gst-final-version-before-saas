@@ -3947,6 +3947,10 @@ class SMTPSettings(models.Model):
         blank=True,
         help_text="Last date for which the automatic daily email report was dispatched."
     )
+    enable_password_reset_otp = models.BooleanField(
+        default=True,
+        help_text="Allow users to reset forgotten passwords using an email OTP sent through this SMTP server."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3957,6 +3961,34 @@ class SMTPSettings(models.Model):
     def __str__(self):
         status = "Verified" if self.is_verified else "Unverified"
         return f"SMTP ({self.host}:{self.port}) - {status}"
+
+
+class PasswordResetOTP(models.Model):
+    """Stores hashed 6-digit email OTPs for forgot-password resets."""
+    MAX_ATTEMPTS = 5
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='password_reset_otps')
+    email = models.EmailField()
+    otp_hash = models.CharField(max_length=128)
+    reset_token = models.CharField(max_length=96, blank=True, default='', db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    is_used = models.BooleanField(default=False)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', 'is_used', '-created_at']),
+        ]
+
+    @property
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+    def __str__(self):
+        return f"PasswordResetOTP({self.user.username}, used={self.is_used})"
 
     @classmethod
     def get_settings(cls, workspace=None):

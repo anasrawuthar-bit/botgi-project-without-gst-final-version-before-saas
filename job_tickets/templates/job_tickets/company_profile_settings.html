@@ -882,36 +882,6 @@
                                                 {% endif %}
                                             </div>
                                         </div>
-                                        <div data-wa-method-section="bridge">
-                                            <hr>
-                                            <h5 class="mb-3">WhatsApp Bridge Connection</h5>
-                                            <div class="row g-3">
-                                                <div class="col-md-7">
-                                                    <label class="form-label small fw-semibold text-muted mb-1">Bridge Base URL</label>
-                                                    <div class="input-group">
-                                                        {{ whatsapp_form.bridge_base_url }}
-                                                        <button class="btn btn-outline-secondary" type="button" onclick="document.getElementById('{{ whatsapp_form.bridge_base_url.id_for_label }}').value = 'http://127.0.0.1:3001';">Use Local</button>
-                                                    </div>
-                                                    <div class="form-text small text-muted">
-                                                        Keep <code>http://127.0.0.1:3001</code> for local bridge, or enter your external desktop/VPS bridge URL (e.g. <code>https://wa.yourdomain.com</code>).
-                                                    </div>
-                                                    {% if whatsapp_form.bridge_base_url.errors %}
-                                                        <div class="text-danger small mt-1">{{ whatsapp_form.bridge_base_url.errors|striptags }}</div>
-                                                    {% endif %}
-                                                </div>
-                                                <div class="col-md-5">
-                                                    <label class="form-label small fw-semibold text-muted mb-1">Bridge API Secret (Optional)</label>
-                                                    {{ whatsapp_form.bridge_api_secret }}
-                                                    <div class="form-text small text-muted">
-                                                        Matches <code>WA_BRIDGE_SECRET</code> on a remote bridge server (sent as <code>X-Bridge-Secret</code>).
-                                                    </div>
-                                                    {% if whatsapp_form.bridge_api_secret.errors %}
-                                                        <div class="text-danger small mt-1">{{ whatsapp_form.bridge_api_secret.errors|striptags }}</div>
-                                                    {% endif %}
-                                                </div>
-                                            </div>
-                                        </div>
-
                                         <div data-wa-method-section="external" class="d-none">
                                             <hr>
                                             <h5>WhatsApp Bridge · External</h5>
@@ -1063,64 +1033,8 @@
                                             </div>
                                         </div>
 
-                                        <div data-wa-method-section="bridge">
+                                        <div data-wa-method-section="external">
                                             <hr>
-                                            <h5 class="mb-3">Bridge QR Login</h5>
-                                            <div class="row">
-                                                <div class="col-lg-7 mb-3">
-                                                    <div class="card h-100">
-                                                        <div class="card-body">
-                                                            <div class="d-flex align-items-center justify-content-between mb-2">
-                                                                <span class="fw-semibold">Bridge Session</span>
-                                                                <span id="wa-bridge-status-badge" class="badge bg-secondary">Checking...</span>
-                                                            </div>
-                                                            <p id="wa-bridge-status-text" class="text-muted mb-3">Checking local WhatsApp bridge...</p>
-                                                            <p id="wa-bridge-status-help" class="small text-muted mb-3"></p>
-                                                            <div class="d-flex flex-wrap gap-2">
-                                                                <button type="button" class="btn btn-outline-primary btn-sm" id="wa-bridge-refresh-btn">
-                                                                    <i class="fas fa-sync-alt"></i> Refresh QR
-                                                                </button>
-                                                                <button type="button" class="btn btn-outline-warning btn-sm" id="wa-bridge-restart-btn">
-                                                                    <i class="fas fa-redo"></i> Restart Bridge Session
-                                                                </button>
-                                                                <button type="button" class="btn btn-outline-secondary btn-sm" id="wa-bridge-clean-reset-btn" title="Kill Chrome locks, wipe corrupted session folder, and start fresh for a new QR">
-                                                                    <i class="fas fa-broom"></i> Clean Reset & New QR
-                                                                </button>
-                                                                <button type="button" class="btn btn-outline-danger btn-sm" id="wa-bridge-logout-btn">
-                                                                    <i class="fas fa-sign-out-alt"></i> Logout Session
-                                                                </button>
-                                                                <button type="button" class="btn btn-outline-dark btn-sm" id="wa-bridge-logs-toggle-btn">
-                                                                    <i class="fas fa-terminal"></i> Show Logs
-                                                                </button>
-                                                            </div>
-                                                            <div id="wa-bridge-logs-panel" class="d-none mt-3 border rounded bg-dark text-light p-2">
-                                                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                                                    <span class="small fw-semibold text-warning"><i class="fas fa-terminal me-1"></i>Bridge Logs</span>
-                                                                    <button type="button" class="btn btn-outline-light btn-sm py-0 px-2" id="wa-bridge-logs-refresh-btn">Refresh</button>
-                                                                </div>
-                                                                <div class="small text-danger fw-semibold mb-1">Errors (stderr)</div>
-                                                                <pre id="wa-bridge-logs-err" class="small mb-2 p-2 rounded bg-black text-danger-emphasis" style="max-height: 150px; overflow: auto; white-space: pre-wrap;">Loading...</pre>
-                                                                <div class="small text-info fw-semibold mb-1">Output (stdout)</div>
-                                                                <pre id="wa-bridge-logs-out" class="small mb-0 p-2 rounded bg-black text-light" style="max-height: 150px; overflow: auto; white-space: pre-wrap;">Loading...</pre>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <div class="col-lg-5 mb-3">
-                                                    <div class="card h-100">
-                                                        <div class="card-body text-center">
-                                                            <div id="wa-bridge-qr-empty" class="text-muted small py-4">
-                                                                QR code will appear here.
-                                                            </div>
-                                                            <img id="wa-bridge-qr-img" src="" alt="WhatsApp bridge QR code" class="img-fluid border rounded d-none" style="max-width: 320px;">
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            <hr>
-                                        </div>
-                                        <div data-wa-method-section="bridge external">
                                             <h5 class="mb-3">Bridge Test Message</h5>
                                             <div class="row">
                                                 <div class="col-md-5 mb-3">
@@ -2359,6 +2273,52 @@
                                                         <i class="fa-solid fa-floppy-disk me-1.5"></i>Save schedule
                                                     </button>
                                                 </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Card 3: User Password Reset via Email OTP -->
+                                        <div class="card shadow-sm border mb-4" id="smtp-password-reset-card">
+                                            <div class="card-header bg-light py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <i class="fa-solid fa-key text-primary"></i>
+                                                    <h6 class="fw-bold mb-0 text-dark">User Password Reset (Email OTP)</h6>
+                                                </div>
+                                                <span class="badge bg-light text-primary border" style="font-size: 0.72rem;">{% if smtp_settings.enable_password_reset_otp %}Enabled{% else %}Disabled{% endif %}</span>
+                                            </div>
+                                            <div class="card-body p-3">
+                                                <div class="form-check mb-3">
+                                                    {{ smtp_form.enable_password_reset_otp }}
+                                                    <label class="form-check-label fw-semibold text-dark" for="{{ smtp_form.enable_password_reset_otp.id_for_label }}">
+                                                        Allow Forgot Password reset via Email OTP on Login screen
+                                                    </label>
+                                                    <small class="text-muted d-block">Users receive a 6-digit OTP on their masked email address (valid for 10 minutes, max 5 attempts).</small>
+                                                </div>
+                                                <button type="submit" name="smtp_settings_submit" value="1" class="btn btn-sm btn-outline-primary mb-3">
+                                                    <i class="fa-solid fa-floppy-disk me-1"></i>Save OTP Setting
+                                                </button>
+                                                <hr class="my-3">
+                                                <label for="smtp-reset-user-select" class="form-label fw-semibold small text-dark mb-1">
+                                                    <i class="fa-solid fa-user-shield me-1 text-primary"></i>Send Password Reset OTP to a User
+                                                </label>
+                                                <div class="row g-2 align-items-center">
+                                                    <div class="col-md-8">
+                                                        <select id="smtp-reset-user-select" class="form-select">
+                                                            <option value="">Select user...</option>
+                                                            {% for u in smtp_reset_users %}
+                                                                <option value="{{ u.id }}">{{ u.full_name }} (@{{ u.username }}) — {{ u.masked_email }}</option>
+                                                            {% endfor %}
+                                                        </select>
+                                                    </div>
+                                                    <div class="col-md-4">
+                                                        <button type="button" id="btn-smtp-send-reset-otp" class="btn btn-primary w-100">
+                                                            <i class="fa-solid fa-paper-plane me-1"></i>Send Reset OTP
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                {% if not smtp_reset_users %}
+                                                    <small class="text-muted d-block mt-2">No active users in this workspace have an email address configured yet.</small>
+                                                {% endif %}
+                                                <div id="smtp-reset-otp-feedback" class="small mt-2 d-none" role="status" aria-live="polite"></div>
                                             </div>
                                         </div>
                                     </div>
@@ -3968,10 +3928,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (bridgeTestBtn) bridgeTestBtn.disabled = method !== savedMethod;
         if (method === 'external') {
             checkExternal();
-        } else if (method === 'bridge') {
-            if (savedMethod === method) fetchBridgeStatus();
-            else setBridgeUi('offline', 'Save WhatsApp settings to start QR login.', '', '');
-        } else {
+        } else if (method === 'cloud_api') {
             fetchCloudStatus();
         }
     }
@@ -5212,6 +5169,47 @@ document.addEventListener('DOMContentLoaded', function () {
                     errorEl.innerText = 'Network error while restoring data.';
                 }
             });
+        });
+    }
+    const btnSendResetOtp = document.getElementById('btn-smtp-send-reset-otp');
+    if (btnSendResetOtp) {
+        btnSendResetOtp.addEventListener('click', function () {
+            const sel = document.getElementById('smtp-reset-user-select');
+            const feedback = document.getElementById('smtp-reset-otp-feedback');
+            const userId = sel ? sel.value : '';
+            if (!userId) {
+                if (feedback) {
+                    feedback.className = 'small mt-2 alert alert-warning py-2 px-3';
+                    feedback.textContent = 'Please select a user first.';
+                }
+                return;
+            }
+            const csrfInput = document.querySelector('[name=csrfmiddlewaretoken]');
+            const token = csrfInput ? csrfInput.value : '';
+            const fd = new FormData();
+            fd.append('user_id', userId);
+            fd.append('csrfmiddlewaretoken', token);
+            btnSendResetOtp.disabled = true;
+            const origHtml = btnSendResetOtp.innerHTML;
+            btnSendResetOtp.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sending...';
+            fetch("{% url 'smtp_send_user_reset_otp_api' %}", { method: 'POST', body: fd })
+                .then(res => res.json().then(data => ({ ok: res.ok, data })))
+                .then(({ ok, data }) => {
+                    btnSendResetOtp.disabled = false;
+                    btnSendResetOtp.innerHTML = origHtml;
+                    if (feedback) {
+                        feedback.className = 'small mt-2 alert py-2 px-3 ' + (ok && data.ok ? 'alert-success' : 'alert-danger');
+                        feedback.textContent = data.message || (ok ? 'OTP sent.' : 'Could not send OTP.');
+                    }
+                })
+                .catch(() => {
+                    btnSendResetOtp.disabled = false;
+                    btnSendResetOtp.innerHTML = origHtml;
+                    if (feedback) {
+                        feedback.className = 'small mt-2 alert alert-danger py-2 px-3';
+                        feedback.textContent = 'Network error while sending reset OTP.';
+                    }
+                });
         });
     }
 });

@@ -11,6 +11,9 @@ urlpatterns = [
     # Public-facing views
     path('', views.home, name='home'),
     path('login/', views.login_view, name='login'),
+    path('forgot-password/', views.forgot_password_view, name='forgot_password'),
+    path('forgot-password/verify/', views.forgot_password_verify_view, name='forgot_password_verify'),
+    path('forgot-password/reset/', views.forgot_password_reset_view, name='forgot_password_reset'),
     path('logout/', views.logout_view, name='logout'),
     
     path('unauthorized/', views.unauthorized, name='unauthorized'),
@@ -249,6 +252,7 @@ urlpatterns = [
 
     # SMTP & Danger Zone Management
     path('staff/smtp/test/', views.smtp_test_connection_api, name='smtp_test_connection_api'),
+    path('staff/smtp/send-reset-otp/', views.smtp_send_user_reset_otp_api, name='smtp_send_user_reset_otp_api'),
     path('staff/danger-zone/wipe-data/', views.danger_zone_wipe_data_api, name='danger_zone_wipe_data_api'),
     path('staff/danger-zone/restore-vault/', views.danger_zone_restore_vault_api, name='danger_zone_restore_vault_api'),
 
