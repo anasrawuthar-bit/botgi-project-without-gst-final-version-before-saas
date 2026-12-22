@@ -1,7 +1,7 @@
 {% extends 'job_tickets/base.html' %}
 {% load static %}
 
-{% block title %}WhatsApp Desk | BOTGI{% endblock %}
+{% block title %}WhatsApp Desk | {{ app_name|default:"ZynDesk" }}{% endblock %}
 {% block auto_page_title %}{% endblock %}
 
 {% block extra_css %}
@@ -567,7 +567,7 @@
         <!-- Filter Tabs -->
         <div class="wa-filter-tabs">
             <button class="wa-filter-chip active" data-filter="all" onclick="setChatFilter('all', this)">All</button>
-            <button class="wa-filter-chip" data-filter="crm" onclick="setChatFilter('crm', this)">BOTGI Clients</button>
+            <button class="wa-filter-chip" data-filter="crm" onclick="setChatFilter('crm', this)">CRM Clients</button>
             <button class="wa-filter-chip" data-filter="unread" onclick="setChatFilter('unread', this)">Unread</button>
             <button class="wa-filter-chip" data-filter="pending_leads" onclick="openPendingLeadsPanel(this)">
                 Pending Leads <span id="pendingLeadsBadge" class="badge bg-warning text-dark ms-1 {% if not pending_leads_count %}d-none{% endif %}">{{ pending_leads_count|default:0 }}</span>
@@ -590,7 +590,7 @@
             <div class="mb-3 text-muted" style="opacity: 0.6;">
                 <i class="fa-brands fa-whatsapp text-success" style="font-size: 4rem;"></i>
             </div>
-            <h5 class="fw-bold mb-1">WhatsApp Web Desk for BOTGI</h5>
+            <h5 class="fw-bold mb-1">WhatsApp Web Desk for {{ app_name|default:"ZynDesk" }}</h5>
             <p class="small text-muted mb-4" style="max-width: 400px;">
                 Send and receive live WhatsApp messages directly from the desk. View active client job tickets and details in one place.
             </p>
@@ -633,7 +633,7 @@
                     <div>
                         <div class="d-flex align-items-center gap-2">
                             <span class="fw-bold text-dark" id="activeChatTitle">-</span>
-                            <span id="activeChatCrmPill" class="wa-crm-pill d-none">BOTGI Client</span>
+                            <span id="activeChatCrmPill" class="wa-crm-pill d-none">CRM Client</span>
                         </div>
                         <div class="small text-muted" id="activeChatSubtitle">-</div>
                     </div>
