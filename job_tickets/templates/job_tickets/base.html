@@ -369,7 +369,7 @@
                         <i class="fa-solid fa-rotate-right"></i><span class="sidebar-link-label">Sales Return</span>
                     </a>
                 </li>
-                {% elif request.resolver_match.url_name == "company_profile_settings" %}
+                {% elif request.resolver_match.url_name == "company_profile_settings" or request.resolver_match.url_name == "traffic_dashboard" %}
                 {# ── Dedicated Settings Full-Height Sidebar ── #}
                 {% if user.is_staff %}
                 <li>
@@ -385,85 +385,88 @@
                 </li>
                 <li class="sidebar-menu-divider"></li>
                 {% endif %}
-                {% if staff_access.reports_dashboard %}
-                <li><a class="sidebar-link {% if request.resolver_match.url_name == 'traffic_dashboard' %}active{% endif %}" href="{% url 'traffic_dashboard' %}" data-tooltip="Website analytics">
-                    <i class="fa-solid fa-chart-column"></i><span class="sidebar-link-label">Website analytics</span>
-                </a></li>
-                {% endif %}
+                {% with page=request.resolver_match.url_name %}
+                {% if page == 'traffic_dashboard' %}{% url 'company_profile_settings' as settings_url %}{% endif %}
                 <li>
-                    <a class="sidebar-link settings-nav-link active" href="#company-info" data-settings-tab="#company-info" data-tooltip="Company Info">
+                    <a class="sidebar-link settings-nav-link{% if page == 'company_profile_settings' %} active{% endif %}" href="{{ settings_url }}#company-info" data-settings-tab="#company-info" data-tooltip="Company Info">
                         <i class="fa-solid fa-building"></i><span class="sidebar-link-label">Company Info</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#contact-details" data-settings-tab="#contact-details" data-tooltip="Contact Details">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#contact-details" data-settings-tab="#contact-details" data-tooltip="Contact Details">
                         <i class="fa-solid fa-address-card"></i><span class="sidebar-link-label">Contact Details</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#legal-tax" data-settings-tab="#legal-tax" data-tooltip="Legal Details">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#legal-tax" data-settings-tab="#legal-tax" data-tooltip="Legal Details">
                         <i class="fa-solid fa-scale-balanced"></i><span class="sidebar-link-label">Legal Details</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#bank-details" data-settings-tab="#bank-details" data-tooltip="Bank Details">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#bank-details" data-settings-tab="#bank-details" data-tooltip="Bank Details">
                         <i class="fa-solid fa-building-columns"></i><span class="sidebar-link-label">Bank Details</span>
                     </a>
                 </li>
                 <li class="sidebar-menu-divider"></li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#job-settings" data-settings-tab="#job-settings" data-tooltip="Job Ticket Configuration">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#job-settings" data-settings-tab="#job-settings" data-tooltip="Job Ticket Configuration">
                         <i class="fa-solid fa-ticket"></i><span class="sidebar-link-label">Job Ticket</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#bill-settings" data-settings-tab="#bill-settings" data-tooltip="Bill & Invoice Configuration">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#bill-settings" data-settings-tab="#bill-settings" data-tooltip="Bill & Invoice Configuration">
                         <i class="fa-solid fa-receipt"></i><span class="sidebar-link-label">Bill / Invoice</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#terms-policies" data-settings-tab="#terms-policies" data-tooltip="Terms & Policies">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#terms-policies" data-settings-tab="#terms-policies" data-tooltip="Terms & Policies">
                         <i class="fa-solid fa-file-contract"></i><span class="sidebar-link-label">Terms & Policies</span>
                     </a>
                 </li>
                 <li class="sidebar-menu-divider"></li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#whatsapp-integration" data-settings-tab="#whatsapp-integration" data-tooltip="WhatsApp Integration">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#whatsapp-integration" data-settings-tab="#whatsapp-integration" data-tooltip="WhatsApp Integration">
                         <i class="fa-brands fa-whatsapp"></i><span class="sidebar-link-label">WhatsApp</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#rack-management" data-settings-tab="#rack-management" data-tooltip="Rack Management">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#rack-management" data-settings-tab="#rack-management" data-tooltip="Rack Management">
                         <i class="fa-solid fa-boxes-stacked"></i><span class="sidebar-link-label">Rack Management</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#intake-presets" data-settings-tab="#intake-presets" data-tooltip="Intake Presets & Checklists">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#intake-presets" data-settings-tab="#intake-presets" data-tooltip="Intake Presets & Checklists">
                         <i class="fa-solid fa-sliders"></i><span class="sidebar-link-label">Presets & Checklists</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#display-scale" data-settings-tab="#display-scale" data-tooltip="Display & Zoom Scale">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#display-scale" data-settings-tab="#display-scale" data-tooltip="Display & Zoom Scale">
                         <i class="fa-solid fa-desktop"></i><span class="sidebar-link-label">Display & Scale</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#app-releases" data-settings-tab="#app-releases" data-tooltip="Technician App Releases">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#app-releases" data-settings-tab="#app-releases" data-tooltip="Technician App Releases">
                         <i class="fa-solid fa-mobile-screen-button"></i><span class="sidebar-link-label">App Releases</span>
                     </a>
                 </li>
                 <li>
-                    <a class="sidebar-link settings-nav-link" href="#smtp-settings" data-settings-tab="#smtp-settings" data-tooltip="SMTP Email Settings">
+                    <a class="sidebar-link settings-nav-link" href="{{ settings_url }}#smtp-settings" data-settings-tab="#smtp-settings" data-tooltip="SMTP Email Settings">
                         <i class="fa-solid fa-envelope-circle-check"></i><span class="sidebar-link-label">SMTP Settings</span>
                     </a>
                 </li>
                 {% if user.is_superuser %}
                 <li class="sidebar-menu-divider"></li>
                 <li>
-                    <a class="sidebar-link settings-nav-link text-danger" href="#danger-zone" data-settings-tab="#danger-zone" data-tooltip="Danger Zone (Super Admin)">
+                    <a class="sidebar-link settings-nav-link text-danger" href="{{ settings_url }}#danger-zone" data-settings-tab="#danger-zone" data-tooltip="Danger Zone (Super Admin)">
                         <i class="fa-solid fa-triangle-exclamation text-danger"></i><span class="sidebar-link-label text-danger fw-bold">Danger Zone</span>
                     </a>
                 </li>
+                {% endif %}
+                {% endwith %}
+                {% if staff_access.reports_dashboard %}
+                <li><a class="sidebar-link {% if request.resolver_match.url_name == 'traffic_dashboard' %}active{% endif %}" href="{% url 'traffic_dashboard' %}" {% if request.resolver_match.url_name == 'traffic_dashboard' %}aria-current="page"{% endif %} data-tooltip="Website analytics">
+                    <i class="fa-solid fa-chart-column"></i><span class="sidebar-link-label">Website analytics</span>
+                </a></li>
                 {% endif %}
                 {% elif user.is_staff %}
                 {% if staff_access.staff_dashboard %}

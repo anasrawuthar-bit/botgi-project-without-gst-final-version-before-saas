@@ -1,6 +1,11 @@
 {% extends "job_tickets/base.html" %}
 {% block title %}Website analytics{% endblock %}
 {% block content %}
+<script>
+window.addEventListener('load', () => {
+    document.querySelector('.sidebar-link[aria-current="page"]')?.scrollIntoView({block: 'nearest'});
+});
+</script>
 <style>
 #ta{--accent:#087f75;max-width:1500px;margin:auto;font-size:14px}
 #ta .barline,#ta .tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
