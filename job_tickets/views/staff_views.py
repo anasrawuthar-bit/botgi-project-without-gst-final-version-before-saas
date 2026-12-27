@@ -677,9 +677,10 @@ def staff_dashboard(request):
         assign_vendor_form = AssignVendorForm(request.POST, workspace=getattr(request, 'current_workspace', None))
         if assign_vendor_form.is_valid():
             data = assign_vendor_form.cleaned_data
-            service = get_object_or_404(SpecializedService, id=data['specialized_service_id'])
-            
             with transaction.atomic():
+                service = get_object_or_404(SpecializedService.objects.select_for_update(),
+                    id=data['specialized_service_id'], job_ticket__workspace=request.current_workspace,
+                    status='Awaiting Assignment')
                 service.vendor = data['vendor']
                 # Costs will be entered when device returns from vendor
                 service.status = 'Sent to Vendor'
@@ -1022,7 +1023,7 @@ def job_billing_staff(request, job_code):
     if denied:
         return denied
     
-    job = get_object_or_404(JobTicket, job_code=job_code)
+    job = get_object_or_404(JobTicket, job_code=job_code, workspace=request.current_workspace)
     
     if request.method == 'POST':
         # --- Handle Billing/Invoice Submission (Includes Job and Log Updates) ---
@@ -1036,6 +1037,9 @@ def job_billing_staff(request, job_code):
 
             try:
                 with transaction.atomic():
+                    job = JobTicket.objects.select_for_update().get(pk=job.pk)
+                    if job.status == 'Closed':
+                        raise ValueError('Job already closed.')
                     raw_delete_service_ids = request.POST.getlist('delete_service_ids[]')
                     delete_service_ids = []
                     seen_delete_ids = set()
@@ -1049,6 +1053,18 @@ def job_billing_staff(request, job_code):
                         seen_delete_ids.add(service_id_int)
                         delete_service_ids.append(service_id_int)
                     delete_service_ids_set = set(delete_service_ids)
+                    for item in job.service_logs.select_for_update():
+                        if not item.vendor_locked:
+                            continue
+                        if item.pk in delete_service_ids_set or request.POST.get(f'description_{item.pk}', item.description) != item.description:
+                            raise ValueError('Vendor lines are locked.')
+                        for field in ('part_cost', 'service_charge'):
+                            old = getattr(item, field)
+                            try:
+                                if Decimal(request.POST.get(f'{field}_{item.pk}', old)) != old:
+                                    raise ValueError('Vendor charge changed. Refresh billing.')
+                            except InvalidOperation:
+                                raise ValueError('Invalid locked amount.')
 
                     # 1. HANDLE JOB-LEVEL INVOICE NUMBER (shared across service + inventory sales)
                     submitted_invoice = (request.POST.get('job_sales_invoice_number') or '').strip()
@@ -1102,6 +1118,8 @@ def job_billing_staff(request, job_code):
                         )
                     }
                     for log in job.service_logs.all():
+                        if log.vendor_locked:
+                            continue
                         log_id = log.id
                         if log_id in delete_service_ids_set:
                             continue
@@ -1120,6 +1138,8 @@ def job_billing_staff(request, job_code):
                         if description_field in request.POST:
                             old_description = log.description or ''
                             new_description = (request.POST.get(description_field) or '').strip()
+                            if new_description.lower().startswith('specialized service'):
+                                raise ValueError('Reserved vendor description.')
                             if not new_description:
                                 raise ValueError("Service description cannot be empty.")
                             if len(new_description) > 255:
@@ -1236,6 +1256,8 @@ def job_billing_staff(request, job_code):
 
                     for i in range(len(new_descriptions)):
                         description = (new_descriptions[i] or '').strip()
+                        if description.lower().startswith('specialized service'):
+                            raise ValueError('Reserved vendor description.')
                         if not description:
                             continue
                         try:
@@ -1260,6 +1282,8 @@ def job_billing_staff(request, job_code):
                         except ServiceLog.DoesNotExist:
                             continue
 
+                        if service_log.vendor_locked:
+                            raise ValueError('Vendor lines cannot be deleted.')
                         product_sale_entry = ProductSale.objects.filter(service_log=service_log).select_related('product').first()
                         parsed_product_sale = parse_product_sale_log(service_log.description) if not product_sale_entry else None
 
@@ -1505,6 +1529,11 @@ def job_billing_staff(request, job_code):
                     except InvalidOperation:
                         raise ValueError("Invalid discount amount.")
 
+                    if not new_discount.is_finite() or new_discount < 0 or new_discount != new_discount.quantize(Decimal('.01')):
+                        raise ValueError('Invalid discount.')
+                    gross = sum((x.part_cost or 0) + x.service_charge for x in job.service_logs.all())
+                    if gross < new_discount + (job.amount_paid or 0):
+                        raise ValueError('Bill cannot fall below payments plus discount.')
                     if old_discount != new_discount:
                         job.discount_amount = new_discount
                         details = f"Discount updated from Rs {old_discount} to Rs {new_discount}."
@@ -2072,16 +2101,9 @@ def staff_job_detail(request, job_code):
                 if new_status == 'Specialized Service':
                     service, _created = SpecializedService.objects.get_or_create(job_ticket=job)
                     if service.status == 'Returned from Vendor':
-                        service.status = 'Awaiting Assignment'
-                        service.vendor = None
-                        service.vendor_cost = None
-                        service.vendor_discount_amount = Decimal('0.00')
-                        service.vendor_paid_amount = Decimal('0.00')
-                        service.vendor_balance_amount = Decimal('0.00')
-                        service.client_charge = None
-                        service.sent_date = None
-                        service.returned_date = None
-                        service.save()
+                        transaction.set_rollback(True)
+                        messages.error(request, 'Use a separate job for further vendor work.')
+                        return redirect('staff_job_detail', job_code=job_code)
                 details = f"Staff changed status from '{old_status}' to '{job.get_status_display()}'."
                 JobTicketLog.objects.create(job_ticket=job, user=request.user, action='STATUS', details=details)
 

@@ -10,6 +10,26 @@ class ManagementService {
   ManagementService(this._authService);
 
   final AuthService _authService;
+  AuthService get authService => _authService;
+
+  Uri _analyticsUri(Map<String,String> filters) =>
+      Uri.parse('${AppConfig.baseUrl}/api/mobile/analytics/').replace(queryParameters:filters);
+
+  Future<Map<String,dynamic>> analytics(Map<String,String> filters, {Map<String,dynamic>? settings}) async {
+    final uri=_analyticsUri(filters);
+    final response=settings==null
+      ? await _authService.apiClient.get(uri,headers:_authService.authHeaders())
+      : await _authService.apiClient.post(uri,headers:{..._authService.authHeaders(),'Content-Type':'application/json'},body:jsonEncode(settings));
+    final data=ApiClient.safeJsonDecode(utf8.decode(response.bodyBytes));
+    if(response.statusCode!=200 || data.isEmpty) throw Exception(data['error']??'Analytics unavailable');
+    return data;
+  }
+
+  Future<List<int>> exportAnalytics(Map<String,String> filters,String type) async {
+    final response=await _authService.apiClient.get(_analyticsUri({...filters,'format':type}),headers:_authService.authHeaders());
+    if(response.statusCode!=200 || !(response.headers['content-type']??'').startsWith('application/')) throw Exception('Export unavailable');
+    return response.bodyBytes;
+  }
 
   Future<ProductListResponse> fetchProducts({String query = ''}) async {
     final queryPart = query.trim().isEmpty ? '' : '?q=${Uri.encodeQueryComponent(query.trim())}';

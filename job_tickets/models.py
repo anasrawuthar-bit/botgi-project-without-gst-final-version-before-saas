@@ -1,4 +1,5 @@
 import datetime
+import uuid
 from decimal import Decimal
 
 from django.db import models, transaction
@@ -2223,6 +2224,18 @@ class TaskAuditLog(models.Model):
 
 
 class ServiceLog(models.Model):
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if not self.vendor_return_id and self.vendor_locked:
+            raise ValidationError({'description': 'Reserved vendor description.'})
+
+    vendor_return = models.OneToOneField('SpecializedService', null=True, blank=True, editable=False,
+                                         on_delete=models.RESTRICT, related_name='billing_line')
+
+    @property
+    def vendor_locked(self):
+        return bool(self.vendor_return_id or (self.description or '').lower().startswith('specialized service'))
+
     job_ticket = models.ForeignKey(JobTicket, on_delete=models.CASCADE, related_name='service_logs')
     description = models.CharField(max_length=255)
     part_cost = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
@@ -2353,6 +2366,7 @@ class Vendor(models.Model):
 # Add this new model at the end of job_tickets/models.py
 
 class SpecializedService(models.Model):
+    revision = models.PositiveIntegerField(default=0, editable=False)
     """Tracks a job that has been sent to an external vendor."""
     STATUS_CHOICES = [
         ('Awaiting Assignment', 'Awaiting Vendor Assignment'),
@@ -2417,6 +2431,19 @@ class SpecializedService(models.Model):
 
     def __str__(self):
         return f"{self.job_ticket.job_code} -> {self.vendor.company_name if self.vendor else 'Unassigned'}"
+
+
+class VendorReturnAudit(models.Model):
+    service = models.ForeignKey(SpecializedService, on_delete=models.PROTECT, related_name='corrections')
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    actor_name = models.CharField(max_length=150)
+    created = models.DateTimeField(auto_now_add=True)
+    reason = models.CharField(max_length=300)
+    before = models.JSONField()
+    after = models.JSONField()
+
+    class Meta:
+        ordering = ['-id']
 
 
 class VendorPayment(models.Model):
@@ -4144,3 +4171,52 @@ class WebPushSubscription(models.Model):
     subscription = models.JSONField()
     origin = models.CharField(max_length=255)
     updated_at = models.DateTimeField(auto_now=True)
+
+class TrafficSite(models.Model):
+    company = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE)
+    origin = models.URLField(max_length=255)
+    key = models.UUIDField(unique=True, editable=False, default=uuid.uuid4)
+    active = models.BooleanField(default=True)
+    alerts_email = models.EmailField(blank=True)
+    alerts_phone = models.CharField(max_length=16, blank=True)
+    monitor = models.BooleanField(default=False)
+    last_check = models.DateTimeField(null=True)
+    failures = models.PositiveIntegerField(default=0)
+    last_summary = models.DateField(null=True)
+    summary_channels = models.JSONField(default=dict, blank=True)
+    last_alert = models.DateTimeField(null=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['company', 'origin'], name='traffic_company_origin')]
+
+
+class TrafficEvent(models.Model):
+    site = models.ForeignKey(TrafficSite, on_delete=models.CASCADE)
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+    kind = models.CharField(max_length=24)
+    page = models.CharField(max_length=100)
+    visitor = models.CharField(max_length=64, blank=True)
+    session = models.CharField(max_length=64, blank=True)
+    source = models.CharField(max_length=80, blank=True)
+    campaign = models.CharField(max_length=80, blank=True)
+    medium = models.CharField(max_length=80, blank=True)
+    device = models.CharField(max_length=24, blank=True)
+    browser = models.CharField(max_length=24, blank=True)
+    platform = models.CharField(max_length=24, blank=True)
+    location = models.CharField(max_length=160, blank=True)
+    point = models.JSONField(default=list)
+    lead = models.OneToOneField('SalesLead', on_delete=models.SET_NULL, null=True, related_name='web_enquiry')
+    journey = models.BooleanField(default=False)
+    event_key = models.CharField(max_length=64)
+    last_seen = models.DateTimeField(default=timezone.now)
+
+    def steps(self):
+        if not self.journey or not self.session:
+            return TrafficEvent.objects.none()
+        return TrafficEvent.objects.filter(site_id=self.site_id, visitor=self.visitor, session=self.session,
+                                           at__lte=self.at).exclude(kind='enquiry').order_by('at')[:50]
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['site', 'event_key'], name='traffic_once')]
+        indexes = [models.Index(fields=['site', 'at']), models.Index(fields=['site', 'visitor'])]

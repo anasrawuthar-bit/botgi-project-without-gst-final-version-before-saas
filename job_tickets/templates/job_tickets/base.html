@@ -385,6 +385,11 @@
                 </li>
                 <li class="sidebar-menu-divider"></li>
                 {% endif %}
+                {% if staff_access.reports_dashboard %}
+                <li><a class="sidebar-link {% if request.resolver_match.url_name == 'traffic_dashboard' %}active{% endif %}" href="{% url 'traffic_dashboard' %}" data-tooltip="Website analytics">
+                    <i class="fa-solid fa-chart-column"></i><span class="sidebar-link-label">Website analytics</span>
+                </a></li>
+                {% endif %}
                 <li>
                     <a class="sidebar-link settings-nav-link active" href="#company-info" data-settings-tab="#company-info" data-tooltip="Company Info">
                         <i class="fa-solid fa-building"></i><span class="sidebar-link-label">Company Info</span>

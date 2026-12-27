@@ -56,3 +56,19 @@ def user_initials(user):
     elif len(parts) == 1 and parts[0]:
         return parts[0][:2].upper()
     return 'U'
+
+@register.simple_tag(takes_context=True)
+def traffic_script(context, page, workspace_id=None):
+    from django.utils.html import format_html
+    from job_tickets.models import TrafficSite
+    request = context.get('request')
+    if not request or request.user.is_staff or request.method != 'GET':
+        return ''
+    origin = request.build_absolute_uri('/').rstrip('/')
+    site = TrafficSite.objects.filter(company__workspace_id=workspace_id or None,
+                                      origin=origin, active=True).first()
+    if not site:
+        return ''
+    event = page if page in ('tracking', 'receipt') else ''
+    return format_html('<script defer src="/traffic.js" data-site="{}" data-page="{}" data-event="{}"></script>',
+                       site.key, page, event)

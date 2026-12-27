@@ -510,11 +510,11 @@
                 {% for log in pure_service_logs %}
                 <tr id="service-row-{{ log.id }}" class="service-row-item">
                     <td>
-                        <input type="text"
+                        {% if log.vendor_locked %}<small>Locked · Vendor return</small>{% endif %}<input type="text"
                                name="description_{{ log.id }}"
                                value="{{ log.description }}"
                                maxlength="255"
-                               class="form-control form-control-sm editable-finance-field service-description-field"
+                               class="form-control form-control-sm {% if not log.vendor_locked %}editable-finance-field{% endif %} service-description-field"
                                id="description-{{ log.id }}"
                                readonly>
                     </td>
@@ -522,7 +522,7 @@
                         <input type="number" step="0.01" min="0"
                                name="part_cost_{{ log.id }}"
                                value="{{ log.part_cost|floatformat:2 }}"
-                               class="form-control form-control-sm text-end editable-finance-field service-part-cost"
+                               class="form-control form-control-sm text-end {% if not log.vendor_locked %}editable-finance-field{% endif %} service-part-cost"
                                id="part-cost-{{ log.id }}"
                                readonly>
                     </td>
@@ -530,7 +530,7 @@
                         <input type="number" step="0.01" min="0"
                                name="service_charge_{{ log.id }}"
                                value="{{ log.service_charge|floatformat:2 }}"
-                               class="form-control form-control-sm text-end editable-finance-field service-charge-cost"
+                               class="form-control form-control-sm text-end {% if not log.vendor_locked %}editable-finance-field{% endif %} service-charge-cost"
                                id="service-charge-{{ log.id }}"
                                readonly>
                     </td>
@@ -538,9 +538,9 @@
                         &#8377;{{ log.total_cost|floatformat:2 }}
                     </td>
                     <td class="text-center delete-column" style="display: none;">
-                        <button type="button" class="btn btn-sm btn-outline-danger delete-service-btn" data-service-id="{{ log.id }}">
+                        {% if not log.vendor_locked %}<button type="button" class="btn btn-sm btn-outline-danger delete-service-btn" data-service-id="{{ log.id }}">
                             <i class="fas fa-trash"></i>
-                        </button>
+                        </button>{% endif %}
                     </td>
                 </tr>
                 {% empty %}

@@ -240,6 +240,7 @@ class SpecializedServiceDetail {
     required this.cost,
     required this.notes,
     required this.isReturned,
+    this.canReview = false,
   });
 
   final bool exists;
@@ -251,6 +252,7 @@ class SpecializedServiceDetail {
   final String cost;
   final String notes;
   final bool isReturned;
+  final bool canReview;
 
   factory SpecializedServiceDetail.fromJson(Map<String, dynamic> json) {
     return SpecializedServiceDetail(
@@ -262,6 +264,7 @@ class SpecializedServiceDetail {
       returnedDate: (json['returned_date'] ?? '').toString(),
       cost: (json['cost'] ?? '').toString(),
       notes: (json['notes'] ?? '').toString(),
+      canReview: json['can_review'] == true,
       isReturned: json['is_returned'] == true || (json['status'] ?? '') == 'Returned from Vendor',
     );
   }
@@ -388,6 +391,7 @@ class JobServiceLine {
     required this.salesInvoiceNumber,
     required this.createdAt,
     required this.isProductSale,
+    this.vendorLocked = false,
     required this.productName,
     required this.productQuantity,
     required this.productUnitPrice,
@@ -401,6 +405,7 @@ class JobServiceLine {
   final String salesInvoiceNumber;
   final String createdAt;
   final bool isProductSale;
+  final bool vendorLocked;
   final String productName;
   final int productQuantity;
   final String productUnitPrice;
@@ -416,6 +421,8 @@ class JobServiceLine {
       serviceCharge: (json['service_charge'] ?? '0.00').toString(),
       salesInvoiceNumber: (json['sales_invoice_number'] ?? '').toString(),
       createdAt: (json['created_at'] ?? '').toString(),
+      vendorLocked: json['vendor_locked'] == true ||
+          (json['description'] ?? '').toString().toLowerCase().startsWith('specialized service'),
       isProductSale: (json['is_product_sale'] ?? false) == true,
       productName: (json['product_name'] ?? '').toString(),
       productQuantity: (json['product_quantity'] is int)

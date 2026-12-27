@@ -9,6 +9,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from .models import JobTicket, WhatsAppDeskMessage, WhatsAppDeskThread, WhatsAppIntegrationSettings, WhatsAppPendingLead
@@ -122,11 +123,18 @@ def whatsapp_cloud_test_send_api(request):
 
 @login_required
 @require_GET
+@never_cache
 def whatsapp_bridge_status_api(request):
     if not request.user.is_staff:
         return _forbidden_json()
 
     settings_obj = WhatsAppIntegrationSettings.get_settings(getattr(request, 'current_workspace', None))
+    if request.GET.get('preview') == 'qr':
+        if not user_has_staff_access(request.user, 'company_settings'):
+            return _forbidden_json()
+        settings_obj.delivery_method = WhatsAppIntegrationSettings.DELIVERY_BRIDGE
+        if settings_obj.bridge_base_url.rstrip('/') in ('http://localhost:3005', 'http://127.0.0.1:3005'):
+            return JsonResponse({'ok': False, 'error': 'Use port 3001 for QR login.'}, status=400)
     result = get_bridge_status(settings_obj)
     bridge_payload = result.get('data') or {}
     if not isinstance(bridge_payload, dict):

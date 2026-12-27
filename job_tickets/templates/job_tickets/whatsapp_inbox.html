@@ -438,6 +438,7 @@
 
     /* QR Pairing overlay inside Desk */
     .wa-pair-modal {
+        overflow-y: auto;
         position: absolute;
         inset: 0;
         background: rgba(255, 255, 255, 0.96);
@@ -500,7 +501,7 @@
 
             <div class="wa-qr-box" id="qrContainer">
                 <div class="spinner-border text-success" role="status" id="qrSpinner"></div>
-                <img id="qrImage" src="" alt="WhatsApp QR Code" class="img-fluid d-none" style="width: 250px; height: 250px;">
+                <img id="qrImage" alt="WhatsApp QR Code" class="img-fluid d-none" style="width: min(340px, 68vw); height: auto;">
             </div>
 
             <ol id="qrInstructionsList" class="text-start small text-muted mx-auto mb-4" style="max-width: 360px; line-height: 1.8;">
@@ -722,7 +723,7 @@
     }
     function deliveryIcon(value) {
         const ack = Number(value ?? 0);
-        const [icon, label] = ack < 0 || (IS_CLOUD_API && ack === 4)
+        const [icon, label] = ack < 0 || ((IS_CLOUD_API || IS_EXTERNAL) && ack === 4)
             ? ['fa-solid fa-circle-exclamation text-danger', 'Failed']
             : ack >= 3 ? ['fa-solid fa-check-double read text-primary','Read']
             : ack === 2 ? ['fa-solid fa-check-double','Delivered']

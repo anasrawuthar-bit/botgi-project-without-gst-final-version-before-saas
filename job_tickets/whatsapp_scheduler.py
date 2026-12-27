@@ -39,6 +39,11 @@ def _scheduler_loop():
                 pass
 
         # Poll every 30 seconds to catch the exact minute
+        try:
+            from .traffic_alerts import tick
+            tick()
+        except Exception:
+            logger.exception('Analytics scheduler failed')
         time.sleep(30)
 
 

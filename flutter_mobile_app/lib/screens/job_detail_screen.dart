@@ -1,3 +1,4 @@
+import 'vendor_returns_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -2637,7 +2638,13 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                 ),
               ),
             ],
-            if (canRequest) ...[
+            if (isReturnedFromVendor && spec?.canReview == true)
+              TextButton(onPressed: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    VendorReturnsScreen(auth: widget.jobsService.authService, job: detail.jobCode)));
+                if (mounted) await _refresh();
+              }, child: const Text('Review return & history')),
+            if (canRequest && !isReturnedFromVendor) ...[
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
@@ -3175,7 +3182,8 @@ class _JobDetailScreenState extends State<JobDetailScreen> {
                           ),
                         ),
                       ],
-                      if (detail.canManageServiceLogs && !line.isProductSale) ...[
+                      if (line.vendorLocked) const Text('Locked · Vendor return'),
+                      if (detail.canManageServiceLogs && !line.isProductSale && !line.vendorLocked) ...[
                         const SizedBox(height: 6),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,

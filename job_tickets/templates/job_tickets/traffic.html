@@ -1,0 +1,122 @@
+{% extends "job_tickets/base.html" %}
+{% block title %}Website analytics{% endblock %}
+{% block content %}
+<style>
+#ta{--accent:#087f75;max-width:1500px;margin:auto;font-size:14px}
+#ta .barline,#ta .tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#ta .tools{justify-content:space-between;margin:12px 0}
+#ta .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));margin:14px 0}
+#ta .stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
+#ta article,#ta details{border:1px solid var(--bs-border-color,#dce5ed);background:var(--bs-body-bg,#fff);border-radius:16px;padding:17px;min-width:0;overflow:auto}
+#ta h2{font-size:16px;font-weight:700;margin-bottom:14px;text-transform:capitalize}
+#ta strong{font-size:24px;display:block;letter-spacing:-.6px;font-variant-numeric:tabular-nums}
+#ta small{color:var(--bs-secondary-color,#5b6979)}
+#ta input:not([type=checkbox]),#ta select,#ta button,#ta .export{padding:8px 10px;border-radius:9px;border:1px solid var(--bs-border-color,#ccc);max-width:100%;background:var(--bs-body-bg);color:inherit}
+#ta button.primary{background:var(--accent);color:white}
+#ta .live{background:#073d40;color:white;border-radius:14px;padding:12px 18px}
+#ta .live i{color:#5ce2b6}
+#ta table{width:100%;font-size:13px}#ta td,#ta th{padding:8px 10px;text-align:left;border-bottom:1px solid #8996aa30;overflow-wrap:anywhere}
+#ta .trend{height:190px;display:flex;align-items:end;gap:2px;overflow:auto}
+#ta .trend button{flex:1;min-width:5px;border:none;padding:0;background:linear-gradient(#25c0ac,#087f75);border-radius:5px 5px 0 0}
+#ta .trend button:hover,#ta .trend button:focus{background:#7760da}
+#ta .rail{height:6px;border-radius:7px;background:#8996aa25;margin:5px 0 12px;overflow:hidden}
+#ta .rail div{height:100%;background:#0c9988}
+#ta .heat{display:grid;grid-template-columns:34px repeat(24,minmax(9px,1fr));gap:3px;font-size:10px;align-items:center}
+#ta .heat div{height:22px;border-radius:3px}
+#ta summary{font-weight:600}
+#ta *,#ta *::before,#ta *::after{box-sizing:border-box}
+#ta .barline>*,#ta .tools>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#ta label{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+#ta article{overflow-wrap:anywhere}
+#ta textarea{width:100%;font-size:12px;margin:10px 0}
+</style>
+<div id="ta">
+<div class="tools"><div><h1 class="h3 fw-bold mb-1">Website analytics</h1><small id="updated">Traffic and CRM performance</small></div><div class="live"><i class="fa-solid fa-circle"></i> <b id="live">–</b> online · last 90 seconds</div></div>
+<form class="barline" id="filters">{% csrf_token %}
+<select id="sites" aria-label="Website"><option value="">All sites</option></select>
+<select id="range" aria-label="Period"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last">Last month</option><option value="custom">Custom</option></select>
+<label>From <input type="date" id="from"></label><label>To <input type="date" id="to"></label>
+<button class="primary">Apply</button><a class="export" id="pdf">PDF</a><a class="export" id="xlsx">Excel</a>
+</form>
+<p role="status" class="text-danger" id="error"></p>
+<div id="admin"></div><div id="bodyta" aria-live="off"></div>
+</div>
+<script>
+(()=>{
+const el=id=>document.getElementById(id);
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const card=(name,html)=>'<article><h2>'+esc(name)+'</h2>'+html+'</article>';
+const table=(heads,rows)=>rows.length?'<table><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</table>':'<small>No activity for this period.</small>';
+const bars=pairs=>pairs.length?pairs.map(([name,n])=>'<div class="barline"><span class="flex-grow-1">'+esc(name)+'</span><b>'+n+'</b></div><div class="rail"><div style="width:'+100*n/Math.max(1,...pairs.map(x=>x[1]))+'%"></div></div>').join(''):'<small>No observations yet.</small>';
+const fmt=d=>d.toISOString().slice(0,10);
+const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());
+function dates(){
+ const r=el('range').value;if(r==='custom')return;
+ const end=new Date(today()),start=new Date(today());
+ if(r==='last'){end.setUTCDate(0); start.setTime(end.getTime()); start.setUTCDate(1);}
+ else if(r==='month') start.setUTCDate(1);
+ else start.setUTCDate(start.getUTCDate()-Number(r)+1);
+ el('from').value=fmt(start);el('to').value=fmt(end);
+}
+dates();el('range').onchange=()=>{dates(); if(el('range').value!=='custom')load()};
+for(const id of ['from','to'])el(id).onchange=()=>el('range').value='custom';
+el('sites').onchange=()=>load();
+el('filters').onsubmit=e=>{e.preventDefault();load()};
+let seq=0,configured=false,applied='';
+async function save(data){
+ const r=await fetch(location.pathname,{method:'POST',headers:{'X-CSRFToken':el('filters').elements.csrfmiddlewaretoken.value,'Content-Type':'application/json'},body:JSON.stringify(data)});
+ if(!r.ok){el('error').textContent='Check site URL, email and international phone number.';return}
+ configured=false;await load();el('admin').querySelector('details').open=true;
+}
+function setup(d){
+ const selected=el('sites').value;
+ el('sites').innerHTML='<option value="">All websites</option>'+d.sites.map(s=>'<option value="'+s.id+'">'+esc(s.origin)+'</option>').join('');
+ el('sites').value=selected;
+ if(!d.admin)return;
+ el('admin').innerHTML='<details><summary>Manage websites & alerts</summary><p class="mt-2">Add a site you own. Paste its script before &lt;/body&gt; after any required consent. For enquiries add data-zyn-enquiry to a dedicated form with name, phone and message fields. Optional journey checkbox value is yes.</p><form id="addSite" class="barline"><input required type="url" placeholder="https://example.com" aria-label="Website origin"><button>Add website</button></form>'+
+ d.sites.map(s=>'<hr><b>'+esc(s.origin)+'</b><textarea readonly rows="2" aria-label="Tracking snippet">'+esc(s.snippet)+'</textarea><form data-site="'+s.id+'" class="barline"><label><input name="active" type="checkbox" '+(s.active?'checked':'')+'> Track</label><label><input name="monitor" type="checkbox" '+(s.monitor?'checked':'')+'> Check uptime</label><input name="email" type="email" placeholder="Summary email" value="'+esc(s.email)+'"><input name="phone" type="tel" placeholder="WhatsApp incl. country code" value="'+esc(s.phone)+'"><button>Save</button></form>').join('')+
+ '<small>Optional recipients receive business totals daily at 8 am IST and alerts for unusual activity. Use authorized contacts only. Uptime checks run every five minutes while the scheduler is online.</small></details>';
+ el('addSite').onsubmit=e=>{e.preventDefault();save({action:'add',origin:e.target.elements[0].value})};
+ el('admin').querySelectorAll('[data-site]').forEach(f=>f.onsubmit=e=>{e.preventDefault();save({site:f.dataset.site,email:f.elements.email.value,phone:f.elements.phone.value,active:f.elements.active.checked,monitor:f.elements.monitor.checked})});
+}
+function draw(d){
+ const t=d.totals,prev=d.previous;
+ el('live').textContent=d.live;
+ el('updated').textContent=d.start+' – '+d.end+' · IST · updated '+new Date().toLocaleTimeString();
+ const stats=Object.entries(t).map(([k,n])=>'<article>'+esc(k)+'<strong>'+esc(n)+'</strong>'+(k in prev?'<small>Previous '+prev[k]+' · '+(n>=prev[k]?'+':'')+(n-prev[k])+'</small>':'')+'</article>').join('');
+ const peak=Math.max(0,...Object.values(d.daily));
+ const trend='<div class="trend">'+Object.entries(d.daily).map(([date,n])=>'<button type="button" title="'+date+' · '+n+' views" style="height:'+Math.max(1,n*100/Math.max(1,peak))+'%" data-day="'+date+'"></button>').join('')+'</div><div class="tools"><small>'+d.start+'</small><small>Peak '+peak+' · Select a day</small><small>'+d.end+'</small></div>';
+ const max=Math.max(1,...d.heat.flat());
+ const heat='<div class="heat"><span></span>'+d.heat[0].map((_,i)=>'<span>'+(i%3?'':i)+'</span>').join('')+d.heat.map((row,i)=>'<span>'+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][i]+'</span>'+row.map((n,h)=>'<div title="'+h+':00 · '+n+' views" style="background:rgba(9,150,133,'+(.06+.94*n/max)+')"></div>').join('')).join('')+'</div>';
+ const map='<svg viewBox="0 0 360 180" width="100%" role="img" aria-label="Approximate visitor locations"><rect width="360" height="180" rx="8" fill="#eef6fb"/><path fill="#b1c9d7" d="M12 24L65 17 119 31 99 53 86 68 102 83 86 77 58 53 47 37 14 37Z M101 79L125 87 145 100 118 145 104 114Z M129 11L161 15 140 31 125 26Z M169 55L182 36 211 22 282 15 354 26 324 37 302 70 287 80 277 67 260 83 248 65 232 64 216 49 193 53Z M164 66L181 54 212 59 228 82 213 98 200 125 191 118 185 94 166 88Z M293 108L318 101 334 119 327 129 295 123Z M279 89L300 92 320 98 303 99Z"/></svg>';
+ const pins=d.points.map(([lat,lon,n])=>'<circle cx="'+(lon+180)+'" cy="'+(90-lat)+'" r="'+Math.min(10,2+Math.sqrt(n))+'" fill="#087f75" opacity=".8"><title>'+n+' views</title></circle>').join('');
+ const funnel='Customers' in t?card('Conversion funnel',bars(['Visitors','Linked visitors','Customers'].map(k=>[k,t[k]]))+'<small>Only consented enquiries count toward visitor conversion. All enquiries count as leads.</small>'):'';
+ el('bodyta').innerHTML=d.alerts.map(a=>'<div class="alert alert-warning">'+esc(a)+'</div>').join('')+
+ '<div class="grid stats">'+stats+'</div><div class="grid">'+card('Daily page views',trend)+card('Peak hours · IST',heat)+funnel+'</div>'+
+ card('Live activity',table(['Time','Site','Page','Source'],d.activity))+
+ '<div class="grid">'+card('Business events',bars(Object.entries(d.actions)))+
+ card('Approximate locations',map.replace('</svg>',pins+'</svg>')+(pins?'':'<small>Location metadata unavailable. No IP addresses are stored.</small>'))+
+ Object.entries(d.groups).map(([k,v])=>card(k+' · views',bars(v))).join('')+'</div>'+
+ ('Leads' in t?card('Campaign results',table(['Site','Source','Campaign','Leads','Won',...('Collected' in t?['Collected ₹','Won value ₹']:[])],d.campaigns)+'<small>Enquiries created in the period, their current stage and payments received through the end date.</small>')+
+ card('Customer journeys',d.journeys.map(([pk,code,source,campaign,steps])=>'<details><summary>'+esc(code)+' · '+esc(source)+' '+esc(campaign)+'</summary>'+steps.map(x=>'<div>'+esc(x)+'</div>').join('')+'<a href="/staff/crm/lead/'+pk+'/">Open CRM lead →</a></details>').join('')||'<small>No shared journeys yet.</small>'):'');
+ el('bodyta').querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{el('range').value='custom';el('from').value=el('to').value=b.dataset.day;load()});
+}
+async function load(refresh=false){
+ const request=++seq;
+ const query=refresh?applied:new URLSearchParams({site:el('sites').value,start:el('from').value,end:el('to').value}).toString();
+ try{
+ const response=await fetch('?format=json&'+query);
+ const data=await response.json();
+ if(request!==seq)return;
+ if(!response.ok)throw Error(data.error);
+ if(!configured){setup(data);configured=true;}
+ applied=query;el('error').textContent='';
+ for(const ext of ['pdf','xlsx'])el(ext).href='?format='+ext+'&'+query;
+ if(refresh){el('live').textContent=data.live;if(el('bodyta').querySelector('details[open]'))return;}
+ draw(data);
+ }catch(err){el('error').textContent=err.message||'Could not load analytics.'}
+}
+load();setInterval(()=>{if(applied&&!document.hidden)load(true)},30000);
+})();
+</script>
+{% endblock %}

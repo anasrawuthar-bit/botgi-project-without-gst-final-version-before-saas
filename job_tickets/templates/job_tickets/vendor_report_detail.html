@@ -3,6 +3,7 @@
 {% block title %}Vendor Report: {{ vendor.company_name }}{% endblock %}
 
 {% block content %}
+{% if discrepancies %}<div class="alert alert-warning">{{ discrepancies }} returns need review. Profit uses the recorded customer charge. Check billing before relying on this total.</div>{% endif %}
 <div class="section-container">
     <!-- Header Toolbar -->
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
@@ -129,7 +130,8 @@
                         <td class="text-end fw-semibold text-dark">&#8377;{{ service.vendor_net_payable|floatformat:2 }}</td>
                         <td class="text-end text-primary">&#8377;{{ service.vendor_paid_amount|floatformat:2|default:"0.00" }}</td>
                         <td class="text-end text-warning">&#8377;{{ service.vendor_balance_amount|floatformat:2|default:"0.00" }}</td>
-                        <td class="text-end text-success">&#8377;{{ service.client_charge|floatformat:2|default:"0.00" }}</td>
+                        <td class="text-end text-success">&#8377;{{ service.client_charge|floatformat:2|default:"0.00" }}
+                        {% if service.reconciliation %}<br><a class="text-danger" href="{% url 'vendor_review' service.pk %}">{{ service.reconciliation }} · Billed {{ service.billed_charge|default_if_none:"—" }}</a>{% endif %}</td>
                         <td class="pe-3"><span class="badge bg-light text-dark border">{{ service.vendor_payment_status }}</span></td>
                     </tr>
                     {% empty %}

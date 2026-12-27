@@ -8,13 +8,11 @@ from ..models import FinancialAccount, AccountTransaction
 
 
 def _parse_vendor_money(raw_value, label):
+    from ..vendor_integrity import money
     try:
-        amount = Decimal((raw_value or '0').strip() or '0').quantize(Decimal('0.01'))
-    except (InvalidOperation, ValueError, TypeError):
-        raise ValueError(f"Invalid {label}.")
-    if amount < 0:
-        raise ValueError(f"{label} cannot be negative.")
-    return amount
+        return money((raw_value or '').strip())
+    except ValueError as exc:
+        raise ValueError(f'Invalid {label}. {exc}') from exc
 
 
 def _parse_vendor_payment_date(raw_value):
@@ -42,6 +40,12 @@ def _record_vendor_payment_for_locked_service(service, amount, payment_method, p
         raise ValueError("Payment can be recorded only after the job returns from vendor.")
 
     balance_before = service.vendor_balance_amount
+    expected = service.vendor_net_payable - (service.vendor_paid_amount or Decimal('0.00'))
+    recorded = sum((payment.amount for payment in service.payment_transactions.all()), Decimal('0.00'))
+    if recorded > (service.vendor_paid_amount or 0):
+        raise ValueError('Reconcile payment history before paying again.')
+    if balance_before is not None and expected != balance_before:
+        raise ValueError('Reconcile vendor balance before payment.')
     if balance_before is None:
         balance_before = service.vendor_net_payable - (service.vendor_paid_amount or Decimal('0.00'))
     balance_before = max(balance_before or Decimal('0.00'), Decimal('0.00')).quantize(Decimal('0.01'))
@@ -77,7 +81,8 @@ def _record_vendor_payment_for_locked_service(service, amount, payment_method, p
     )
     service.vendor_paid_amount = ((service.vendor_paid_amount or Decimal('0.00')) + amount).quantize(Decimal('0.01'))
     service.vendor_balance_amount = balance_after
-    service.save(update_fields=['vendor_paid_amount', 'vendor_balance_amount'])
+    service.revision += 1
+    service.save(update_fields=['vendor_paid_amount', 'vendor_balance_amount', 'revision'])
 
     # Deduct from financial account ledger
     if financial_account and amount > Decimal('0.00'):
@@ -200,38 +205,8 @@ def request_specialized_service(request, job_code):
     with transaction.atomic():
         # Check if a SpecializedService already exists
         if hasattr(job, 'specialized_service'):
-            service = job.specialized_service
-            
-            # If status is 'Returned from Vendor', reset it to allow re-assignment
-            if service.status == 'Returned from Vendor':
-                old_status = job.get_status_display()
-                job.status = 'Specialized Service'
-                job.save()
-                
-                # Send WebSocket update
-                send_job_update_message(job.job_code, job.status)
-                
-                # Reset the specialized service record to await new vendor assignment
-                service.status = 'Awaiting Assignment'
-                service.vendor = None
-                service.vendor_cost = None
-                service.vendor_discount_amount = Decimal('0.00')
-                service.vendor_paid_amount = Decimal('0.00')
-                service.vendor_balance_amount = Decimal('0.00')
-                service.client_charge = None
-                service.sent_date = None
-                service.returned_date = None
-                service.save()
-                
-                details = f"Status changed from '{old_status}' to 'Specialized Service'. Re-requested specialized service. Service charges will be automatically handled when returned from vendor."
-                JobTicketLog.objects.create(job_ticket=job, user=request.user, action='STATUS', details=details)
-                
-                messages.success(request, f"Job {job.job_code} has been re-sent to staff for specialized service assignment. Service charges will be automatically added when returned.")
-                return redirect('technician_dashboard')
-            else:
-                # Already awaiting assignment or sent to vendor - prevent duplicate
-                messages.warning(request, 'This job has already been marked for specialized service.')
-                return redirect('job_detail_technician', job_code=job.job_code)
+            messages.warning(request, 'Vendor service already exists. Use a separate job for further vendor work.')
+            return redirect('job_detail_technician', job_code=job.job_code)
 
         # No existing SpecializedService - create a new one
         old_status = job.get_status_display()
@@ -251,249 +226,36 @@ def request_specialized_service(request, job_code):
     messages.success(request, f"Job {job.job_code} has been sent to staff for specialized service assignment. Service charges will be automatically added when the job returns from the vendor.")
     return redirect('technician_dashboard')
 
+def _submit_return(request, service_id, initial):
+    from ..vendor_integrity import change
+    if initial:
+        denied = _staff_access_required(request, 'vendor_management')
+        if denied:
+            return denied
+    ajax = request.headers.get('X-Requested-With') in ('XMLHttpRequest', 'fetch')
+    try:
+        job = change(service_id, request.user, request.current_workspace, request.POST, initial)
+    except ValueError as exc:
+        if ajax:
+            return JsonResponse({'ok':False, 'error':str(exc)}, status=400)
+        messages.error(request, str(exc))
+        return redirect('vendor_dashboard') if initial else redirect('vendor_review', service_id=service_id)
+    messages.success(request, 'Vendor return and billing synchronized.')
+    if ajax:
+        return JsonResponse({'ok':True, 'message':'Vendor return updated.'})
+    return redirect('vendor_dashboard') if initial else redirect('staff_job_detail', job_code=job.job_code)
+
+
 @login_required
+@require_POST
 def mark_service_returned(request, service_id):
-    denied = _staff_access_required(request, "vendor_management")
-    if denied:
-        return denied
-
-    service = get_object_or_404(
-        scope_to_workspace(
-            SpecializedService.objects.select_related('job_ticket'),
-            getattr(request, 'current_workspace', None),
-            field='job_ticket__workspace',
-        ),
-        id=service_id,
-    )
-    job = service.job_ticket
-
-    if job.status == 'Closed':
-        messages.error(request, "Permission denied: Cannot return service for an already closed job.")
-        return redirect('vendor_dashboard')
-
-    # Handle POST request with cost data
-    if request.method == 'POST':
-        vendor_cost = request.POST.get('vendor_cost')
-        client_charge = request.POST.get('client_charge')
-        vendor_bill_number = (request.POST.get('vendor_bill_number') or '').strip()
-        return_date_str = (request.POST.get('return_date') or '').strip()
-        
-        # Validate that costs and bill number are provided
-        if not vendor_cost or not client_charge:
-            messages.error(request, "Both Vendor Bill Amount and Client Charge are required.")
-            return redirect('vendor_dashboard')
-
-        if not vendor_bill_number:
-            messages.error(request, "Vendor Bill / Invoice Number is required.")
-            return redirect('vendor_dashboard')
-
-        return_dt = timezone.now()
-        if return_date_str:
-            try:
-                parsed_date = datetime.strptime(return_date_str, '%Y-%m-%d').date()
-                now_time = timezone.localtime().time()
-                return_dt = timezone.make_aware(datetime.combine(parsed_date, now_time))
-            except Exception:
-                pass
-        
-        try:
-            vendor_cost = _parse_vendor_money(vendor_cost, "vendor cost")
-            client_charge = _parse_vendor_money(client_charge, "client charge")
-        except ValueError as exc:
-            messages.error(request, str(exc))
-            return redirect('vendor_dashboard')
-
-        vendor_discount_amount = Decimal('0.00')
-        vendor_paid_amount = Decimal('0.00')
-        vendor_balance_amount = vendor_cost.quantize(Decimal('0.01'))
-        
-        with transaction.atomic():
-            # Step 1: Update the SpecializedService record with costs & bill info
-            service.status = 'Returned from Vendor'
-            service.returned_date = return_dt
-            service.vendor_bill_number = vendor_bill_number
-            service.vendor_cost = vendor_cost
-            service.vendor_discount_amount = vendor_discount_amount
-            service.vendor_paid_amount = vendor_paid_amount
-            service.vendor_balance_amount = vendor_balance_amount
-            service.client_charge = client_charge
-            service.save()
-
-            # Step 2: Automatically create ServiceLog with the client charge
-            # This eliminates the need for technicians to manually add service charges
-            ServiceLog.objects.update_or_create(
-                job_ticket=service.job_ticket,
-                description=f"Specialized Service - {service.vendor.company_name}",
-                defaults={
-                    'part_cost': Decimal('0.00'),
-                    'service_charge': client_charge
-                }
-            )
-
-            # Step 3: Update the main JobTicket status to put it back in the technician's queue
-            old_status = job.get_status_display()
-            job.status = 'Repairing' 
-            job.save()
-
-            # Step 4: Log this important event
-            details = (
-                f"Device returned from vendor '{service.vendor.company_name}'. "
-                f"Bill #{vendor_bill_number}, return date {return_dt.strftime('%d-%m-%Y')}, "
-                f"vendor cost Rs {vendor_cost}, balance Rs {vendor_balance_amount}, "
-                f"client charge Rs {client_charge}. Service charge automatically added. "
-                f"Status changed from '{old_status}' to 'Repairing'."
-            )
-            JobTicketLog.objects.create(job_ticket=job, user=request.user, action='STATUS', details=details)
-            
-            # Send WebSocket update
-            send_job_update_message(job.job_code, job.status)
-
-        messages.success(request, f"Job {job.job_code} marked as returned. Vendor bill and client charge were recorded.")
-        return redirect('vendor_dashboard')
-    
-    # GET request should not happen, redirect to vendor dashboard
-    return redirect('vendor_dashboard')
+    return _submit_return(request, service_id, True)
 
 
 @login_required
 @require_POST
 def edit_returned_service_amounts(request, service_id):
-    """Edit vendor cost, bill number, return date, and client charge after marking returned."""
-    denied = _staff_access_required(request, "vendor_management")
-    if denied:
-        return denied
-
-    service = get_object_or_404(
-        scope_to_workspace(
-            SpecializedService.objects.select_related('job_ticket', 'vendor'),
-            getattr(request, 'current_workspace', None),
-            field='job_ticket__workspace',
-        ),
-        id=service_id,
-    )
-    job = service.job_ticket
-
-    # Block editing if job status is Closed
-    if job.status == 'Closed':
-        err_msg = "Permission denied: Cannot edit vendor bill or client charge for a closed job."
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.headers.get('X-Requested-With') == 'fetch':
-            return JsonResponse({'ok': False, 'error': err_msg}, status=403)
-        messages.error(request, err_msg)
-        return redirect('staff_job_detail', job_code=job.job_code)
-
-    # Only returned services can be edited
-    if service.status != 'Returned from Vendor':
-        err_msg = "Only jobs returned from a vendor can have their return amounts edited."
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.headers.get('X-Requested-With') == 'fetch':
-            return JsonResponse({'ok': False, 'error': err_msg}, status=400)
-        messages.error(request, err_msg)
-        return redirect('staff_job_detail', job_code=job.job_code)
-
-    vendor_cost_raw = request.POST.get('vendor_cost')
-    client_charge_raw = request.POST.get('client_charge')
-    vendor_bill_number = (request.POST.get('vendor_bill_number') or '').strip()
-    return_date_str = (request.POST.get('return_date') or '').strip()
-
-    if not vendor_cost_raw or not client_charge_raw:
-        err_msg = "Both Vendor Bill Amount and Client Charge are required."
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.headers.get('X-Requested-With') == 'fetch':
-            return JsonResponse({'ok': False, 'error': err_msg}, status=400)
-        messages.error(request, err_msg)
-        return redirect('staff_job_detail', job_code=job.job_code)
-
-    if not vendor_bill_number:
-        err_msg = "Vendor Bill / Invoice Number is required."
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.headers.get('X-Requested-With') == 'fetch':
-            return JsonResponse({'ok': False, 'error': err_msg}, status=400)
-        messages.error(request, err_msg)
-        return redirect('staff_job_detail', job_code=job.job_code)
-
-    return_dt = service.returned_date or timezone.now()
-    if return_date_str:
-        try:
-            parsed_date = datetime.strptime(return_date_str, '%Y-%m-%d').date()
-            now_time = (service.returned_date.time() if service.returned_date else timezone.localtime().time())
-            return_dt = timezone.make_aware(datetime.combine(parsed_date, now_time))
-        except Exception:
-            pass
-
-    try:
-        vendor_cost = _parse_vendor_money(vendor_cost_raw, "vendor cost")
-        client_charge = _parse_vendor_money(client_charge_raw, "client charge")
-    except ValueError as exc:
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.headers.get('X-Requested-With') == 'fetch':
-            return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
-        messages.error(request, str(exc))
-        return redirect('staff_job_detail', job_code=job.job_code)
-
-    # Validate against amount already paid
-    paid = service.vendor_paid_amount or Decimal('0.00')
-    discount = service.vendor_discount_amount or Decimal('0.00')
-    net_payable = (vendor_cost - discount).quantize(Decimal('0.01'))
-    if net_payable < paid:
-        err_msg = (
-            f"Vendor bill amount (₹{vendor_cost:.2f}) minus discount (₹{discount:.2f}) "
-            f"cannot be less than the amount already paid (₹{paid:.2f})."
-        )
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.headers.get('X-Requested-With') == 'fetch':
-            return JsonResponse({'ok': False, 'error': err_msg}, status=400)
-        messages.error(request, err_msg)
-        return redirect('staff_job_detail', job_code=job.job_code)
-
-    new_balance = (net_payable - paid).quantize(Decimal('0.01'))
-
-    with transaction.atomic():
-        changes = []
-        if (service.vendor_cost or Decimal('0.00')) != vendor_cost:
-            changes.append(f"Vendor bill ₹{service.vendor_cost or 0} -> ₹{vendor_cost}")
-        if (service.client_charge or Decimal('0.00')) != client_charge:
-            changes.append(f"Client charge ₹{service.client_charge or 0} -> ₹{client_charge}")
-        if (service.vendor_bill_number or '') != vendor_bill_number:
-            changes.append(f"Bill #{service.vendor_bill_number or 'N/A'} -> #{vendor_bill_number}")
-
-        service.vendor_cost = vendor_cost
-        service.vendor_balance_amount = new_balance
-        service.client_charge = client_charge
-        service.vendor_bill_number = vendor_bill_number
-        service.returned_date = return_dt
-        service.save(update_fields=[
-            'vendor_cost', 'vendor_balance_amount', 'client_charge',
-            'vendor_bill_number', 'returned_date'
-        ])
-
-        # Update or create corresponding ServiceLog
-        vendor_name = service.vendor.company_name if service.vendor else "Specialized Service"
-        service_log = ServiceLog.objects.filter(
-            job_ticket=job,
-            description__icontains="Specialized Service"
-        ).first()
-
-        if service_log:
-            service_log.service_charge = client_charge
-            service_log.save(update_fields=['service_charge'])
-        else:
-            ServiceLog.objects.create(
-                job_ticket=job,
-                description=f"Specialized Service - {vendor_name}",
-                part_cost=Decimal('0.00'),
-                service_charge=client_charge
-            )
-
-        details = (
-            f"Vendor return details edited for '{vendor_name}': "
-            + (", ".join(changes) if changes else "Details updated")
-            + f". Vendor balance updated to ₹{new_balance}."
-        )
-        JobTicketLog.objects.create(job_ticket=job, user=request.user, action='STATUS', details=details)
-
-        send_job_update_message(job.job_code, job.status)
-
-    if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.headers.get('X-Requested-With') == 'fetch':
-        return JsonResponse({'ok': True, 'message': 'Vendor return amounts updated successfully.'})
-
-    messages.success(request, f"Vendor return amounts for job {job.job_code} updated successfully.")
-    return redirect('staff_job_detail', job_code=job.job_code)
-
+    return _submit_return(request, service_id, False)
 
 
 @login_required
@@ -917,7 +679,7 @@ def _build_vendor_report_context(request, vendor_id):
             end_date_str = None
             period_query = ''
 
-    services = services.order_by('-sent_date')
+    services = services.select_related('vendor').prefetch_related('job_ticket__service_logs__product_sale').order_by('-sent_date')
     payments = payments.order_by('-payment_date', '-created_at')
 
     # Calculate financial totals
@@ -931,6 +693,24 @@ def _build_vendor_report_context(request, vendor_id):
 
     total_net_payable = sum_vendor_net_cost(services)
     profit = totals['total_charge'] - total_net_payable
+    from ..vendor_integrity import candidate, RETURNED
+    discrepancies = 0
+    for service in services:
+        service.billed_charge = None
+        service.reconciliation = ''
+        if service.status != RETURNED:
+            continue
+        try:
+            line = candidate(service, service.job_ticket.service_logs.all())
+            if line:
+                service.billed_charge = line.service_charge
+            if not line or not line.vendor_return_id or line.service_charge != service.client_charge:
+                service.reconciliation = 'Review billing'
+        except ValueError:
+            service.reconciliation = 'Review billing'
+        if service.vendor_net_payable - service.vendor_paid_amount != service.vendor_balance_amount:
+            service.reconciliation = 'Review balance'
+        discrepancies += bool(service.reconciliation)
 
     return {
         'vendor': vendor,
@@ -943,6 +723,7 @@ def _build_vendor_report_context(request, vendor_id):
         'total_vendor_balance': totals['total_balance'],
         'total_client_charge': totals['total_charge'],
         'total_profit': profit,
+        'discrepancies': discrepancies,
         'vendor_payments': payments,
         'start_date': start_date_str,
         'end_date': end_date_str,
@@ -1030,7 +811,7 @@ def vendor_report_export_csv(request, vendor_id):
         'Balance',
         'Client Charge',
         'Payment Status',
-        'Job URL',
+        'Job URL', 'Billed Line', 'Reconciliation',
     ])
     for service in context['services']:
         job = service.job_ticket
@@ -1051,6 +832,7 @@ def vendor_report_export_csv(request, vendor_id):
             money(service.client_charge),
             service.vendor_payment_status,
             job_url(job.job_code),
+            money(service.billed_charge) if service.billed_charge is not None else '', service.reconciliation,
         ])
     writer.writerow([])
 

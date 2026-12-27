@@ -41,6 +41,8 @@ let httpServer = null;
 let waClient = null;
 let waBrowser = null;
 let latestQrDataUrl = null;
+let qrIssuedAt = 0;
+let qrRefreshAt = 0;
 let latestLinkCode = '';
 let lastError = '';
 let lastStatus = 'idle';
@@ -355,24 +357,14 @@ async function updateConnectedState() {
     const statePromise = waClient.getState();
     const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 2500));
     const state = await Promise.race([statePromise, timeoutPromise]);
-    const disconnectedStates = new Set([
-      'DEPRECATED_VERSION',
-      'PROXYBLOCK',
-      'SMB_TOS_BLOCK',
-      'TIMEOUT',
-      'TOS_BLOCK',
-      'UNLAUNCHED',
-      'UNPAIRED',
-      'UNPAIRED_IDLE',
-    ]);
-    connected = Boolean(state) && !disconnectedStates.has(state);
+    connected = state === 'CONNECTED';
     if (state) {
       lastStatus = String(state).toLowerCase();
     }
     if (state === 'CONFLICT') {
       autoDismissTakeover().catch(() => {});
     }
-    if (connected && (state === 'CONNECTED' || state === 'PAIRING')) {
+    if (connected || state === 'PAIRING') {
       latestQrDataUrl = null;
     }
   } catch (_error) {
@@ -472,7 +464,10 @@ async function createClient(generation) {
     }
 
     try {
-      latestQrDataUrl = await QRCode.toDataURL(qr, { margin: 1, width: 320 });
+      const image = await QRCode.toDataURL(qr, { margin: 4, scale: 6 });
+      if (generation !== clientGeneration || connected) return;
+      latestQrDataUrl = image;
+      qrIssuedAt = Date.now();
     } catch (error) {
       latestQrDataUrl = null;
       lastError = `QR encode failed: ${String(error?.message || error)}`;
@@ -494,6 +489,7 @@ async function createClient(generation) {
 
     initialized = true;
     lastStatus = 'authenticated';
+    latestQrDataUrl = null;
     lastError = '';
   });
 
@@ -683,6 +679,25 @@ app.get('/api/health', (req, res) => {
 
 app.get('/api/session/status', async (req, res) => {
   await updateConnectedState();
+  res.set('Cache-Control', 'no-store');
+  const idle = lastStatus === 'unpaired_idle';
+  const expired = latestQrDataUrl && Date.now() - qrIssuedAt > 60000;
+  if (!connected && (idle || expired || (lastStatus === 'unpaired' && !latestQrDataUrl))) {
+    latestQrDataUrl = null;
+    if (waClient?.pupPage && Date.now() - qrRefreshAt > 15000) {
+      qrRefreshAt = Date.now();
+      try {
+        await waClient.pupPage.evaluate(() => {
+          const state = window.require('WAWebSocketModel').Socket.state;
+          if (['UNPAIRED', 'UNPAIRED_IDLE'].includes(state)) {
+            window.require('WAWebCmd').Cmd.refreshQR();
+          }
+        });
+      } catch (_) {
+        lastError = 'QR refresh failed. Please try again.';
+      }
+    }
+  }
 
   res.json({
     clientId: CLIENT_ID,

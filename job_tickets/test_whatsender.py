@@ -33,6 +33,9 @@ class ExternalGatewayTests(SimpleTestCase):
         self.assertFalse(request.call_args.kwargs['allow_redirects'])
 
     def test_rejected(self, request):
+        request.return_value.status_code = 403
+        blocked = send_bridge_text_message('919876543210', 'test', settings_obj=self.config)
+        self.assertIn('Opt-out', blocked['error'])
         request.return_value.status_code = 401
         self.assertFalse(get_bridge_status(self.config)['ok'])
         request.return_value.status_code = 200

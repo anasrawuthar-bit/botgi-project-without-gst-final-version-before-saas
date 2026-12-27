@@ -323,6 +323,16 @@
 {% endblock %}
 
 {% block content %}
+{% if lead.web_enquiry %}
+<div class="alert alert-info">Website enquiry · {{ lead.web_enquiry.site.origin }} · {{ lead.web_enquiry.source }}
+    {% if lead.web_enquiry.campaign %} · {{ lead.web_enquiry.campaign }}{% endif %}
+    {% if lead.web_enquiry.journey %}
+    <details><summary>Customer journey</summary>
+        {% for event in lead.web_enquiry.steps %}<div>{{ event.at|date:"M j H:i" }} · {{ event.kind }} · {{ event.page }}</div>{% endfor %}
+    </details>
+    {% endif %}
+</div>
+{% endif %}
 <div class="lead-detail-wrapper">
     <!-- Breadcrumb & Back -->
     <div class="d-flex align-items-center justify-content-between mb-3">

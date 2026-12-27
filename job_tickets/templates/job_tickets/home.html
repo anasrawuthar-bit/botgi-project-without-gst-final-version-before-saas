@@ -211,6 +211,22 @@
         </div>
     </section>
 
+    {% load job_tickets_extras %}
+    {% traffic_script 'home' company.workspace_id as tracking %}
+    {% if tracking %}
+    {{ tracking }}
+    <details class="card p-3 mb-4">
+        <summary class="fw-bold">Ask about a product or service</summary>
+        <form method="post" data-zyn-enquiry class="row g-2 mt-2">
+            <label class="col-md-6">Name<input class="form-control" name="name" maxlength="150" required></label>
+            <label class="col-md-6">Phone<input class="form-control" name="phone" type="tel" maxlength="20" required></label>
+            <label>How can we help?<textarea class="form-control" name="message" maxlength="1500" required></textarea></label>
+            <input hidden name="website" tabindex="-1" autocomplete="off">
+            <label class="small"><input type="checkbox" name="journey" value="yes"> Include pages I viewed this session with my enquiry (optional).</label>
+            <div><button type="submit" disabled class="btn btn-primary">Send enquiry</button> <span role="status"></span></div>
+        </form>
+    </details>
+    {% endif %}
     <!-- ════════════════ 4 CORE SERVICE PILLARS ════════════════ -->
     <section class="mb-5">
         <div class="text-center mb-4">

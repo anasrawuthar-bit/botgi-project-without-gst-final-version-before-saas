@@ -31,6 +31,8 @@ def gateway(settings, method, path, payload=None):
             headers={'Authorization': 'Bearer ' + settings.external_token},
             json=None if checking else {'phone': payload['to'], 'message': payload['message']},
             timeout=(3, 5 if checking else 30), allow_redirects=False)
+        if response.status_code == 403 and not checking:
+            return fail('WhatSender blocked this recipient. Check Opt-out & Blacklist.', 403)
         if response.status_code in (401, 403):
             return fail('WhatSender rejected the token. Check API Gateway & Token.', 403)
         data = response.json()

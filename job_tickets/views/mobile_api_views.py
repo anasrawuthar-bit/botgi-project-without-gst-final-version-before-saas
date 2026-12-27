@@ -6,6 +6,7 @@ from job_tickets.workspaces import collaboration_workspace, collaboration_users
 def _work_space(request, user):
     return collaboration_workspace(user, _mobile_request_workspace(request, user))
 from .sync import replay_safe, revision
+from ..vendor_integrity import allowed as can_review_returns
 from django.db.models import Avg, Count, Q
 from .helpers import *  # noqa: F401,F403
 from .helpers import (
@@ -529,7 +530,7 @@ def mobile_api_jobs(request):
         .prefetch_related('service_logs')
         .order_by('-updated_at')[:limit]
     )
-    calculate_job_totals(jobs, exclude_vendor_charges=True)
+    calculate_job_totals(jobs, exclude_vendor_charges=False)
 
     history_parts_total = sum(j.part_total or Decimal('0.00') for j in jobs)
     history_service_total = sum(j.service_total or Decimal('0.00') for j in jobs)
@@ -601,7 +602,7 @@ def mobile_api_job_detail(request, job_code):
             status=403,
         )
 
-    calculate_job_totals([job], exclude_vendor_charges=True)
+    calculate_job_totals([job], exclude_vendor_charges=False)
     grand_total = (job.total or Decimal('0.00')) - (job.discount_amount or Decimal('0.00'))
 
     service_logs_data = []
@@ -615,6 +616,7 @@ def mobile_api_job_detail(request, job_code):
                 'service_charge': str(service_log.service_charge or Decimal('0.00')),
                 'sales_invoice_number': service_log.sales_invoice_number or '',
                 'created_at': timezone.localtime(service_log.created_at).strftime('%Y-%m-%d %H:%M'),
+                'vendor_locked': service_log.vendor_locked,
                 'is_product_sale': bool(product_sale),
                 'product_name': product_sale.product.name if product_sale and product_sale.product else '',
                 'product_quantity': int(product_sale.quantity) if product_sale else 0,
@@ -767,7 +769,8 @@ def mobile_api_job_detail(request, job_code):
             'status_choices': _mobile_technician_status_choices(job),
             'can_change_status': bool(can_change_status),
             'checklist_required_for_completion': bool(_checklist_requires_completion(checklist_schema)),
-            'specialized_service': _mobile_specialized_service_payload(specialized_service),
+            'specialized_service': {**_mobile_specialized_service_payload(specialized_service),
+                                    'can_review': can_review_returns(user, job.workspace)},
             'technician_checklist_schema': checklist_schema,
             'technician_checklist_title': checklist_title,
             'technician_checklist_notes': checklist_notes,
@@ -1207,28 +1210,7 @@ def mobile_api_job_action(request, job_code):
 
             service = getattr(job, 'specialized_service', None)
             if service:
-                if service.status == 'Returned from Vendor':
-                    job.status = 'Specialized Service'
-                    job.save(update_fields=['status', 'updated_at'])
-                    service.status = 'Awaiting Assignment'
-                    service.vendor = None
-                    service.vendor_cost = None
-                    service.vendor_discount_amount = Decimal('0.00')
-                    service.vendor_paid_amount = Decimal('0.00')
-                    service.vendor_balance_amount = Decimal('0.00')
-                    service.client_charge = None
-                    service.sent_date = None
-                    service.returned_date = None
-                    service.save()
-                    details = (
-                        f"Status changed from '{old_status_display}' to 'Specialized Service'. "
-                        'Re-requested specialized service.'
-                    )
-                else:
-                    return JsonResponse(
-                        {'error': 'already_specialized', 'message': 'This job has already been marked for specialized service.'},
-                        status=400,
-                    )
+                return JsonResponse({'error':'Vendor service exists. Use a separate job for further vendor work.'}, status=409)
             else:
                 job.status = 'Specialized Service'
                 job.save(update_fields=['status', 'updated_at'])
@@ -1547,6 +1529,8 @@ def mobile_api_service_line_create(request, job_code):
         return JsonResponse({'error': 'invalid_payload', 'message': 'Invalid JSON body.'}, status=400)
 
     description = (payload.get('description') or '').strip()
+    if description.lower().startswith('specialized service'):
+        return JsonResponse({'error':'Reserved vendor description'}, status=400)
     if not description:
         return JsonResponse({'error': 'missing_description', 'message': 'Description is required.'}, status=400)
 
@@ -1609,6 +1593,8 @@ def mobile_api_service_line_update(request, job_code, line_id):
             )
 
         service_log = get_object_or_404(ServiceLog.objects.select_for_update(), id=line_id, job_ticket=job)
+        if service_log.vendor_locked:
+            return JsonResponse({'error':'Locked vendor return'}, status=403)
 
         if hasattr(service_log, 'product_sale'):
             return JsonResponse(
@@ -1620,6 +1606,8 @@ def mobile_api_service_line_update(request, job_code, line_id):
             )
 
         new_description = (payload.get('description') or '').strip()
+        if new_description.lower().startswith('specialized service'):
+            return JsonResponse({'error':'Reserved vendor description'}, status=400)
         if not new_description:
             return JsonResponse({'error': 'missing_description', 'message': 'Description is required.'}, status=400)
 
@@ -1675,6 +1663,8 @@ def mobile_api_service_line_delete(request, job_code, line_id):
             )
 
         service_log = get_object_or_404(ServiceLog.objects.select_for_update(), id=line_id, job_ticket=job)
+        if service_log.vendor_locked:
+            return JsonResponse({'error':'Locked vendor return'}, status=403)
         line_description = service_log.description
         line_part_cost = service_log.part_cost or Decimal('0.00')
         line_service_charge = service_log.service_charge or Decimal('0.00')

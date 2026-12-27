@@ -872,5 +872,6 @@
     </div>
 
     {% include "job_tickets/includes/print_flow_script.html" with autoprint=autoprint %}
+{% load job_tickets_extras %}{% traffic_script 'receipt' job_ticket.workspace_id %}
 </body>
 </html>

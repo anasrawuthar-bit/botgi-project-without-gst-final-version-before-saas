@@ -50,6 +50,8 @@ SECRET_KEY = env(
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env('DJANGO_DEBUG')
+TRAFFIC_TRUST_EDGE = env.bool('TRAFFIC_TRUST_EDGE', default=False)
+TRAFFIC_EDGE_CITY = env.bool('TRAFFIC_EDGE_CITY', default=False)
 
 ALLOWED_HOSTS = env.list('DJANGO_ALLOWED_HOSTS')
 if 'testserver' not in ALLOWED_HOSTS:

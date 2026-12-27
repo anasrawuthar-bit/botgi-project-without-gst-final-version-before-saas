@@ -1169,13 +1169,6 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if 'delivery_method' in self.fields:
-            self.fields['delivery_method'].choices = [
-                (val, label) for val, label in self.fields['delivery_method'].choices
-                if val != WhatsAppIntegrationSettings.DELIVERY_BRIDGE
-            ]
-            if self.instance and self.instance.delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE:
-                self.initial['delivery_method'] = WhatsAppIntegrationSettings.DELIVERY_EXTERNAL
         for field_name in ('api_version', 'template_language_code', 'daily_report_phone', 'daily_report_time', 'daily_report_template'):
             if field_name in self.fields:
                 self.fields[field_name].required = False
@@ -1229,6 +1222,9 @@ class WhatsAppIntegrationSettingsForm(forms.ModelForm):
         if delivery_method == WhatsAppIntegrationSettings.DELIVERY_BRIDGE:
             required_fields['bridge_base_url'] = 'Bridge Base URL is required when WhatsApp Bridge delivery is selected.'
         elif delivery_method == WhatsAppIntegrationSettings.DELIVERY_CLOUD_API:
+            for event in ('completed', 'delivered', 'feedback', 'estimate'):
+                if event == 'estimate' or cleaned_data.get('notify_on_' + event):
+                    required_fields[event + '_template_name'] = f'Enter the approved {event} template name.'
             required_fields.update(
                 {
                     'api_version': 'API version is required when WhatsApp Cloud API delivery is selected.',

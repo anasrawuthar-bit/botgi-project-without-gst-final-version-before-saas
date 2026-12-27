@@ -255,6 +255,7 @@ class BusinessIntegrityRegressionTests(TestCase):
         )
 
     def test_repeated_vendor_payment_reference_is_rejected(self):
+        apply_staff_access(self.user, {'staff_dashboard', 'reports_vendor', 'vendor_management'})
         vendor = Vendor.objects.create(
             workspace=self.workspace,
             company_name='Integrity Vendor',
@@ -1683,7 +1684,7 @@ class TechnicianAssignmentAndChecklistTests(TestCase):
         self.assertEqual(payments[1].amount, Decimal('80.00'))
         self.assertEqual(payments[1].balance_after, Decimal('70.00'))
 
-    def test_vendor_job_billing_lines_can_be_deleted_from_staff_billing(self):
+    def test_vendor_job_billing_lines_cannot_be_deleted_from_staff_billing(self):
         vendor = Vendor.objects.create(company_name='No Delete Lab', name='Arun')
         job = JobTicket.objects.create(
             job_code='GI-260407-017',
@@ -1720,7 +1721,7 @@ class TechnicianAssignmentAndChecklistTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 302)
-        self.assertFalse(ServiceLog.objects.filter(id=service_log.id).exists())
+        self.assertTrue(ServiceLog.objects.filter(id=service_log.id).exists())
 
     def test_laptop_job_can_be_completed_without_checklist_when_toggle_is_off(self):
         job = JobTicket.objects.create(

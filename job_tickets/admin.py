@@ -615,12 +615,12 @@ class ServiceLogAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
         return obj.job_ticket.job_code
 
     def has_change_permission(self, request, obj=None):
-        if obj and is_job_locked(obj.job_ticket):
+        if obj and (obj.vendor_locked or is_job_locked(obj.job_ticket)):
             return False
         return super().has_change_permission(request, obj)
 
     def has_delete_permission(self, request, obj=None):
-        if obj and is_job_locked(obj.job_ticket):
+        if obj and (obj.vendor_locked or is_job_locked(obj.job_ticket)):
             return False
         return super().has_delete_permission(request, obj)
 
@@ -873,8 +873,26 @@ class VendorAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
         return actions
 
 
+class LedgerAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(SpecializedService)
-class SpecializedServiceAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
+class SpecializedServiceAdmin(LedgerAdmin):
+    @admin.display(description='Reconciliation')
+    def review_return(self, obj):
+        from django.urls import reverse
+        from django.utils.html import format_html
+        if obj.status == 'Returned from Vendor':
+            return format_html('<a href="{}">Review and correct</a>', reverse('vendor_review', args=[obj.pk]))
+
     staff_can_delete = False
 
     list_display = (
@@ -885,6 +903,7 @@ class SpecializedServiceAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
         'vendor_discount_amount',
         'vendor_paid_amount',
         'vendor_balance_amount',
+        'review_return',
         'client_charge',
         'sent_date',
         'returned_date',
@@ -903,7 +922,7 @@ class SpecializedServiceAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(VendorPayment)
-class VendorPaymentAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
+class VendorPaymentAdmin(LedgerAdmin):
     staff_can_delete = False
 
     list_display = (

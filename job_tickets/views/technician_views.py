@@ -768,6 +768,8 @@ def job_detail_technician(request, job_code):
                 return redirect('job_detail_technician', job_code=job_code)
             updated_any = False
             for log in job.service_logs.all():
+                if log.vendor_locked:
+                    continue
                 try:
                     desc_key = f'description_{log.id}'
                     part_key = f'part_cost_{log.id}'
@@ -790,6 +792,8 @@ def job_detail_technician(request, job_code):
 
                     changed = False
                     details_parts = []
+                    if new_desc.lower().startswith('specialized service'):
+                        continue
                     if new_desc and new_desc != log.description:
                         details_parts.append(f"description: '{log.description}' -> '{new_desc}'")
                         log.description = new_desc
@@ -1173,6 +1177,8 @@ def technician_delete_service_log(request, log_id):
     """Allow assigned technician to delete a service log row (with checks)."""
     # Find the service log and related job
     log = get_object_or_404(ServiceLog, id=log_id)
+    if log.vendor_locked:
+        return JsonResponse({'error':'Vendor charge locked'}, status=403)
     job = log.job_ticket
 
     # Verify requester is the assigned technician

@@ -98,7 +98,7 @@ def _build_status_link(settings_obj: WhatsAppIntegrationSettings, job: JobTicket
     if not base_url:
         return ''
     token = create_receipt_access_token(job)
-    return f"{base_url}{reverse('client_status', args=[job.job_code])}?token={token}"
+    return f"{base_url}{reverse('client_status', args=[job.job_code])}?token={token}&utm_source=WhatsApp"
 
 
 def _build_receipt_link(settings_obj: WhatsAppIntegrationSettings, job: JobTicket) -> str:
@@ -106,7 +106,7 @@ def _build_receipt_link(settings_obj: WhatsAppIntegrationSettings, job: JobTicke
     if not base_url:
         return ''
     token = create_receipt_access_token(job)
-    return f"{base_url}{reverse('job_creation_receipt_public', args=[job.job_code])}?token={token}&autoprint=0"
+    return f"{base_url}{reverse('job_creation_receipt_public', args=[job.job_code])}?token={token}&autoprint=0&utm_source=WhatsApp"
 
 
 def _build_receipt_pdf_link(settings_obj: WhatsAppIntegrationSettings, job: JobTicket) -> str:

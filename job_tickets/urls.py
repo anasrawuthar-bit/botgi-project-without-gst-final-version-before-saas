@@ -2,10 +2,20 @@
 from django.urls import path
 from . import views
 from . import whatsapp_views
+from . import traffic
 
 from .views import collaboration
 
+from . import vendor_integrity
+
 urlpatterns = [
+    path('staff/vendors/reconciliation/', vendor_integrity.review, name='vendor_reconciliation'),
+    path('staff/vendors/returns/<int:service_id>/', vendor_integrity.review, name='vendor_review'),
+    path('api/mobile/vendor-returns/', vendor_integrity.mobile, name='mobile_vendor_returns'),
+    path('traffic.js', traffic.tracker, name='traffic_script'),
+    path('traffic/<uuid:key>/', traffic.collect, name='traffic_collect'),
+    path('staff/analytics/', traffic.dashboard, name='traffic_dashboard'),
+    path('api/mobile/analytics/', traffic.mobile_dashboard, name='mobile_traffic'),
     path('api/work/<str:kind>/<int:pk>/', collaboration.web),
     path('api/mobile/work/<str:kind>/<int:pk>/', collaboration.mobile),
     # Public-facing views

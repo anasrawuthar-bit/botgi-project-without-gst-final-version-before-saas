@@ -1,3 +1,4 @@
+import 'traffic_screen.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -559,6 +560,19 @@ class _DashboardScreenState extends State<DashboardScreen> with AutomaticKeepAli
                             );
                           },
                         ),
+                      ),
+                    ],
+                  ),
+                  ExpansionTile(
+                    leading: const Icon(Icons.settings_outlined),
+                    title: const Text('Settings'),
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.public),
+                        title: const Text('Website analytics'),
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => TrafficScreen(service: widget.managementService),
+                        )),
                       ),
                     ],
                   ),

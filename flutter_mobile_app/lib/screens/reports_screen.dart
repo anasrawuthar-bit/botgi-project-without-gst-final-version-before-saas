@@ -1,3 +1,4 @@
+import 'vendor_returns_screen.dart';
 import 'package:flutter/material.dart';
 
 import '../models/management_models.dart';
@@ -38,7 +39,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Reports')),
+      appBar: AppBar(title: const Text('Reports'), actions:[
+        IconButton(tooltip: 'Vendor reconciliation', icon: const Icon(Icons.fact_check_outlined),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => VendorReturnsScreen(auth: widget.managementService.authService)))),
+      ]),
       body: SafeArea(
         child: FutureBuilder<ReportsSummary>(
           future: _reportsFuture,

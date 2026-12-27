@@ -645,9 +645,7 @@
                                                 <i class="fas fa-lock me-1"></i>Job Closed (Amounts Locked)
                                             </span>
                                         {% else %}
-                                            <button type="button" class="btn btn-sm btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#editVendorReturnModal">
-                                                <i class="fas fa-edit me-1"></i>Edit Return Amounts
-                                            </button>
+<a class="btn btn-sm btn-primary" href="{% url 'vendor_review' specialized_service.id|default:0 %}">Review return &amp; history</a>
                                         {% endif %}
                                     </td>
                                 </tr>
@@ -1646,67 +1644,6 @@
   </div>
 </div>
 
-{% if specialized_service and specialized_service.status == 'Returned from Vendor' and job.status != 'Closed' %}
-<!-- Modal: Edit Vendor Return Details -->
-<div class="modal fade" id="editVendorReturnModal" tabindex="-1" aria-labelledby="editVendorReturnModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content shadow border-0">
-      <div class="modal-header border-bottom">
-        <h5 class="modal-title fw-bold" id="editVendorReturnModalLabel">
-          <i class="fas fa-edit text-primary me-2"></i>Edit Vendor Return Amounts
-        </h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <form method="post" action="{% url 'edit_returned_service_amounts' specialized_service.id %}">
-        {% csrf_token %}
-        <div class="modal-body p-4">
-          <div class="alert alert-info py-2 px-3 small mb-3">
-            <i class="fas fa-info-circle me-1"></i>
-            Editing client charge will automatically update the specialized service charge on this ticket.
-          </div>
-
-          <div class="mb-3">
-            <label class="form-label fw-semibold small">Return Date <span class="text-danger">*</span></label>
-            <input type="date" class="form-control" name="return_date" id="edit_return_date" value="{{ specialized_service.returned_date|date:'Y-m-d'|default:'' }}" required>
-          </div>
-
-          <div class="mb-3">
-            <label class="form-label fw-semibold small">Vendor Bill / Invoice No. <span class="text-danger">*</span></label>
-            <input type="text" class="form-control" name="vendor_bill_number" id="edit_vendor_bill_number" value="{{ specialized_service.vendor_bill_number|default:'' }}" placeholder="e.g. INV-2024-001" required>
-          </div>
-
-          <div class="mb-3">
-            <label class="form-label fw-semibold small">Vendor Bill Amount (Our Cost) <span class="text-danger">*</span></label>
-            <div class="input-group">
-              <span class="input-group-text">&#8377;</span>
-              <input type="number" class="form-control" name="vendor_cost" id="edit_vendor_cost" step="0.01" min="0" value="{{ specialized_service.vendor_cost|default_if_none:'' }}" placeholder="e.g. 2500" required>
-            </div>
-            {% if specialized_service.vendor_paid_amount > 0 %}
-            <small class="text-muted d-block mt-1">
-              Amount already paid to vendor: <strong>&#8377;{{ specialized_service.vendor_paid_amount|floatformat:2 }}</strong>. Bill amount cannot be lower than paid amount.
-            </small>
-            {% endif %}
-          </div>
-
-          <div class="mb-3">
-            <label class="form-label fw-semibold small">Client Charge (Customer Price) <span class="text-danger">*</span></label>
-            <div class="input-group">
-              <span class="input-group-text">&#8377;</span>
-              <input type="number" class="form-control" name="client_charge" id="edit_client_charge" step="0.01" min="0" value="{{ specialized_service.client_charge|default_if_none:'' }}" placeholder="e.g. 3500" required>
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer bg-light border-top">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-primary fw-semibold">
-            <i class="fas fa-save me-1"></i> Save Changes
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
-{% endif %}
 
 <!-- Modal: Add Job Expense -->
 <div class="modal fade" id="addJobExpenseModal" tabindex="-1" aria-labelledby="addJobExpenseModalLabel" aria-hidden="true">
@@ -2000,9 +1937,7 @@ document.getElementById('unlock-vendor-form').addEventListener('submit', functio
                                             <i class="fas fa-lock me-1"></i>Job Closed (Amounts Locked)
                                         </span>
                                     ` : `
-                                        <button type="button" class="btn btn-sm btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#editVendorReturnModal">
-                                            <i class="fas fa-edit me-1"></i>Edit Return Amounts
-                                        </button>
+<a class="btn btn-sm btn-primary" href="{% url 'vendor_review' specialized_service.id|default:0 %}">Review return &amp; history</a>
                                     `}
                                 </td>
                             </tr>
