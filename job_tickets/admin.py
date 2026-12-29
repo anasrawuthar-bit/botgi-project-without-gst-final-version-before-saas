@@ -1292,7 +1292,7 @@ class InventoryPartyAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(InventoryCreditPayment)
-class InventoryCreditPaymentAdmin(RoleBasedAdminMixin, admin.ModelAdmin):
+class InventoryCreditPaymentAdmin(LedgerAdmin):
     staff_can_delete = False
 
     list_display = (

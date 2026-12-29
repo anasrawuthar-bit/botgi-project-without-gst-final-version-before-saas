@@ -8,7 +8,11 @@ from .views import collaboration
 
 from . import vendor_integrity
 
+from . import payments
+
 urlpatterns = [
+    path('staff/payments/reconcile/', payments.report, name='job_payment_report'),
+    path('staff/payments/<str:job_code>/correct/', payments.correct, name='job_payment_correct'),
     path('staff/vendors/reconciliation/', vendor_integrity.review, name='vendor_reconciliation'),
     path('staff/vendors/returns/<int:service_id>/', vendor_integrity.review, name='vendor_review'),
     path('api/mobile/vendor-returns/', vendor_integrity.mobile, name='mobile_vendor_returns'),

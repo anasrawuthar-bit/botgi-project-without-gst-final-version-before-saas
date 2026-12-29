@@ -217,6 +217,9 @@
 {% endblock %}
 
 {% block content %}
+{% if user.is_superuser or staff_access.reports_financial %}
+<a class="btn btn-outline-primary btn-sm mb-2" href="{% url 'job_payment_report' %}?job={{ job.job_code|urlencode }}">Payment history &amp; reconciliation</a>
+{% endif %}
 <div class="section-container">
     <div class="mb-3">
         <a href="{% url 'staff_dashboard' %}" class="btn btn-outline-secondary btn-sm">
@@ -253,7 +256,7 @@
                     </span>
                 {% elif job.payment_status == 'unpaid' %}
                     <span class="badge bg-danger text-white px-2.5 py-1">
-                        <i class="fa-solid fa-clock me-1"></i>Credit (Unpaid)
+                        <i class="fa-solid fa-clock me-1"></i>Keep balance due
                     </span>
                 {% endif %}
             </div>
@@ -867,7 +870,7 @@
                             <strong class="text-dark">
                                 {% if job.payment_status == 'paid' %}Paid in Full
                                 {% elif job.payment_status == 'part_paid' %}Partially Paid
-                                {% else %}Credit (Unpaid){% endif %}
+                                {% else %}Keep balance due{% endif %}
                             </strong>
                         </div>
                         <div>
@@ -919,11 +922,11 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content border-0 shadow-lg">
                 <form method="post" action="{% url 'close_job' job_code=job.job_code %}" id="close-job-form">
-                    {% csrf_token %}
+                    {% include 'job_tickets/_cash_received.html' %}{% csrf_token %}
                     <input type="hidden" name="next" value="{% url 'staff_dashboard' %}">
                     <div class="modal-header bg-dark text-white py-3 px-4">
                         <h5 class="modal-title fs-6 fw-bold mb-0" id="closeJobModalLabel">
-                            <i class="fas fa-cash-register me-2 text-warning"></i>{% if job.status == 'Closed' %}Update Settlement Details{% else %}Close &amp; Settle Job {{ job.job_code }}{% endif %}
+                            <i class="fas fa-cash-register me-2 text-warning"></i>{% if job.status == 'Closed' %}Collect remaining balance{% else %}Close &amp; Settle Job {{ job.job_code }}{% endif %}
                         </h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
@@ -939,7 +942,8 @@
                             </div>
                         </div>
 
-                        <!-- Payment Status Radios -->
+                        <p>Previously received ₹{{ job.amount_paid|floatformat:2 }} · Outstanding <strong>₹{{ job.balance_due|floatformat:2 }}</strong></p>
+ {% if job.amount_paid > grand_total %}<p class="alert alert-danger">Overpayment detected. Reconcile before closing.</p>{% endif %}
                         <div class="mb-3">
                             <label class="form-label fw-bold small text-muted text-uppercase">Payment Settlement <span class="text-danger">*</span></label>
                             <div class="btn-group w-100" role="group" aria-label="Payment Status">
@@ -950,16 +954,16 @@
                                 <label class="btn btn-outline-warning" for="pay_partial"><i class="fas fa-adjust me-1"></i> Partial</label>
 
                                 <input type="radio" class="btn-check" name="payment_status" id="pay_unpaid" value="unpaid" {% if job.status == 'Closed' and job.payment_status == 'unpaid' %}checked{% endif %} autocomplete="off">
-                                <label class="btn btn-outline-danger" for="pay_unpaid"><i class="fas fa-clock me-1"></i> Credit (Unpaid)</label>
+                                <label class="btn btn-outline-danger" for="pay_unpaid"><i class="fas fa-clock me-1"></i> Keep balance due</label>
                             </div>
                         </div>
 
                         <!-- Paid in Full Summary Banner -->
                         <div class="p-2.5 bg-success-subtle border border-success-subtle rounded-3 mb-3 d-flex justify-content-between align-items-center" id="paid-amount-summary">
                             <span class="small text-success-emphasis fw-medium">
-                                <i class="fa-solid fa-circle-check me-1"></i> Collecting Full Payment:
+                                <i class="fa-solid fa-circle-check me-1"></i> Collect remaining balance:
                             </span>
-                            <strong class="text-success fs-5 modal-paid-amount-display">&#8377;{{ grand_total|floatformat:2 }}</strong>
+                            <strong class="text-success fs-5 modal-paid-amount-display">&#8377;{{ job.balance_due|floatformat:2 }}</strong>
                         </div>
 
                         <!-- Credit / Unpaid Warning Banner -->
@@ -968,7 +972,7 @@
                                 <i class="fa-solid fa-triangle-exclamation text-danger fs-5 mt-0.5"></i>
                                 <div>
                                     <strong class="text-danger d-block">Credit / Outstanding Settlement</strong>
-                                    <span>No payment will be deposited now. The full balance (<strong>&#8377;<span class="modal-credit-amount-display">{{ grand_total|floatformat:2 }}</span></strong>) will remain recorded as customer credit due.</span>
+                                    <span>No payment will be deposited now. The full balance (<strong>&#8377;<span class="modal-credit-amount-display">{{ job.balance_due|floatformat:2 }}</span></strong>) will remain recorded as customer credit due.</span>
                                 </div>
                             </div>
                         </div>
@@ -1000,7 +1004,7 @@
                         <!-- Partial Amount Paid Input -->
                         <div class="mb-3 d-none" id="partial-amount-container">
                             <label for="close_amount_paid" class="form-label fw-bold small text-muted text-uppercase">Amount Paid Now (&#8377;) <span class="text-danger">*</span></label>
-                            <input type="number" step="0.01" min="0.01" max="{{ grand_total }}" class="form-control form-control-sm" id="close_amount_paid" name="amount_paid" value="{{ job.amount_paid|default:'' }}" placeholder="Enter amount collected">
+                            <input type="number" step="0.01" min="0.01" max="{{ job.balance_due }}" class="form-control form-control-sm" id="close_amount_paid" name="amount_paid" disabled placeholder="Enter amount collected">
                             <div class="form-text text-danger fw-bold mt-1" id="partial-balance-hint">
                                 Balance Due: &#8377;<span id="modal-balance-due-display">{{ grand_total|floatformat:2 }}</span> (will remain as customer credit due)
                             </div>
@@ -1009,13 +1013,13 @@
                         <!-- Payment Reference -->
                         <div class="mb-3" id="payment-ref-container">
                             <label for="close_payment_reference" class="form-label fw-bold small text-muted text-uppercase">Reference / Transaction ID <small class="text-muted fw-normal">(Optional)</small></label>
-                            <input type="text" class="form-control form-control-sm" id="close_payment_reference" name="payment_reference" value="{{ job.payment_reference|default:'' }}" placeholder="e.g. UPI Ref, Cheque No., Card Txn ID">
+                            <input type="text" class="form-control form-control-sm" id="close_payment_reference" name="payment_reference" placeholder="e.g. UPI Ref, Cheque No., Card Txn ID">
                         </div>
                     </div>
                     <div class="modal-footer bg-light py-2.5 px-4">
                         <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
                         <button type="submit" class="btn btn-primary btn-sm px-3">
-                            <i class="fas fa-check-circle me-1"></i> {% if job.status == 'Closed' %}Save Settlement Changes{% else %}Confirm &amp; Close Job{% endif %}
+                            <i class="fas fa-check-circle me-1"></i> {% if job.status == 'Closed' %}Record balance payment{% else %}Confirm &amp; Close Job{% endif %}
                         </button>
                     </div>
                 </form>
@@ -1095,7 +1099,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // ----------------------------------------------------
     // 1. Dynamic Settlement Modal Handler
     // ----------------------------------------------------
-    let currentGrandTotal = parseFloat('{{ grand_total|default:0 }}') || 0;
+    const currentGrandTotal = parseFloat('{{ job.balance_due|floatformat:"2u" }}') || 0;
     const payRadios = document.querySelectorAll('input[name="payment_status"]');
     const accountContainer = document.getElementById('financial-account-container');
     const partialContainer = document.getElementById('partial-amount-container');
@@ -1106,6 +1110,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function updateSettlementUI() {
         const selected = document.querySelector('input[name="payment_status"]:checked')?.value || 'paid';
+        const closeAccount = document.getElementById('close_financial_account');
+        if(closeAccount) closeAccount.disabled = selected === 'unpaid' || !currentGrandTotal;
+        if(amountInput) amountInput.disabled = selected !== 'part_paid';
         const paidSummary = document.getElementById('paid-amount-summary');
         const creditInfo = document.getElementById('credit-info-container');
 
@@ -1633,12 +1640,14 @@ document.addEventListener('DOMContentLoaded', function() {
         if (grandTotalDisplay) grandTotalDisplay.textContent = formatCurrency(grandTotal);
 
         // Update modal values
-        currentGrandTotal = grandTotal;
-        if (modalGrandTotalDisplay) modalGrandTotalDisplay.textContent = formatCurrency(grandTotal);
+        const changed = Math.round(grandTotal*100) !== Math.round(Number('{{ grand_total|floatformat:"2u" }}')*100);
+        const submit = document.querySelector('#close-job-form button[type="submit"]');
+        if(submit) submit.disabled = changed || Number('{{ job.amount_paid|floatformat:"2u" }}') > grandTotal;
+        if(modalGrandTotalDisplay) modalGrandTotalDisplay.textContent = changed ? 'Save billing changes first' : formatCurrency(grandTotal);
         document.querySelectorAll('.modal-paid-amount-display, .modal-credit-amount-display').forEach(el => {
-            el.textContent = formatCurrency(grandTotal);
+            el.textContent = formatCurrency(currentGrandTotal);
         });
-        if (amountInput) amountInput.max = String(grandTotal);
+        if(amountInput) amountInput.max = String(currentGrandTotal);
         calcModalBalance();
     }
 

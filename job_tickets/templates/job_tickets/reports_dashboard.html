@@ -2,6 +2,9 @@
 {% block title %}Company Reports{% endblock %}
 {% block auto_page_title %}{% endblock %}
 {% block content %}
+{% if user.is_superuser or staff_access.reports_financial %}
+<a class="btn btn-outline-primary btn-sm mb-2" href="{% url 'job_payment_report' %}">Job payment reconciliation</a>
+{% endif %}
 <div class="section-container" id="reports-dashboard-page">
     <style>
         #reports-dashboard-page {

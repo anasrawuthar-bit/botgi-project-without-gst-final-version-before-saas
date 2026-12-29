@@ -1,0 +1,29 @@
+{% load l10n %}<input type="hidden" name="payment_key" value="{{ payment_key }}">
+<input type="hidden" name="payment_state" value="{{ payment_state }}">
+<div class="mb-2" hidden>
+<label class="form-label">Cash tendered (optional)
+<input class="form-control" type="number" step=".01" name="cash_tendered" disabled></label>
+<span class="ms-2">Change ₹<output>0.00</output></span>
+</div>
+<script>
+(() => {
+ const form=document.currentScript.closest('form');
+ const cash=form.elements.cash_tendered, account=form.elements.financial_account;
+ const box=cash.closest('div'), output=box.querySelector('output');
+ function refresh(){
+   const mode=form.elements.payment_status?.value;
+   const value=mode==='paid'?Number('{{ job.balance_due|unlocalize }}'):Number((form.elements.amount_paid||form.elements.amount)?.value);
+   cash.disabled=box.hidden=mode==='unpaid'||account?.selectedOptions[0]?.dataset.type!=='cash'||!(value>0);
+   cash.min=String(value||0);
+   output.value=Math.max(0,(Number(cash.value)||0)-value).toFixed(2);
+ }
+ form.addEventListener('input',refresh);
+ form.addEventListener('change',refresh);
+ form.addEventListener('submit',event=>{
+   if(form.dataset.submitted)event.preventDefault();
+   else form.dataset.submitted='1';
+ });
+ window.addEventListener('pageshow',()=>{delete form.dataset.submitted;refresh()});
+ document.addEventListener('DOMContentLoaded',refresh);
+})();
+</script>

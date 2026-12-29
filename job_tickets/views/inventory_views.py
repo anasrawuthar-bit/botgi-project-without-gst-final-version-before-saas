@@ -959,6 +959,7 @@ def client_dashboard(request):
         c_paid = sum(getattr(j, 'current_paid', Decimal('0.00')) for j in client.jobs)
         c_balance = max(Decimal('0.00'), c_billed - c_paid)
         client.total_billed = c_billed
+        client.total_discount = sum(j.discount_total for j in client.jobs)
         client.amount_paid = c_paid
         client.balance_due = c_balance
 

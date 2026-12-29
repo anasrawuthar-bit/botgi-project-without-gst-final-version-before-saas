@@ -272,6 +272,7 @@ def job_ticket_lookup(request):
     })
 
 
+@never_cache
 def client_bill_view(request, job_code):
     job_ticket = get_object_or_404(
         JobTicket.objects.select_related('workspace', 'assigned_to__user', 'created_by', 'rack'),
@@ -279,12 +280,15 @@ def client_bill_view(request, job_code):
     )
     access_token = (request.GET.get('token') or '').strip()
     session_job_code = request.session.get('customer_job_code')
-    if not (
-        session_job_code == job_ticket.job_code
-        or verify_receipt_access_token(job_ticket, access_token)
-    ):
+    from ..access_control import user_has_staff_access
+    workspace = getattr(request, 'current_workspace', None)
+    staff_download = (request.GET.get('download') == '1' and request.user.is_staff
+        and job_ticket.workspace_id == getattr(workspace, 'pk', None)
+        and user_has_staff_access(request.user, 'client_management'))
+    if not (staff_download or session_job_code == job_ticket.job_code
+            or verify_receipt_access_token(job_ticket, access_token)):
         return redirect('client_login')
-    
+
     # Only allow bill access if job is ready for pickup or closed
     if job_ticket.status not in ['Ready for Pickup', 'Closed']:
         return render(request, 'job_tickets/client_login.html', {
@@ -292,6 +296,9 @@ def client_bill_view(request, job_code):
         })
     
     context = build_job_billing_context(job_ticket, request=request)
+    if request.GET.get('download') == '1':
+        from ..invoice_pdf import download
+        return download(request, context)
     return render(request, 'job_tickets/job_billing_print.html', context)
 
 

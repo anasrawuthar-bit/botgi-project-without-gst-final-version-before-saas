@@ -24,15 +24,9 @@
                 <td><span class="badge bg-warning-subtle text-warning border border-warning-subtle">{{ job.status }}</span></td>
                 <td class="text-end fw-semibold">&#8377;{{ job.net_total|default_if_none:0|floatformat:2 }}</td>
                 <td class="text-center">
-                    <button type="button"
-                        class="btn btn-outline-danger btn-sm close-job-modal-btn"
-                        data-bs-toggle="modal"
-                        data-bs-target="#dashboardCloseJobModal"
-                        data-job-code="{{ job.job_code }}"
-                        data-close-url="{% url 'close_job' job.job_code %}"
-                        data-next-url="{% url 'staff_dashboard' %}">
-                        <i class="fa-solid fa-circle-xmark me-1"></i>Close Job
-                    </button>
+                    <a class="btn btn-outline-danger btn-sm" href="{% url 'job_billing_staff' job.job_code %}">
+                        <i class="fa-solid fa-cash-register me-1"></i>Settle &amp; Close
+                    </a>
                 </td>
             </tr>
             {% endfor %}

@@ -4220,3 +4220,20 @@ class TrafficEvent(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['site', 'event_key'], name='traffic_once')]
         indexes = [models.Index(fields=['site', 'at']), models.Index(fields=['site', 'visitor'])]
+
+
+class JobPaymentAudit(models.Model):
+    job = models.ForeignKey(JobTicket, on_delete=models.PROTECT, related_name='payment_audits')
+    actor = models.CharField(max_length=150)
+    created = models.DateTimeField(auto_now_add=True)
+    action = models.CharField(max_length=32)
+    reason = models.CharField(max_length=300, blank=True)
+    before = models.DecimalField(max_digits=12, decimal_places=2)
+    after = models.DecimalField(max_digits=12, decimal_places=2)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+    tendered = models.DecimalField(max_digits=12, decimal_places=2, null=True)
+    request_id = models.UUIDField(null=True, unique=True)
+    payment = models.OneToOneField(InventoryCreditPayment, null=True, on_delete=models.PROTECT)
+
+    class Meta:
+        ordering = ['-pk']

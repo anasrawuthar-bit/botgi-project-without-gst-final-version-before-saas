@@ -550,6 +550,20 @@ class ClientLoginPhoneNormalizationTests(TestCase):
         self.assertIn('company', response.context)
         self.assertEqual(response.context['grand_total'], Decimal('1800.00'))
 
+        self.job.discount_amount = Decimal('100.00')
+        self.job.save(update_fields=['discount_amount'])
+        token = create_receipt_access_token(self.job)
+        status = self.client.get(reverse('client_status', args=[self.job.job_code]), {'token':token})
+        self.assertContains(status,'Discount')
+        self.assertContains(status,'1700.00')
+        self.assertContains(status,'download=1&amp;token=')
+        url = reverse('client_bill_view', args=[self.job.job_code])
+        self.assertEqual(self.client.get(url, {'download':'1'}).status_code,302)
+        pdf = self.client.get(url, {'download':'1','token':token})
+        self.assertEqual(pdf['Content-Type'],'application/pdf')
+        self.assertIn('attachment', pdf['Content-Disposition'])
+        self.assertTrue(b''.join(pdf.streaming_content).startswith(b'%PDF-'))
+
     def test_build_job_billing_context_with_gst_and_product_sale(self):
         from .views.helpers import build_job_billing_context
         from .models import ServiceLog, CompanyProfile, Product, ProductSale

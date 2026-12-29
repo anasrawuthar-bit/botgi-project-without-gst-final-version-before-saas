@@ -1497,7 +1497,7 @@
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
       <form method="post" action="{% url 'staff_job_collect_payment' job.job_code %}">
-        {% csrf_token %}
+        {% include 'job_tickets/_cash_received.html' %}{% csrf_token %}
         <div class="modal-header bg-success text-white">
           <h5 class="modal-title" id="collectPaymentModalLabel">
             <i class="fas fa-hand-holding-dollar me-2"></i>Collect Payment — Job {{ job.job_code }}
@@ -2133,7 +2133,10 @@ document.addEventListener('visibilitychange', function() {
     document.querySelectorAll('.btn-quick-amount').forEach(btn => {
         btn.addEventListener('click', () => {
             const amountInput = document.getElementById('cp_amount');
-            if (amountInput) amountInput.value = btn.dataset.amount;
+            if (amountInput) {
+                amountInput.value = Math.min(Number(amountInput.max),Number(btn.dataset.amount)).toFixed(2);
+                amountInput.dispatchEvent(new Event('input',{bubbles:true}));
+            }
         });
     });
 

@@ -4036,7 +4036,7 @@ def _inventory_bill_total(bill):
         .filter(bill=bill)
         .aggregate(total=Coalesce(Sum('total_amount', output_field=DecimalField()), Decimal('0.00')))
     )['total'] or Decimal('0.00')
-    if total <= Decimal('0.00') and getattr(bill, 'job_ticket_id', None) and bill.job_ticket:
+    if bill.entry_type == 'sale' and bill.job_ticket_id and bill.job_ticket.service_logs.exists():
         calculate_job_totals([bill.job_ticket])
         return max(Decimal('0.00'), (bill.job_ticket.total or Decimal('0.00')) - (bill.job_ticket.discount_amount or Decimal('0.00')))
     return total
@@ -4751,7 +4751,7 @@ def _build_inventory_credit_rows(entry_type, limit=None, workspace=None):
                 continue
 
         total_amount = _money_or_zero(getattr(bill, 'bill_total', Decimal('0.00')))
-        if total_amount <= Decimal('0.00') and getattr(bill, 'job_ticket_id', None) and bill.job_ticket:
+        if bill.entry_type == 'sale' and bill.job_ticket_id:
             total_amount = _inventory_bill_total(bill)
         paid_amount = payment_totals.get((bill.id, direction), Decimal('0.00'))
         if getattr(bill, 'job_ticket_id', None) and bill.job_ticket:
@@ -4895,6 +4895,10 @@ def _apply_credit_payment_to_bill(
     user,
 ):
     """Apply a validated credit payment to a single locked InventoryBill."""
+    if bill.job_ticket_id and bill.entry_type == 'sale':
+        from .. import payments as settlement
+        bill.job_ticket = JobTicket.objects.select_for_update().get(pk=bill.job_ticket_id)
+        settlement.check(bill.job_ticket,amount,reference_no)
     direction, _bill_total, paid_total, balance_before = _inventory_bill_remaining_balance(bill)
     if balance_before <= Decimal('0.00'):
         raise ValueError('This bill is already fully settled.')
@@ -4959,6 +4963,8 @@ def _apply_credit_payment_to_bill(
             'amount_paid', 'payment_status', 'payment_method',
             'financial_account', 'payment_reference', 'payment_date', 'updated_at',
         ])
+        if bill.entry_type == 'sale':
+            settlement.audit(job,auth_user,'Inventory collection',paid_total,payment)
         JobTicketLog.objects.create(
             job_ticket=job,
             user=auth_user,

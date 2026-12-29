@@ -152,3 +152,82 @@ class JobCollectPaymentAccountsTestCase(TestCase):
         self.assertIn('id="cp_financial_account"', content)
         # Should not have payment_method selector in the collect payment modal
         self.assertNotIn('name="payment_method"', content)
+
+    def test_precision(self):
+        from .payments import state, uuid4
+        job=self.job
+        job.amount_paid=0
+        job.payment_status='unpaid'
+        job.save()
+        url=reverse('close_job',args=[job.job_code])
+        data=dict(payment_status='part_paid',amount_paid='1300',financial_account=self.cash_acc.pk)
+        for amount in ['1300','NaN','0','-1','10.123']:
+            self.client.post(url,{**data,'amount_paid':amount})
+            job.refresh_from_db()
+            self.assertNotEqual(job.status,'Closed')
+        pay=reverse('staff_job_collect_payment',args=[job.job_code])
+        payload=dict(amount='400',payment_key=uuid4(),financial_account=self.cash_acc.pk)
+        self.client.post(pay,payload)
+        self.client.post(pay,payload)
+        job.refresh_from_db()
+        self.assertEqual(job.amount_paid,400)
+        self.client.post(url,{**data,'payment_status':'paid','cash_tendered':'1000'})
+        job.refresh_from_db()
+        self.assertEqual(job.amount_paid,1200)
+        self.assertEqual(job.status,'Closed')
+        self.assertEqual(job.payment_audits.count(),2)
+        self.cash_acc.refresh_from_db()
+        self.assertEqual(self.cash_acc.current_balance,1700)
+        self.user.is_superuser=True
+        self.user.save()
+        self.assertEqual(self.client.get(reverse('job_payment_report')).status_code,200)
+        self.client.post(reverse('job_payment_correct',args=[job.job_code]),dict(action='Refund',amount='100',
+            reason='Return',payment=job.payment_audits.first().payment_id,payment_state=state(job),payment_key=uuid4()))
+        job.refresh_from_db()
+        self.assertEqual(job.amount_paid,1100)
+        self.cash_acc.refresh_from_db()
+        self.assertEqual(self.cash_acc.current_balance,1600)
+
+    def test_credit_preserves_installment_and_zero_bill(self):
+        url=reverse('close_job',args=[self.job.job_code])
+        self.assertEqual(self.client.get(reverse('job_billing_staff',args=[self.job.job_code])).status_code,200)
+        self.client.post(url,{'payment_status':'unpaid'})
+        self.job.refresh_from_db()
+        self.assertEqual((self.job.amount_paid,self.job.status,self.job.payment_status),(200,'Closed','part_paid'))
+
+    def test_overpaid_and_zero(self):
+        url=reverse('close_job',args=[self.job.job_code])
+        self.job.service_logs.all().delete()
+        self.client.post(url,{'payment_status':'paid'})
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status,'Completed')
+        self.job.amount_paid=0
+        self.job.save()
+        self.client.post(url,{'payment_status':'paid'})
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status,'Closed')
+        self.assertFalse(self.job.account_transactions.exists())
+
+    def test_overpayment_correction_and_replay(self):
+        from .payments import state, uuid4, summary
+        job=self.job
+        job.amount_paid=0
+        job.save()
+        url=reverse('close_job',args=[job.job_code])
+        self.client.post(url,dict(payment_status='paid',financial_account=self.cash_acc.pk))
+        job.refresh_from_db()
+        job.amount_paid=1300
+        job.save()
+        correction=reverse('job_payment_correct',args=[job.job_code])
+        data=dict(payment_state=state(job),payment_key=uuid4(),action='Correct job total',reason='Restore from receipts')
+        self.assertEqual(self.client.post(correction,data).status_code,403)
+        self.user.is_superuser=True
+        self.user.save()
+        self.client.post(correction,data)
+        self.client.post(correction,data)
+        job.refresh_from_db()
+        self.assertEqual(job.amount_paid,1200)
+        self.assertEqual(job.payment_audits.count(),2)
+        self.assertFalse(summary(job)['issue'])
+        self.cash_acc.refresh_from_db()
+        self.assertEqual(self.cash_acc.current_balance,1700)

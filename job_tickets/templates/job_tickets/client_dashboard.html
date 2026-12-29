@@ -291,7 +291,7 @@
 
                             <!-- Financial Summary -->
                             <td>
-                                <div class="small text-muted">Billed: &#8377;{{ client.total_billed|floatformat:2 }}</div>
+                                <div class="small text-muted">Billed: &#8377;{{ client.total_billed|floatformat:2 }}</div>{% if client.total_discount %}<div class="small text-success">Discount ₹{{ client.total_discount|floatformat:2 }}</div>{% endif %}
                                 <div class="small text-success">Paid: &#8377;{{ client.amount_paid|floatformat:2 }}</div>
                                 <div class="mt-1">
                                     {% if client.balance_due > 0 %}
@@ -332,7 +332,7 @@
                                                 <a class="fw-semibold text-decoration-none text-primary" href="{% url 'staff_job_detail' job.job_code %}" style="font-size: 0.82rem;">
                                                     #{{ job.job_code }}
                                                 </a>
-                                                <span class="text-muted" style="font-size: 0.75rem;">{{ job.device_type|default:"Device" }} &bull; &#8377;{{ job.net_total|default_if_none:0|floatformat:0 }}</span>
+                                                <span class="text-muted" style="font-size: 0.75rem;">{{ job.device_type|default:"Device" }} &bull; &#8377;{{ job.net_total|default_if_none:0|floatformat:2 }}{% if job.discount_total %} · Discount ₹{{ job.discount_total|floatformat:2 }}{% endif %}</span>{% if job.status == 'Ready for Pickup' or job.status == 'Closed' %}<a class="btn btn-sm btn-outline-primary" href="{% url 'client_bill_view' job.job_code %}?download=1">Download PDF</a>{% endif %}
                                                 <span class="badge bg-light text-secondary border" style="font-size: 0.68rem;">
                                                     {{ job.status }}
                                                 </span>

@@ -61,23 +61,19 @@ def get_monthly_closed_and_ready_breakdown(workspace=None, technician=None):
         direction = InventoryCreditPayment.DIRECTION_RECEIVABLE
         payment_totals = _inventory_credit_payment_totals([bill.id for bill in bills])
 
+        # A repair may have several inventory bills but only one job settlement.
+        inventory = defaultdict(Decimal)
+        receipts = defaultdict(Decimal)
         for bill in bills:
-            m_key = closed_jobs_map.get(bill.job_ticket_id)
-            if m_key:
-                job = job_map.get(bill.job_ticket_id)
-                total_amount = _money_or_zero(getattr(bill, 'bill_total', Decimal('0.00')))
-                if total_amount <= Decimal('0.00') and job:
-                    total_amount = _inventory_bill_total(bill)
-                paid_amount = _money_or_zero(payment_totals.get((bill.id, direction), Decimal('0.00')))
-                if job:
-                    paid_amount = max(paid_amount, _money_or_zero(job.amount_paid))
-                    if job.payment_status == 'paid' and (total_amount - paid_amount) > Decimal('0.00'):
-                        paid_amount = total_amount
-                balance_amount = max(Decimal('0.00'), total_amount - paid_amount)
-
-                credit_by_month[m_key]['bill_total'] += total_amount
-                credit_by_month[m_key]['paid_total'] += paid_amount
-                credit_by_month[m_key]['balance_total'] += balance_amount
+            inventory[bill.job_ticket_id] += _money_or_zero(bill.bill_total)
+            receipts[bill.job_ticket_id] += _money_or_zero(payment_totals.get((bill.id, direction)))
+        for pk, month in closed_jobs_map.items():
+            job = job_map[pk]
+            total = job.grand_total if job.service_logs.all() else inventory[pk]
+            paid = min(total, max(Decimal('0.00'), receipts[pk], _money_or_zero(job.amount_paid)))
+            credit_by_month[month]['bill_total'] += total
+            credit_by_month[month]['paid_total'] += paid
+            credit_by_month[month]['balance_total'] += total - paid
 
     ready_by_month = defaultdict(lambda: {
         'jobs': set(),

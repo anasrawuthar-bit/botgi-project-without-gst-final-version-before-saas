@@ -1,3 +1,4 @@
+from .. import payments as settlement
 from .helpers import *  # noqa: F401,F403
 from .helpers import (
     _build_checklist_schema_for_job,
@@ -1666,6 +1667,7 @@ def job_billing_staff(request, job_code):
             ).order_by('-is_default_cash', '-is_default_bank', 'name')
         ),
     }
+    context.update(payment_state=settlement.state(job),payment_key=settlement.uuid4())
     return render(request, 'job_tickets/job_billing_staff.html', context)
 
 @login_required
@@ -1690,12 +1692,13 @@ def mark_ready_for_pickup(request, job_code):
     return redirect('staff_dashboard')
 
 @login_required
+@settlement.guarded
 def close_job(request, job_code):
     denied = _staff_access_required(request, "staff_dashboard")
     if denied:
         return denied
 
-    job = get_object_or_404(JobTicket, job_code=job_code)
+    job = request.payment_job
     if request.method != 'POST':
         messages.error(request, 'Use the close confirmation window to close a job.')
         return redirect('job_billing_staff', job_code=job.job_code)
@@ -1703,9 +1706,11 @@ def close_job(request, job_code):
     calculate_job_totals([job])
     grand_total = max(Decimal('0.00'), (job.total or Decimal('0.00')) - (job.discount_amount or Decimal('0.00')))
 
+    if job.balance_due and not request.POST.get('payment_status'):
+        raise ValueError('Choose full, partial or credit before closing.')
     payment_status = (request.POST.get('payment_status') or 'paid').strip().lower()
     if payment_status not in {'paid', 'part_paid', 'unpaid'}:
-        payment_status = 'paid'
+        raise ValueError('Invalid payment type.')
 
     account_id = (request.POST.get('financial_account') or '').strip()
     target_account = None
@@ -1738,36 +1743,36 @@ def close_job(request, job_code):
 
     payment_reference = (request.POST.get('payment_reference') or '').strip()
 
-    if payment_status == 'paid':
-        amount_paid = grand_total
-        payment_date = timezone.now()
-    elif payment_status == 'part_paid':
-        try:
-            amount_paid = Decimal((request.POST.get('amount_paid') or '0').strip()).quantize(Decimal('0.01'))
-        except (InvalidOperation, ValueError, TypeError):
-            messages.error(request, 'Invalid partial payment amount entered.')
-            return redirect('job_billing_staff', job_code=job.job_code)
-        if amount_paid <= Decimal('0.00'):
-            messages.error(request, 'Partial payment amount must be greater than zero.')
-            return redirect('job_billing_staff', job_code=job.job_code)
-        if amount_paid >= grand_total:
-            amount_paid = grand_total
-            payment_status = 'paid'
-        payment_date = timezone.now()
-    else:  # unpaid (credit)
-        amount_paid = Decimal('0.00')
-        payment_method = ''
-        target_account = None
-        payment_date = None
+    before = job.amount_paid or Decimal('0.00')
+    due = grand_total - before
+    if job.status == 'Closed' and payment_status=='unpaid':
+        raise ValueError('Job already closed. Select a payment to collect.')
+    if job.status == 'Closed' and due <= 0 and before == grand_total:
+        raise ValueError('Job is already settled.')
+    amount = due if payment_status == 'paid' else Decimal('0.00')
+    if payment_status == 'part_paid':
+        amount = settlement.money(request.POST.get('amount_paid'))
+        if amount <= 0:
+            raise ValueError('Partial payment must be positive.')
+    settlement.check(job, amount, payment_reference)
+    if amount and (not target_account or (account_id and str(target_account.pk)!=account_id)):
+        raise ValueError('Select a valid payment account.')
+    tendered = settlement.tender(request,target_account,amount)
+    amount_paid = before + amount
+    payment_status = 'paid' if amount_paid == grand_total else ('part_paid' if amount_paid else 'unpaid')
+    payment_date = timezone.now() if amount else job.payment_date
+    if not amount:
+        payment_method, target_account, payment_reference = job.payment_method, job.financial_account, job.payment_reference
 
     old_status = job.get_status_display()
-    job.status = 'Closed'
-    job.closed_at = timezone.now()
-    job.feedback_due_at = _feedback_due_at_from_closed_at(job.closed_at)
-    job.feedback_followup_enabled = True
-    job.feedback_followup_status = (
-        JobTicket.FEEDBACK_RECEIVED if job.feedback_rating else JobTicket.FEEDBACK_PENDING
-    )
+    if job.status != 'Closed':
+        job.status = 'Closed'
+        job.closed_at = timezone.now()
+        job.feedback_due_at = _feedback_due_at_from_closed_at(job.closed_at)
+        job.feedback_followup_enabled = True
+        job.feedback_followup_status = (
+            JobTicket.FEEDBACK_RECEIVED if job.feedback_rating else JobTicket.FEEDBACK_PENDING
+        )
     job.payment_status = payment_status
     job.payment_method = payment_method or None
     job.financial_account = target_account
@@ -1789,17 +1794,10 @@ def close_job(request, job_code):
         'updated_at',
     ])
 
-    # Reverse previous inflow account transactions for this job if adjusting settlement
-    for old_txn in job.account_transactions.filter(transaction_type=AccountTransaction.TYPE_INFLOW):
-        old_acc = old_txn.account
-        old_acc.current_balance -= old_txn.amount
-        old_acc.save(update_fields=['current_balance', 'updated_at'])
-        old_txn.delete()
-
     # Record inventory credit/payment ledger if applicable
     party = _get_or_create_inventory_customer_party_for_job(job)
-    bill = InventoryBill.objects.filter(entry_type='sale', job_ticket=job).first()
-    if not bill and (grand_total > Decimal('0.00') or amount_paid > Decimal('0.00')):
+    bill = InventoryBill.objects.filter(entry_type='sale', job_ticket=job, is_reversed=False, reversal_of__isnull=True).first()
+    if not bill and (grand_total > Decimal('0.00') or amount > Decimal('0.00')):
         bill = InventoryBill.objects.create(
             workspace=job.workspace,
             bill_number=_generate_inventory_bill_number('sale', timezone.localdate(), job.workspace),
@@ -1813,7 +1811,7 @@ def close_job(request, job_code):
         )
 
     inv_credit_payment = None
-    if bill and amount_paid > Decimal('0.00'):
+    if bill and amount > Decimal('0.00'):
         balance_after = max(Decimal('0.00'), grand_total - amount_paid)
         inv_credit_payment = InventoryCreditPayment.objects.create(
             workspace=job.workspace,
@@ -1823,8 +1821,8 @@ def close_job(request, job_code):
             payment_date=timezone.localdate(),
             payment_method=payment_method or InventoryCreditPayment.METHOD_CASH,
             financial_account=target_account,
-            amount=amount_paid,
-            balance_before=grand_total,
+            amount=amount,
+            balance_before=due,
             balance_after=balance_after,
             reference_no=payment_reference,
             notes=f"Settlement for Job {job.job_code} ({payment_status})",
@@ -1832,9 +1830,9 @@ def close_job(request, job_code):
         )
 
     # Deposit into financial account if payment collected
-    if target_account and amount_paid > Decimal('0.00'):
+    if target_account and amount > Decimal('0.00'):
         target_account.deposit(
-            amount=amount_paid,
+            amount=amount,
             description=f"Job Settlement: {job.job_code} ({job.customer_name})",
             reference_no=payment_reference,
             transaction_date=timezone.localdate(),
@@ -1843,6 +1841,7 @@ def close_job(request, job_code):
             user=request.user,
         )
 
+    settlement.audit(job,request.user,'Settlement',before,inv_credit_payment,tendered=tendered,key=request.payment_key)
     method_display = dict(InventoryCreditPayment.METHOD_CHOICES).get(payment_method, payment_method) or 'N/A'
     balance_due = max(Decimal('0.00'), grand_total - amount_paid)
     details = (
@@ -1858,7 +1857,7 @@ def close_job(request, job_code):
         status=JobReminder.STATUS_PENDING,
     ).update(status=JobReminder.STATUS_DONE, completed_at=timezone.now())
 
-    send_job_update_message(job.job_code, job.status)
+    transaction.on_commit(lambda: send_job_update_message(job.job_code, job.status), robust=True)
     messages.success(request, f"Job {job.job_code} closed successfully. Payment recorded: {payment_status.replace('_', ' ').title()}.")
     return _safe_next_redirect(request)
 
@@ -2531,6 +2530,7 @@ def staff_job_detail(request, job_code):
             ).order_by('-is_default_cash', '-is_default_bank', 'name')
         ),
     }
+    context.update(payment_state=settlement.state(job),payment_key=settlement.uuid4())
     return render(request, 'job_tickets/staff_job_detail.html', context)
 
 
@@ -2600,12 +2600,13 @@ def staff_update_job_rack(request, job_code):
 
 @login_required
 @require_POST
+@settlement.guarded
 def staff_job_collect_payment(request, job_code):
     denied = _staff_access_required(request, "staff_dashboard")
     if denied:
         return denied
 
-    job = get_object_or_404(JobTicket, job_code=job_code)
+    job = request.payment_job
     if not user_has_workspace_access(request.user, job.workspace):
         return redirect('unauthorized')
 
@@ -2620,7 +2621,7 @@ def staff_job_collect_payment(request, job_code):
 
     amount_raw = (request.POST.get('amount') or '').strip()
     try:
-        amount = Decimal(amount_raw).quantize(Decimal('0.01'))
+        amount = settlement.money(amount_raw)
     except (InvalidOperation, ValueError, TypeError):
         messages.error(request, "Please enter a valid payment amount.")
         return redirect('staff_job_detail', job_code=job_code)
@@ -2692,6 +2693,10 @@ def staff_job_collect_payment(request, job_code):
         payment_date = timezone.localdate()
 
     with transaction.atomic():
+        settlement.check(job,amount,payment_reference)
+        if not target_account or (financial_account_id and str(target_account.pk)!=financial_account_id):
+            raise ValueError('Select a valid payment account.')
+        tendered=settlement.tender(request,target_account,amount)
         new_paid = (current_paid + amount).quantize(Decimal('0.01'))
         new_balance = max(Decimal('0.00'), grand_total - new_paid)
         job.amount_paid = new_paid
@@ -2705,7 +2710,7 @@ def staff_job_collect_payment(request, job_code):
 
         # Sync with Inventory Party & Bill
         party = _get_or_create_inventory_customer_party_for_job(job)
-        bill = InventoryBill.objects.filter(entry_type='sale', job_ticket=job).first()
+        bill = InventoryBill.objects.filter(entry_type='sale', job_ticket=job, is_reversed=False, reversal_of__isnull=True).first()
         if not bill:
             bill = InventoryBill.objects.create(
                 workspace=job.workspace,
@@ -2747,6 +2752,7 @@ def staff_job_collect_payment(request, job_code):
                 user=request.user,
             )
 
+        settlement.audit(job,request.user,'Collection',current_paid,inv_payment,tendered=tendered,key=request.payment_key)
         acc_text = f" into {target_account.name}" if target_account else f" via {payment_method_display}"
         log_details = f"Collected installment payment of Rs.{amount}{acc_text}."
         if payment_reference:
@@ -2756,7 +2762,7 @@ def staff_job_collect_payment(request, job_code):
         log_details += f" Remaining Balance: Rs.{new_balance} ({job.get_payment_status_display()})."
         JobTicketLog.objects.create(job_ticket=job, user=request.user, action='PAYMENT', details=log_details)
 
-    send_job_update_message(job.job_code, job.status)
+    transaction.on_commit(lambda: send_job_update_message(job.job_code, job.status), robust=True)
     messages.success(request, f"Payment of Rs.{amount} collected successfully via {payment_method_display}. Remaining balance: Rs.{new_balance}.")
     return redirect('staff_job_detail', job_code=job_code)
 

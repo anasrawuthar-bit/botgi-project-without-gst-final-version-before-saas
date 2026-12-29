@@ -191,7 +191,7 @@
                                     <td class="small text-truncate" style="max-width: 180px;" title="{{ job.reported_issue }}">
                                         {{ job.reported_issue|default:"-" }}
                                     </td>
-                                    <td class="fw-semibold">&#8377;{{ job.net_total|floatformat:2 }}</td>
+                                    <td class="fw-semibold">&#8377;{{ job.net_total|floatformat:2 }}{% if job.discount_total %}<small class="d-block text-success">Discount ₹{{ job.discount_total|floatformat:2 }}</small>{% endif %}{% if job.status == 'Ready for Pickup' or job.status == 'Closed' %}<a class="btn btn-sm btn-outline-primary" href="{% url 'client_bill_view' job.job_code %}?download=1">Download PDF</a>{% endif %}</td>
                                     <td class="text-success">&#8377;{{ job.current_paid|floatformat:2 }}</td>
                                     <td>
                                         {% if job.balance_due > 0 %}
