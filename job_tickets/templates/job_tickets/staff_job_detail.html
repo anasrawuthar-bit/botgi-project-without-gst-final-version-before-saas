@@ -1497,7 +1497,7 @@
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
       <form method="post" action="{% url 'staff_job_collect_payment' job.job_code %}">
-        {% include 'job_tickets/_cash_received.html' %}{% csrf_token %}
+        {% csrf_token %}
         <div class="modal-header bg-success text-white">
           <h5 class="modal-title" id="collectPaymentModalLabel">
             <i class="fas fa-hand-holding-dollar me-2"></i>Collect Payment — Job {{ job.job_code }}
@@ -1568,7 +1568,8 @@
           </div>
 
           <!-- Payment Reference -->
-          <div class="mb-3">
+          {% include 'job_tickets/_cash_received.html' %}
+            <div class="mb-3">
             <label for="cp_ref" class="form-label fw-semibold">Reference / Transaction ID</label>
             <input type="text" class="form-control" id="cp_ref" name="payment_reference"
                    placeholder="UPI Ref, Cheque No., Card Txn ID">

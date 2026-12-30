@@ -894,7 +894,7 @@
                             <i class="fas fa-print me-1"></i>Print Final Bill
                         </a>
                         <button type="button" class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#closeJobModal">
-                            <i class="fas fa-pen me-1"></i>Adjust Settlement
+                            <i class="fas fa-pen me-1"></i>Payment details
                         </button>
                     </div>
                 </div>
@@ -922,11 +922,11 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content border-0 shadow-lg">
                 <form method="post" action="{% url 'close_job' job_code=job.job_code %}" id="close-job-form">
-                    {% include 'job_tickets/_cash_received.html' %}{% csrf_token %}
+                    {% csrf_token %}
                     <input type="hidden" name="next" value="{% url 'staff_dashboard' %}">
                     <div class="modal-header bg-dark text-white py-3 px-4">
                         <h5 class="modal-title fs-6 fw-bold mb-0" id="closeJobModalLabel">
-                            <i class="fas fa-cash-register me-2 text-warning"></i>{% if job.status == 'Closed' %}Collect remaining balance{% else %}Close &amp; Settle Job {{ job.job_code }}{% endif %}
+                            <i class="fas fa-cash-register me-2 text-warning"></i>{% if job.status == 'Closed' and not job.balance_due %}Payment details{% elif job.status == 'Closed' %}Collect remaining balance{% else %}Close &amp; Settle Job {{ job.job_code }}{% endif %}
                         </h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
@@ -947,13 +947,13 @@
                         <div class="mb-3">
                             <label class="form-label fw-bold small text-muted text-uppercase">Payment Settlement <span class="text-danger">*</span></label>
                             <div class="btn-group w-100" role="group" aria-label="Payment Status">
-                                <input type="radio" class="btn-check" name="payment_status" id="pay_paid" value="paid" {% if job.status != 'Closed' or job.payment_status == 'paid' or not job.payment_status %}checked{% endif %} autocomplete="off">
+                                <input type="radio" class="btn-check" name="payment_status" id="pay_paid" value="paid" checked autocomplete="off">
                                 <label class="btn btn-outline-success" for="pay_paid"><i class="fas fa-check-circle me-1"></i> Paid (Full)</label>
 
-                                <input type="radio" class="btn-check" name="payment_status" id="pay_partial" value="part_paid" {% if job.status == 'Closed' and job.payment_status == 'part_paid' %}checked{% endif %} autocomplete="off">
+                                <input type="radio" class="btn-check" name="payment_status" id="pay_partial" {% if not job.balance_due %}disabled{% endif %} value="part_paid" autocomplete="off">
                                 <label class="btn btn-outline-warning" for="pay_partial"><i class="fas fa-adjust me-1"></i> Partial</label>
 
-                                <input type="radio" class="btn-check" name="payment_status" id="pay_unpaid" value="unpaid" {% if job.status == 'Closed' and job.payment_status == 'unpaid' %}checked{% endif %} autocomplete="off">
+                                <input type="radio" class="btn-check" name="payment_status" id="pay_unpaid" {% if not job.balance_due or job.status == "Closed" %}disabled{% endif %} value="unpaid" autocomplete="off">
                                 <label class="btn btn-outline-danger" for="pay_unpaid"><i class="fas fa-clock me-1"></i> Keep balance due</label>
                             </div>
                         </div>
@@ -1011,7 +1011,8 @@
                         </div>
 
                         <!-- Payment Reference -->
-                        <div class="mb-3" id="payment-ref-container">
+                        {% include 'job_tickets/_cash_received.html' %}
+            <div class="mb-3" id="payment-ref-container">
                             <label for="close_payment_reference" class="form-label fw-bold small text-muted text-uppercase">Reference / Transaction ID <small class="text-muted fw-normal">(Optional)</small></label>
                             <input type="text" class="form-control form-control-sm" id="close_payment_reference" name="payment_reference" placeholder="e.g. UPI Ref, Cheque No., Card Txn ID">
                         </div>
@@ -1019,7 +1020,7 @@
                     <div class="modal-footer bg-light py-2.5 px-4">
                         <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
                         <button type="submit" class="btn btn-primary btn-sm px-3">
-                            <i class="fas fa-check-circle me-1"></i> {% if job.status == 'Closed' %}Record balance payment{% else %}Confirm &amp; Close Job{% endif %}
+                            <i class="fas fa-check-circle me-1"></i> {% if job.status == 'Closed' and not job.balance_due %}No balance due{% elif job.status == 'Closed' %}Record balance payment{% else %}Confirm &amp; Close Job{% endif %}
                         </button>
                     </div>
                 </form>
@@ -1642,7 +1643,7 @@ document.addEventListener('DOMContentLoaded', function() {
         // Update modal values
         const changed = Math.round(grandTotal*100) !== Math.round(Number('{{ grand_total|floatformat:"2u" }}')*100);
         const submit = document.querySelector('#close-job-form button[type="submit"]');
-        if(submit) submit.disabled = changed || Number('{{ job.amount_paid|floatformat:"2u" }}') > grandTotal;
+        if(submit) submit.disabled = ('{{ job.status|escapejs }}' === 'Closed' && currentGrandTotal <= 0) || changed || Number('{{ job.amount_paid|floatformat:"2u" }}') > grandTotal;
         if(modalGrandTotalDisplay) modalGrandTotalDisplay.textContent = changed ? 'Save billing changes first' : formatCurrency(grandTotal);
         document.querySelectorAll('.modal-paid-amount-display, .modal-credit-amount-display').forEach(el => {
             el.textContent = formatCurrency(currentGrandTotal);
