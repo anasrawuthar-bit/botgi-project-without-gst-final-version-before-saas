@@ -7,7 +7,70 @@ from django.core.mail.backends.smtp import EmailBackend
 from django.utils import timezone
 
 
-def get_smtp_backend(smtp_settings):
+from datetime import timedelta
+import logging
+from django.db import transaction
+from django.db.models import Q
+
+CONNECTION_FIELDS = ('host', 'port', 'username', 'password', 'from_email', 'use_tls', 'use_ssl')
+
+
+def snapshot(config):
+    return {key: getattr(config, key) for key in (*CONNECTION_FIELDS, 'updated_at')}
+
+
+def event(config, action, actor=None):
+    config.connection_events.create(action=action, actor=actor.username if actor else 'System',
+                                    server=f'{config.host}:{config.port}')
+
+
+def record_health(config, ok, action, *, always=False, actor=None):
+    if not config.pk or not config.host or (not always and config.is_verified == ok and config.last_tested_at):
+        return
+    try:
+        with transaction.atomic():
+            rows = type(config).objects.filter(pk=config.pk, **snapshot(config))
+            if not always:
+                rows = rows.exclude(is_verified=ok, last_tested_at__isnull=False)
+            if rows.update(is_verified=ok, last_tested_at=timezone.now()):
+                event(config, action, actor)
+    except Exception:
+        # A logging failure must never cause a delivered email to be retried.
+        logging.getLogger(__name__).warning('Could not update SMTP status for %s', config.pk)
+
+
+class MonitoredBackend(EmailBackend):
+    def send_messages(self, email_messages):
+        try:
+            count = super().send_messages(email_messages)
+        except smtplib.SMTPRecipientsRefused:
+            # A rejected address does not mean the server is offline.
+            raise
+        except (OSError, smtplib.SMTPException):
+            record_health(self.config, False, 'Delivery failed')
+            raise
+        if email_messages:
+            record_health(self.config, bool(count), 'Delivery succeeded' if count else 'Delivery failed')
+        return count
+
+
+def check_due_connections():
+    from ..models import SMTPSettings
+    now = timezone.now()
+    due = SMTPSettings.objects.exclude(host='').filter(
+        Q(last_tested_at__isnull=True) | Q(last_tested_at__lte=now-timedelta(minutes=30)))
+    for config in due:
+        if not due.filter(pk=config.pk, **snapshot(config)).update(last_tested_at=now):
+            continue
+        try:
+            with get_smtp_backend(config, monitor=False) as backend:
+                ok = backend.connection.noop()[0] == 250
+        except (OSError, smtplib.SMTPException, ValueError):
+            ok = False
+        record_health(config, ok, 'Connection check passed' if ok else 'Connection check failed', always=True)
+
+
+def get_smtp_backend(smtp_settings, *, monitor=True):
     """Creates a dynamic Django SMTP email backend from model settings with smart TLS/SSL auto-guard."""
     host = (smtp_settings.host or '').strip()
     if not host:
@@ -42,7 +105,7 @@ def get_smtp_backend(smtp_settings):
         raise ValueError('Enable TLS or SSL for authenticated SMTP.')
     if smtp_settings.password and not (smtp_settings.username or '').strip():
         raise ValueError('Enter the SMTP username.')
-    return EmailBackend(
+    backend = (MonitoredBackend if monitor else EmailBackend)(
         host=host,
         port=port,
         username=smtp_settings.username.strip() if smtp_settings.username else "",
@@ -52,6 +115,8 @@ def get_smtp_backend(smtp_settings):
         timeout=10,
         fail_silently=False,
     )
+    backend.config = smtp_settings
+    return backend
 
 
 def test_smtp_connection(smtp_settings, recipient_email, *, persist=True):
@@ -60,7 +125,7 @@ def test_smtp_connection(smtp_settings, recipient_email, *, persist=True):
     credentials authentication, and outbound delivery.
     """
     try:
-        backend = get_smtp_backend(smtp_settings)
+        backend = get_smtp_backend(smtp_settings, monitor=False)
         from_addr = (
             (smtp_settings.from_email or '').strip()
             or (smtp_settings.username or '').strip()

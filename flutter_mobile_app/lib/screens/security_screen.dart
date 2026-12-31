@@ -102,14 +102,26 @@ class SecurityScreen extends StatefulWidget {
   State<SecurityScreen> createState() => _Screen();
 }
 
-class _Screen extends State<SecurityScreen> {
+class _Screen extends State<SecurityScreen> with WidgetsBindingObserver {
   Map data = {};
   bool busy = false, lock = false;
   String message = '';
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) load();
   }
 
   Future<void> load([Map<String, String>? action]) async {
@@ -120,6 +132,7 @@ class _Screen extends State<SecurityScreen> {
     });
     try {
       lock = (await SharedPreferences.getInstance()).getBool(lockKey) ?? false;
+      if (!mounted) return;
       final auth = widget.auth;
       final uri = Uri.parse('${AppConfig.baseUrl}/api/mobile/security/');
       final headers = Map<String, String>.from(auth.authHeaders())
@@ -131,6 +144,7 @@ class _Screen extends State<SecurityScreen> {
       data = jsonDecode(utf8.decode(r.bodyBytes));
       message = data['message'] ?? '';
     } catch (_) {
+      data = {};
       message = 'Unable to refresh. Check your connection and sign-in.';
     } finally {
       if (mounted) setState(() => busy = false);

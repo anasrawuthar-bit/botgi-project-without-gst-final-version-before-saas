@@ -124,8 +124,6 @@ def mobile_api_login(request):
     if security.blocked(request,candidate,username):
         return JsonResponse({'error':'rate_limited','message':'Use verified email recovery or retry in 15 minutes.'},status=429)
     user=authenticate(request,username=candidate.username if candidate else username,password=password)
-    if user and not security.factor(user,payload.get('factor')):
-        user=None
     if not user:
         security.fail(request,candidate,username)
         candidate_user = User.objects.filter(username__iexact=username).first()

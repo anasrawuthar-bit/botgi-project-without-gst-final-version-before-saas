@@ -8,15 +8,6 @@
 {% elif user.email %}<p>Email verification pending. Use your username until verified. Email recovery is unavailable.</p>
 <form method="post">{% csrf_token %}<button name="action" value="resend" class="btn btn-primary">Send verification link</button></form>{% endif %}</div>
 {% if user.is_superuser %}
-<div class="card p-3 mb-3"><h5>Authenticator app</h5>
-<form method="post">{% csrf_token %}
-{% if qr %}<p>Scan in your authenticator and enter the current six-digit code.</p><img style="max-width:100%" width="240" src="{{ qr }}" alt="Authenticator setup">{% endif %}
-{% if qr or profile.authenticator %}<input class="form-control mb-2" name="code" autocomplete="one-time-code" inputmode="numeric" placeholder="Authenticator code" required>{% endif %}
-<input class="form-control mb-2" type="password" autocomplete="current-password" name="password" placeholder="Current password" required>
-{% if profile.authenticator %}<button class="btn btn-outline-danger" name="action" value="disable">Disable authenticator</button>
-{% elif qr %}<button class="btn btn-primary" name="action" value="enable">Enable authenticator</button>
-{% else %}<p>Keep a secure backup in your authenticator before enabling. Password reset does not remove this requirement.</p><button class="btn btn-outline-primary" name="action" value="setup">Set up authenticator</button>{% endif %}
-</form></div>
 {% for item in locked %}<form method="post" class="card p-3 mb-2">{% csrf_token %}{{ item.username }}<input type="hidden" name="target" value="{{ item.pk }}"><input required name="reason" placeholder="Reason"><button name="action" value="unlock">Unlock account</button></form>{% endfor %}
 {% endif %}
 <div class="card p-3 mb-3"><h5>Other active devices</h5>

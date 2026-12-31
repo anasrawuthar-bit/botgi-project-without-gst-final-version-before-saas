@@ -1490,8 +1490,6 @@ class SecureAdminLogin(AdminAuthenticationForm):
         except ValidationError:
             security.fail(self.request,account,name)
             raise
-        if account and security.AccountSecurity.objects.filter(user=account).exclude(authenticator='').exists():
-            raise ValidationError('Sign in at /login/ with your authenticator first.')
         return data
 
 

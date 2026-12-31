@@ -37,6 +37,66 @@ class SMTPSettingsAndDangerZoneTests(TestCase):
         )
         self.client_http = HttpClient()
 
+    def test_disconnect_confirmation_and_preferences(self):
+        config = SMTPSettings.objects.create(host='mail.example.org', password='private',
+            is_verified=True, notify_daily_report=True, daily_report_email='ops@example.org')
+        url = '/staff/smtp/disconnect/'
+        data = {'confirm':'disconnect', 'revision':config.updated_at.isoformat()}
+        self.client_http.force_login(self.staff_user)
+        self.assertEqual(self.client_http.post(url,data).status_code,403)
+        self.client_http.force_login(self.superadmin)
+        self.assertEqual(self.client_http.get(url).status_code,405)
+        self.assertEqual(self.client_http.post(url).status_code,400)
+        self.assertEqual(self.client_http.post(url,dict(data,revision='old')).status_code,409)
+        self.assertTrue(self.client_http.post(url,data).json()['ok'])
+        config.refresh_from_db()
+        self.assertFalse(config.host or config.password or config.is_verified)
+        self.assertTrue(config.notify_daily_report and config.enable_password_reset_otp)
+        self.assertEqual(config.connection_events.get().actor,self.superadmin.username)
+        self.assertEqual(config.daily_report_email,'ops@example.org')
+        self.client_http.post('/staff/company-profile/',{'smtp_otp_submit':'1','host':'unexpected'})
+        config.refresh_from_db()
+        self.assertFalse(config.enable_password_reset_otp or config.host)
+        self.assertTrue(config.notify_daily_report)
+
+    def test_connection_and_automation_save_independently(self):
+        config = SMTPSettings.objects.create(host='smtp.example.org', username='user', password='private',
+            is_verified=True, notify_daily_report=True, daily_report_email='ops@example.org')
+        self.client_http.force_login(self.superadmin)
+        url = '/staff/company-profile/'
+        self.client_http.post(url, {'smtp_settings_submit':'1','smtp_revision':config.updated_at.isoformat(),
+            'host':config.host,'username':'user','port':'465','use_ssl':'on','password':''})
+        config.refresh_from_db()
+        self.assertEqual(config.port,465)
+        self.assertTrue(config.notify_daily_report and config.enable_password_reset_otp)
+        self.assertEqual(config.password,'private')
+        self.client_http.post(url, {'smtp_automation_submit':'1','daily_report_time':'15:00',
+            'daily_report_email':'new@example.org'})
+        config.refresh_from_db()
+        self.assertEqual(config.daily_report_email,'new@example.org')
+        self.assertEqual(config.password,'private')
+        self.assertEqual(config.port,465)
+        self.assertTrue(config.enable_password_reset_otp)
+
+    def test_auto_check_and_failure(self):
+        from .utils.smtp_manager import check_due_connections, get_smtp_backend
+        from unittest.mock import patch
+        config = SMTPSettings.objects.create(host='smtp.example.org')
+        with patch('job_tickets.utils.smtp_manager.get_smtp_backend') as backend:
+            backend.return_value.__enter__.return_value.connection.noop.return_value=(250,b'OK')
+            check_due_connections()
+            check_due_connections()
+            backend.assert_called_once()
+            backend.return_value.send_messages.assert_not_called()
+        config.refresh_from_db()
+        self.assertTrue(config.is_verified)
+        with patch('django.core.mail.backends.smtp.EmailBackend.send_messages',side_effect=OSError):
+            with self.assertRaises(OSError):
+                get_smtp_backend(config).send_messages([object()])
+        config.refresh_from_db()
+        self.assertFalse(config.is_verified)
+        self.assertEqual(config.connection_events.count(),2)
+
     def test_saved_password_is_private_and_bound_to_server(self):
         smtp = SMTPSettings(host='smtp.example.org', username='sender', password='private-value')
         self.assertNotIn('private-value', str(SMTPSettingsForm(instance=smtp)['password']))

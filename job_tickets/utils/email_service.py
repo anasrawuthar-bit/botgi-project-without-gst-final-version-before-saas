@@ -53,12 +53,9 @@ def send_password_reset_otp_email(user, otp_code: str, workspace=None) -> tuple[
     except ValidationError:
         return False, 'The email address on this user account is invalid.'
 
-    smtp_qs = SMTPSettings.objects.all()
-    smtp_settings = (
-        smtp_qs.filter(workspace=workspace).first()
-        if workspace is not None
-        else smtp_qs.first()
-    ) or smtp_qs.first()
+    smtp_settings = SMTPSettings.objects.filter(workspace=workspace).first()
+    if not smtp_settings and workspace is not None:
+        smtp_settings = SMTPSettings.objects.filter(workspace__isnull=True).first()
 
     if not smtp_settings or not (smtp_settings.host or '').strip():
         return False, 'SMTP email server is not configured. Please contact your administrator.'
@@ -70,7 +67,7 @@ def send_password_reset_otp_email(user, otp_code: str, workspace=None) -> tuple[
     except ValueError as exc:
         return False, str(exc)
 
-    profile = CompanyProfile.objects.filter(workspace=workspace).first() if workspace else CompanyProfile.objects.first()
+    profile = CompanyProfile.objects.filter(workspace=workspace).first()
     company_name = (profile.company_name if profile and profile.company_name else 'ZynDesk').strip()
     from_addr = (
         (smtp_settings.from_email or '').strip()

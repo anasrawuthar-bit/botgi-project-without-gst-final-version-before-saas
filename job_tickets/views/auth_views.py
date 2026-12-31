@@ -25,6 +25,13 @@ def unauthorized(request):
     return render(request, 'job_tickets/unauthorized.html')
 
 
+def _finish_login(request, user, next_url):
+    login(request, user)
+    request.session.set_expiry(settings.SESSION_IDLE_TIMEOUT_SECONDS)
+    destination = _get_permitted_next_url(user, next_url)
+    return redirect(destination) if destination else _get_post_login_redirect(user)
+
+
 @never_cache
 def login_view(request):
     next_url = _get_safe_next_url(request)
@@ -63,9 +70,6 @@ def login_view(request):
             })
 
         user = authenticate(request, username=candidate.username if candidate else username, password=password)
-        if user and not security.factor(user,request.POST.get('factor')):
-            security.fail(request,user,username)
-            return render(request,'job_tickets/login.html',dict(error='Enter your current authenticator code and password.',username=username,next=next_url))
         if user is not None:
             if not user.is_active:
                 return render(request, 'job_tickets/login.html', {
@@ -76,13 +80,7 @@ def login_view(request):
                     'logout_notice': logout_notice,
                     'logout_notice_level': logout_notice_level,
                 })
-            cache.delete(cache_key)
-            login(request, user)
-            request.session.set_expiry(settings.SESSION_IDLE_TIMEOUT_SECONDS)
-            permitted_next_url = _get_permitted_next_url(user, next_url)
-            if permitted_next_url:
-                return redirect(permitted_next_url)
-            return _get_post_login_redirect(user)
+            return _finish_login(request, user, next_url)
 
         security.fail(request,candidate,username)
         locked = security.blocked(request,candidate,username)
@@ -211,8 +209,8 @@ def forgot_password_verify_view(request):
     if request.method == 'POST':
         action = (request.POST.get('action') or 'verify').strip()
         if action == 'resend':
-            membership = CompanyUserMembership.objects.filter(user=user).select_related('workspace').first()
-            workspace = membership.workspace if membership else getattr(request, 'current_workspace', None)
+            membership = user.workspace_memberships.filter(is_active=True).select_related('workspace').first()
+            workspace = membership.workspace if membership else None
             ok, msg, masked = _issue_password_reset_otp(user, workspace=workspace)
             if ok:
                 messages.success(request, 'Check your verified email for a new code.')
@@ -315,27 +313,3 @@ def forgot_password_reset_view(request):
         'username': record.user.username,
         'error': error,
     })
-
-
-@login_required
-@require_POST
-def smtp_send_user_reset_otp_api(request):
-    """Admin endpoint from SMTP settings tab to email a password reset OTP to a selected user."""
-    denied = _staff_access_required(request, "company_settings")
-    if denied:
-        return JsonResponse({'ok': False, 'message': 'Permission denied.'}, status=403)
-
-    workspace = getattr(request, 'current_workspace', None)
-    user_id = (request.POST.get('user_id') or '').strip()
-    if not user_id.isdigit():
-        return JsonResponse({'ok': False, 'message': 'Please select a valid user.'}, status=400)
-
-    qs = User.objects.filter(pk=int(user_id), is_active=True)
-    if workspace and not request.user.is_superuser:
-        qs = qs.filter(workspace_memberships__workspace=workspace)
-    target_user = qs.first()
-    if not target_user:
-        return JsonResponse({'ok': False, 'message': 'User not found in this workspace.'}, status=404)
-
-    ok, msg, masked = _issue_password_reset_otp(target_user, workspace=workspace)
-    return JsonResponse({'ok': ok, 'message': msg, 'masked_email': masked}, status=200 if ok else 400)

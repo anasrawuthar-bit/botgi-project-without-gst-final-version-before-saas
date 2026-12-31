@@ -7,15 +7,43 @@
 #smtp-settings .smtp-test button {min-height:40px;white-space:nowrap}
 #smtp-settings .alert {overflow-wrap:anywhere}
 #smtp-settings .errorlist {color:var(--bs-danger);margin:0}
+#smtp-confirm::backdrop {background:rgba(15,23,42,.5)}
+#smtp-connection [hidden] {display:none!important}
+#smtp-connection {overflow-wrap:anywhere}
 </style>
 <section class="card border shadow-sm mb-4" id="smtp-connection">
   <header class="card-header bg-transparent d-flex justify-content-between align-items-center">
     <h6 class="fw-bold mb-0"><i class="fa-solid fa-server text-primary me-2"></i>Outgoing mail</h6>
-    <span id="smtp-state" class="badge rounded-pill px-3 py-2 {% if smtp_settings.is_verified %}bg-success-subtle text-success{% else %}bg-light text-secondary{% endif %}">
-      {% if smtp_settings.is_verified %}Verified · {{ smtp_settings.last_tested_at|date:"d M, H:i" }}{% else %}Needs verification{% endif %}
+    <span id="smtp-state" role="status" class="badge rounded-pill px-3 py-2 {% if not smtp_settings.host %}bg-secondary{% elif smtp_settings.is_verified %}bg-success{% elif smtp_settings.last_tested_at %}bg-danger{% else %}bg-warning text-dark{% endif %}">
+      {% if not smtp_settings.host %}Disconnected{% elif smtp_settings.is_verified %}Connected{% elif smtp_settings.last_tested_at %}Connection failed{% else %}Not verified{% endif %}
     </span>
   </header>
   <div class="card-body p-3 p-lg-4">
+    <input type="hidden" name="smtp_revision" value="{{ smtp_settings.updated_at.isoformat }}">
+    {% if smtp_settings.host %}
+    <div class="row g-3 mb-3">
+      <div class="col-md-5"><small class="text-muted">Sender</small><strong>{{ smtp_settings.from_email|default:smtp_settings.username }}</strong></div>
+      <div class="col-md-4"><small class="text-muted">Server</small><strong>{{ smtp_settings.host }} · {{ smtp_settings.port }}</strong><br>{% if smtp_settings.use_ssl %}SSL{% elif smtp_settings.use_tls %}STARTTLS{% else %}Unencrypted{% endif %}</div>
+      <div class="col-md-3"><small class="text-muted">Last check</small>{{ smtp_settings.last_tested_at|date:"d M Y, H:i T"|default:"Pending" }}</div>
+    </div>
+    <small class="text-muted mb-3">Status reflects the last check. Automatic checks run every 30 minutes without sending email.</small>
+    {% else %}<p class="text-muted">Connect your mail server to enable email delivery. Saved automation preferences are retained.</p>{% endif %}
+    <div class="d-flex flex-wrap gap-2">
+      {% if smtp_settings.host %}<button type="button" class="btn btn-primary" id="smtp-show-test" aria-expanded="false">Send test email</button>{% endif %}
+      <button type="button" class="btn btn-outline-primary" id="smtp-edit" aria-expanded="false">{% if smtp_settings.host %}Edit settings{% else %}Connect SMTP{% endif %}</button>
+      {% if smtp_settings.host and can_disconnect_smtp %}
+      <button type="button" id="smtp-unlink" class="btn btn-outline-danger ms-auto">Disconnect</button>
+      <dialog id="smtp-confirm" class="rounded-4 border shadow p-4" style="max-width:min(420px,92vw)" aria-labelledby="smtp-warning">
+        <h5 id="smtp-warning">Disconnect SMTP?</h5>
+        <p>Verification emails, password reset codes, daily summaries and alerts will stop. Saved server credentials will be cleared. Reconnect with your password to resume delivery.</p>
+        <div class="d-flex gap-2 flex-wrap justify-content-end">
+          <button type="button" autofocus id="smtp-cancel" class="btn btn-light">Cancel</button>
+          <button type="button" id="smtp-yes" class="btn btn-danger">Yes, disconnect</button>
+        </div>
+      </dialog>
+      {% endif %}
+    </div>
+    <div id="smtp-editor" class="mt-3 border-top pt-3" hidden>
     {% if smtp_form.errors %}<div role="alert" class="alert alert-danger">{{ smtp_form.errors }}</div>{% endif %}
     <div class="row g-3">
       <div class="col-sm-8"><label class="form-label fw-semibold" for="{{ smtp_form.host.id_for_label }}">SMTP host</label>{{ smtp_form.host }}</div>
@@ -41,14 +69,26 @@
       </fieldset>
     </div>
     <button type="submit" name="smtp_settings_submit" value="1" class="btn btn-outline-primary mt-3">Save settings</button>
+    <button type="button" id="smtp-try" class="btn btn-outline-secondary mt-3">Test &amp; save</button>
+    </div>
   </div>
-  <div class="smtp-test p-3 p-lg-4">
+  <div id="smtp-delivery" class="smtp-test p-3 p-lg-4" hidden>
     <label for="smtp-test-email-input" class="form-label fw-bold">Test delivery</label>
     <div class="row g-2">
       <div class="col-sm"><input type="email" id="smtp-test-email-input" class="form-control" placeholder="recipient@example.com" value="{{ request.user.email|default:'' }}" aria-label="Test recipient"></div>
       <div class="col-sm-auto"><button type="button" id="btn-test-smtp-connection" class="btn btn-primary w-100"><i class="fa-solid fa-paper-plane me-2"></i>Send test email</button></div>
     </div>
     <small class="text-muted">Each click sends one email. A successful test saves the connection settings.</small>
+  </div>
+  <div class="px-3 pb-3">
     <div id="smtp-test-feedback" role="status" aria-live="polite" class="d-none"></div>
   </div>
+  <details class="px-3 py-3 border-top"><summary class="fw-semibold">Connection history</summary>
+    {% for row in smtp_history %}
+    <div class="d-flex flex-wrap justify-content-between gap-2 mt-2 border-top pt-2">
+      <div>{{ row.action }}<small class="text-muted">{{ row.actor }} · {{ row.server|default:"SMTP" }}</small></div>
+      <small>{{ row.created_at|date:"d M Y, H:i T" }}</small>
+    </div>
+    {% empty %}<p class="text-muted mt-2">No connection events recorded yet.</p>{% endfor %}
+  </details>
 </section>

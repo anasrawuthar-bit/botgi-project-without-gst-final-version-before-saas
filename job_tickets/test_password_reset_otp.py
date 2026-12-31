@@ -117,16 +117,16 @@ class PasswordResetOTPAndWhatsAppFormTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'expired')
 
-    @patch('job_tickets.utils.email_service.send_password_reset_otp_email')
-    def test_admin_smtp_send_reset_otp_for_second_user(self, mock_send):
-        mock_send.return_value = (True, f'OTP sent to {mask_email(self.user.email)}.')
-        self.client.force_login(self.admin)
-        resp = self.client.post(reverse('smtp_send_user_reset_otp_api'), {'user_id': str(self.user.id)})
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertTrue(data['ok'])
-        self.assertEqual(data['masked_email'], mask_email(self.user.email))
-        mock_send.assert_called_once()
+    def test_manual_smtp_reset_removed(self):
+        from django.urls import Resolver404, resolve
+        from django.template.loader import get_template
+        with self.assertRaises(Resolver404):
+            resolve('/staff/smtp/send-reset-otp/')
+        template = get_template('job_tickets/company_profile_settings.html').template.source
+        self.assertNotIn('smtp-reset-user-select', template)
+        self.assertNotIn('btn-smtp-send-reset-otp', template)
+        self.assertIn('Save OTP Setting', template)
+        self.assertContains(self.client.get(reverse('login')), reverse('forgot_password'))
 
     def test_whatsapp_form_hides_legacy_bridge_qr_option(self):
         wa = WhatsAppIntegrationSettings.objects.create(

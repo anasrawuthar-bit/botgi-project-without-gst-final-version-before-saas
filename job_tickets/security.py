@@ -2,7 +2,6 @@ import hashlib
 import ipaddress
 import json
 import secrets
-import time
 from datetime import timedelta
 from urllib.parse import urlencode
 from django.conf import settings
@@ -88,6 +87,18 @@ def mail(user, subject, body):
         return False
 
 
+def resend_message(user):
+    if not user.email:
+        return 'Add an email address before requesting verification.'
+    if User.objects.filter(email__iexact=user.email.strip()).exclude(pk=user.pk).exists():
+        return 'This email is shared by multiple accounts. Ask your administrator to assign a unique email. No link was sent.'
+    if verified(user):
+        return 'Email already verified.'
+    if send_link(user.pk):
+        return 'Verification link sent.'
+    return 'Verification link not sent. Retry in a minute or ask your administrator to check email settings.'
+
+
 def send_link(pk):
     user = User.objects.filter(pk=pk,is_active=True).first()
     if not user or not user.email or verified(user):
@@ -95,6 +106,8 @@ def send_link(pk):
     address = user.email.strip().lower()
     if User.objects.filter(email__iexact=address).exclude(pk=pk).exists():
         return False
+    # Legacy duplicates have no bound address until the conflict is resolved.
+    AccountSecurity.objects.filter(user=user,address=None,verified_at=None).update(address=address)
     if not cache.add('verify:'+str(pk)+':'+hashlib.sha256(address.encode()).hexdigest(),1,60):
         return False
     token = secrets.token_urlsafe(32)
@@ -193,22 +206,6 @@ def web_login(sender,request,user,**kwargs):
         success(request,user)
 
 
-def cipher():
-    from cryptography.fernet import Fernet
-    import base64
-    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(('zyn-auth:'+settings.SECRET_KEY).encode()).digest()))
-
-
-def factor(user,code):
-    import pyotp
-    profile=AccountSecurity.objects.filter(user=user).first()
-    if not profile or not profile.authenticator:
-        return True
-    step=int(time.time())//30
-    secret=cipher().decrypt(profile.authenticator.encode()).decode()
-    return pyotp.TOTP(secret).verify(code or '') and bool(AccountSecurity.objects.filter(
-        pk=profile.pk,last_step__lt=step,authenticator=profile.authenticator).update(last_step=step))
-
 def devices(user):
     return Device.objects.filter(user=user,status='active').exclude(expires_at__lte=timezone.now())
 
@@ -229,16 +226,13 @@ def revoke(user,current,selected,request):
 @login_required
 @never_cache
 def center(request):
-    import pyotp
-    from .views.helpers import generate_qr_base64
     user=request.user
     profile,_=AccountSecurity.objects.get_or_create(user=user,defaults={'address':user.email.strip().lower() or None})
     current=request.session.session_key
-    qr=''
     if request.method=='POST':
         action=request.POST.get('action')
         if action=='resend':
-            messages.info(request,'Verification link sent.' if send_link(user.pk) else 'Unable to send. Check the email and SMTP settings or retry in a minute.')
+            messages.info(request,resend_message(user))
         elif action=='revoke':
             revoke(user,current,request.POST.get('device'),request)
         elif action=='unlock' and user.is_superuser:
@@ -247,34 +241,8 @@ def center(request):
             if target and reason:
                 cache.delete(account_key(target,''))
                 log(target,('Unlocked by '+user.username+' · '+reason)[:80],request)
-        elif action in ('setup','enable','disable') and user.is_superuser:
-            if blocked(request,user,'') or not user.check_password(request.POST.get('password','')):
-                fail(request,user,'')
-                messages.error(request,'Check your password or wait before trying again.')
-            elif action=='setup' and not profile.authenticator:
-                secret=pyotp.random_base32()
-                request.session['enroll_secret']=secret
-                qr=generate_qr_base64(pyotp.TOTP(secret).provisioning_uri(user.username,issuer_name='ZynDesk'))
-            elif action=='enable' and not profile.authenticator:
-                secret=request.session.pop('enroll_secret','')
-                if secret and pyotp.TOTP(secret).verify(request.POST.get('code','')):
-                    profile.authenticator=cipher().encrypt(secret.encode()).decode()
-                    profile.last_step=int(time.time())//30
-                    profile.save(update_fields=['authenticator','last_step'])
-                    log(user,'Authenticator enabled',request)
-                else:
-                    messages.error(request,'Invalid code. Start setup again.')
-            elif action=='disable' and profile.authenticator:
-                if factor(user,request.POST.get('code')):
-                    profile.authenticator=''
-                    profile.save(update_fields=['authenticator'])
-                    log(user,'Authenticator disabled',request)
-                else:
-                    fail(request,user,'')
-                    messages.error(request,'Invalid code.')
-        if not qr:
-            return redirect('account_security')
-    return render(request,'job_tickets/account_security.html',dict(profile=profile,qr=qr,
+        return redirect('account_security')
+    return render(request,'job_tickets/account_security.html',dict(profile=profile,
         devices=devices(user).exclude(session_key=current),events=user.security_events.all()[:50],
         locked=[x for x in User.objects.all() if cache.get(account_key(x,''),0)>=5] if user.is_superuser else []))
 
@@ -295,7 +263,7 @@ def mobile(request):
     message=''
     if request.method=='POST':
         if request.POST.get('action')=='resend':
-            message='Verification link sent' if send_link(user.pk) else 'Check your email address or retry in a minute.'
+            message=resend_message(user)
         else:
             revoke(user,key,request.POST.get('device'),request)
     return JsonResponse(dict(email=user.email,verified=verified(user),message=message,

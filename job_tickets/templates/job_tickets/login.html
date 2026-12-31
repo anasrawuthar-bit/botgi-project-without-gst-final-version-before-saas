@@ -171,8 +171,6 @@
                 
                 <div id="caps" hidden>Caps Lock is on</div>
                 <label><input id="remember-id" type="checkbox"> Remember username on this device</label>
-                <details class="my-2" {% if error %}open{% endif %}><summary>Authenticator code (if enabled)</summary>
-                <input name="factor" class="form-control" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></details>
                 <script>
                 const savedId=document.getElementById('username'), rememberId=document.getElementById('remember-id');
                 try {if(!savedId.value)savedId.value=localStorage.getItem('zynLogin')||'';rememberId.checked=!!localStorage.getItem('zynLogin')}catch{}

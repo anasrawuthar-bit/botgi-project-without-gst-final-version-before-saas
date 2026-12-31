@@ -380,24 +380,42 @@ def company_profile_settings(request):
                 messages.success(request, 'WhatsApp integration settings updated successfully.')
                 return redirect(f"{reverse('company_profile_settings')}?tab=whatsapp-integration")
             messages.error(request, 'Please fix WhatsApp settings errors and try again.')
-        elif 'smtp_settings_submit' in request.POST or 'smtp_automation_submit' in request.POST:
+        elif any(key in request.POST for key in ('smtp_settings_submit','smtp_automation_submit','smtp_otp_submit')):
             form = CompanyProfileForm(instance=profile)
             whatsapp_form = WhatsAppIntegrationSettingsForm(instance=whatsapp_settings)
-            smtp_form = SMTPSettingsForm(request.POST, instance=smtp_settings)
-            if smtp_form.is_valid():
-                saved_smtp = smtp_form.save(commit=False)
-                if request.POST.get('password') or any(
-                    f in smtp_form.changed_data for f in ['host', 'port', 'username', 'use_tls', 'use_ssl', 'from_email']
-                ):
-                    saved_smtp.last_tested_at = None
-                    saved_smtp.is_verified = False
-                saved_smtp.save()
-                if 'smtp_automation_submit' in request.POST:
-                    messages.success(request, 'Daily business summary email settings updated successfully.')
-                else:
-                    messages.success(request, 'SMTP connection credentials updated successfully. Please test connection.')
+            if 'smtp_otp_submit' in request.POST:
+                SMTPSettings.objects.filter(pk=smtp_settings.pk).update(
+                    enable_password_reset_otp='enable_password_reset_otp' in request.POST)
+                messages.success(request, 'Password recovery preference saved.')
                 return redirect(f"{reverse('company_profile_settings')}?tab=smtp-settings")
-            messages.error(request, 'Please fix SMTP settings errors and try again.')
+            automation = 'smtp_automation_submit' in request.POST
+            if not automation and request.POST.get('smtp_revision') != smtp_settings.updated_at.isoformat():
+                messages.error(request, 'Settings changed. Refresh and retry.')
+                return redirect(f"{reverse('company_profile_settings')}?tab=smtp-settings")
+            smtp_form = SMTPSettingsForm(request.POST, instance=smtp_settings)
+            fields = ('notify_daily_report', 'daily_report_email', 'daily_report_time') if automation else CONNECTION_FIELDS
+            for name in list(smtp_form.fields):
+                if name not in fields:
+                    del smtp_form.fields[name]
+            if smtp_form.is_valid() and (automation or smtp_form.cleaned_data.get('host')):
+                values = {key: getattr(smtp_settings,key) for key in fields}
+                if not automation:
+                    values.update(is_verified=False, last_tested_at=None, updated_at=timezone.now())
+                with transaction.atomic():
+                    rows = SMTPSettings.objects.filter(pk=smtp_settings.pk)
+                    if not automation:
+                        rows = rows.filter(updated_at=smtp_settings.updated_at)
+                    if rows.update(**values):
+                        event(smtp_settings, 'Daily summary updated' if automation else 'Connection settings saved', request.user)
+                        messages.success(request, 'Daily summary saved.' if automation else 'SMTP settings saved. Automatic check pending.')
+                    else:
+                        messages.error(request, 'Settings changed. Refresh and try again.')
+                return redirect(f"{reverse('company_profile_settings')}?tab=smtp-settings")
+            messages.error(request, 'Check your SMTP settings.')
+            smtp_settings.refresh_from_db()
+            errors = smtp_form.errors
+            smtp_form = SMTPSettingsForm(instance=smtp_settings)
+            smtp_form._errors = errors
         else:
             form = CompanyProfileForm(request.POST, request.FILES, instance=profile)
             whatsapp_form = WhatsAppIntegrationSettingsForm(instance=whatsapp_settings)
@@ -464,29 +482,14 @@ def company_profile_settings(request):
             expires_at__gt=timezone.now()
         ).order_by('-created_at').first()
 
-    from ..utils.email_service import mask_email
-    reset_users_qs = User.objects.filter(is_active=True).exclude(email='').exclude(email__isnull=True).order_by('username')
-    if workspace:
-        reset_users_qs = reset_users_qs.filter(
-            Q(workspace_memberships__workspace=workspace) | Q(id=request.user.id)
-        ).distinct()
-    smtp_reset_users = [
-        {
-            'id': u.id,
-            'username': u.username,
-            'full_name': u.get_full_name() or u.username,
-            'masked_email': mask_email(u.email),
-        }
-        for u in reset_users_qs
-    ]
-
     context = {
         'form': form,
         'profile': profile,
         'whatsapp_form': whatsapp_form,
         'smtp_form': smtp_form,
         'smtp_settings': smtp_settings,
-        'smtp_reset_users': smtp_reset_users,
+        'can_disconnect_smtp': _can_disconnect(request.user, workspace),
+        'smtp_history': smtp_settings.connection_events.all()[:30],
         'active_recovery_vault': active_recovery_vault,
         'initial_tab': initial_tab,
         'wa_recommended_public_site_url': request.build_absolute_uri('/').rstrip('/'),
@@ -1565,6 +1568,38 @@ def app_release_delete(request, release_id):
     return redirect(f"{reverse('company_profile_settings')}?tab=app-releases")
 
 
+from django.db import transaction
+from django.utils import timezone
+from ..utils.smtp_manager import CONNECTION_FIELDS, event, snapshot, record_health
+
+
+def _can_disconnect(user, workspace):
+    return user.is_superuser or bool(workspace and (
+        workspace.owner_id == user.pk or user.workspace_memberships.filter(
+            workspace=workspace, is_active=True, role__in=['owner','admin']).exists()))
+
+
+@login_required
+@require_POST
+@transaction.atomic
+def smtp_disconnect(request):
+    workspace = getattr(request, 'current_workspace', None)
+    if _staff_access_required(request, 'company_settings') or not _can_disconnect(request.user, workspace):
+        return JsonResponse({'error':'Permission denied.'}, status=403)
+    config = SMTPSettings.get_settings(workspace)
+    if request.POST.get('confirm') != 'disconnect' or not config.host:
+        return JsonResponse({'error':'Confirm disconnection first.'}, status=400)
+    if request.POST.get('revision') != config.updated_at.isoformat():
+        return JsonResponse({'error':'Settings changed. Reload before disconnecting.'}, status=409)
+    if not SMTPSettings.objects.filter(pk=config.pk, **snapshot(config)).update(
+            host='', username='', password='', from_email='', port=587, use_tls=True, use_ssl=False,
+            is_verified=False, last_tested_at=None, updated_at=timezone.now()):
+        return JsonResponse({'error':'Settings changed. Reload and retry.'}, status=409)
+    event(config, 'Disconnected', request.user)
+    messages.success(request, 'SMTP disconnected. Email preferences retained.')
+    return JsonResponse({'ok':True})
+
+
 @login_required
 @require_POST
 def smtp_test_connection_api(request):
@@ -1586,7 +1621,9 @@ def smtp_test_connection_api(request):
 
     # Commit tested credentials only if no other administrator changed them.
     fields = ('host', 'port', 'username', 'password', 'from_email', 'use_tls', 'use_ssl')
-    original = {key: getattr(smtp_settings, key) for key in fields}
+    original = snapshot(smtp_settings)
+    if request.POST.get('revision', smtp_settings.updated_at.isoformat()) != smtp_settings.updated_at.isoformat():
+        return JsonResponse({'ok':False,'error':'Settings changed. Refresh and retry.'},status=409)
     live_host = request.POST.get('host')
     if live_host is not None:
         if (smtp_settings.password and not request.POST.get('password') and
@@ -1628,15 +1665,22 @@ def smtp_test_connection_api(request):
         return JsonResponse({'ok': False, 'error': 'SMTP Host Server is required before sending test email.'})
 
     success, message = test_smtp_connection(smtp_settings, recipient, persist=False)
-    if success:
-        tested = {key: getattr(smtp_settings, key) for key in fields}
+    tested = {key: getattr(smtp_settings, key) for key in fields}
+    changed = any(tested[key] != original[key] for key in fields)
+    if not success:
+        if changed:
+            event(smtp_settings, 'Proposed connection failed', request.user)
+        else:
+            record_health(smtp_settings, False, 'Test failed', always=True, actor=request.user)
+        return JsonResponse({'ok': False, 'error': 'Test failed. Check the server, credentials and recipient.', 'changed':changed})
+    with transaction.atomic():
         saved = SMTPSettings.objects.filter(pk=smtp_settings.pk, **original).update(
-            **tested, is_verified=True, last_tested_at=smtp_settings.last_tested_at)
+            **tested, is_verified=True, last_tested_at=smtp_settings.last_tested_at, updated_at=timezone.now())
         if not saved:
-            return JsonResponse({'ok': False, 'error': 'SMTP settings changed during testing. Reload and retry.'}, status=409)
-        return JsonResponse({'ok': True, 'message': message})
-    else:
-        return JsonResponse({'ok': False, 'error': message})
+            return JsonResponse({'ok': False, 'error': 'Settings changed during testing. Reload and retry.'}, status=409)
+        event(smtp_settings, 'Connected' if not original['host'] else (
+            'Edited and tested' if changed else 'Test email accepted'), request.user)
+    return JsonResponse({'ok': True, 'message': message})
 
 
 @login_required

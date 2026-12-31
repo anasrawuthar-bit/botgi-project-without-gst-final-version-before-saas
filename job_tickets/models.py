@@ -3996,6 +3996,17 @@ class SMTPSettings(models.Model):
         return config or cls.objects.create(workspace=workspace)
 
 
+class SMTPConnectionEvent(models.Model):
+    settings = models.ForeignKey(SMTPSettings, on_delete=models.CASCADE, related_name='connection_events')
+    actor = models.CharField(max_length=150)
+    action = models.CharField(max_length=80)
+    server = models.CharField(max_length=270)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-pk']
+
+
 class PasswordResetOTP(models.Model):
     """Stores hashed 6-digit email OTPs for forgot-password resets."""
     MAX_ATTEMPTS = 3
@@ -4245,9 +4256,6 @@ class AccountSecurity(models.Model):
     verified_at = models.DateTimeField(null=True)
     challenge = models.CharField(max_length=64, blank=True)
     sent_at = models.DateTimeField(null=True)
-    authenticator = models.TextField(blank=True)
-    last_step = models.BigIntegerField(default=0)
-
     @property
     def verified(self):
         return bool(self.verified_at and self.address and self.address == self.user.email.strip().lower())

@@ -1291,6 +1291,12 @@ class SMTPSettingsForm(forms.ModelForm):
         port = cleaned_data.get('port')
         if port is not None and not 1 <= port <= 65535:
             self.add_error('port', 'Enter a port from 1 to 65535.')
+        if 'host' not in self.fields:
+            if not cleaned_data.get('daily_report_time'):
+                cleaned_data['daily_report_time'] = datetime.time(21, 0)
+            return cleaned_data
+        if not cleaned_data.get('host'):
+            self.add_error('host', 'Enter an SMTP server.')
         if self.instance.password and not cleaned_data.get('password'):
             if any(field in self.changed_data for field in ('host', 'username')):
                 self.add_error('password', 'Enter the password for the new SMTP server or account.')
@@ -1299,7 +1305,7 @@ class SMTPSettingsForm(forms.ModelForm):
         use_tls = cleaned_data.get('use_tls')
         use_ssl = cleaned_data.get('use_ssl')
 
-        if not cleaned_data.get('daily_report_time'):
+        if 'daily_report_time' in self.fields and not cleaned_data.get('daily_report_time'):
             cleaned_data['daily_report_time'] = datetime.time(21, 0)
 
         if use_tls and use_ssl:

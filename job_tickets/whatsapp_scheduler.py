@@ -44,6 +44,11 @@ def _scheduler_loop():
             tick()
         except Exception:
             logger.exception('Analytics scheduler failed')
+        try:
+            from .utils.smtp_manager import check_due_connections
+            check_due_connections()
+        except Exception:
+            logger.warning('SMTP connection check could not run')
         time.sleep(30)
 
 

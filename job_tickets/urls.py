@@ -267,8 +267,8 @@ urlpatterns = [
     path('staff/app-releases/<int:release_id>/delete/', views.app_release_delete, name='app_release_delete'),
 
     # SMTP & Danger Zone Management
+    path('staff/smtp/disconnect/', views.smtp_disconnect, name='smtp_disconnect'),
     path('staff/smtp/test/', views.smtp_test_connection_api, name='smtp_test_connection_api'),
-    path('staff/smtp/send-reset-otp/', views.smtp_send_user_reset_otp_api, name='smtp_send_user_reset_otp_api'),
     path('staff/danger-zone/wipe-data/', views.danger_zone_wipe_data_api, name='danger_zone_wipe_data_api'),
     path('staff/danger-zone/restore-vault/', views.danger_zone_restore_vault_api, name='danger_zone_restore_vault_api'),
 
