@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'config/app_config.dart';
+import 'screens/security_screen.dart';
 import 'screens/app_shell.dart';
 import 'screens/login_screen.dart';
 import 'services/auth_service.dart';
@@ -177,6 +178,7 @@ class _MobileAppState extends State<MobileApp> {
       debugShowCheckedModeBanner: false,
       title: 'ZynDesk',
       theme: AppTheme.light(),
+      builder: (context, child) => DeviceGate(active: _isAuthenticated, child: child!),
       home: _isLoading
           ? Scaffold(
               backgroundColor: Colors.white,

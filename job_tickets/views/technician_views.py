@@ -1520,6 +1520,13 @@ def technician_profile(request):
             parts = full_name.split(maxsplit=1)
             request.user.first_name = parts[0] if parts else ''
             request.user.last_name = parts[1] if len(parts) > 1 else ''
+            from ..security import unique
+            from django.core.exceptions import ValidationError as EmailValidationError
+            try:
+                unique(request.user,request.POST.get('email',request.user.email),request.user.username)
+            except EmailValidationError as exc:
+                messages.error(request,exc.messages[0])
+                return redirect('technician_profile')
             request.user.email = email
             request.user.save(update_fields=['first_name', 'last_name', 'email'])
             messages.success(request, 'Profile updated successfully.')

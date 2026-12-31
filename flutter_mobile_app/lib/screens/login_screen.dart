@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -335,7 +336,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     children: [
                                       // Username Field
                                       const Text(
-                                        'Username',
+                                        'Username or verified email',
                                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                                       ),
                                       const SizedBox(height: 6),
@@ -359,7 +360,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                           ),
                                           validator: (val) {
                                             if ((val ?? '').trim().isEmpty) {
-                                              return 'Please enter your username';
+                                              return 'Enter your username or verified email';
                                             }
                                             return null;
                                           },
@@ -417,6 +418,11 @@ class _LoginScreenState extends State<LoginScreen> {
 
                                   const SizedBox(height: 12),
 
+                                  TextButton.icon(
+                                    onPressed: () => launchUrl(Uri.parse('${AppConfig.baseUrl}/forgot-password/'), mode: LaunchMode.externalApplication),
+                                    icon: const Icon(Icons.lock_reset),
+                                    label: const Text('Recover with verified email'),
+                                  ),
                                   // Keep me signed in
                                   InkWell(
                                     borderRadius: BorderRadius.circular(6),

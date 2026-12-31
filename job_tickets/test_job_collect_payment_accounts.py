@@ -154,7 +154,7 @@ class JobCollectPaymentAccountsTestCase(TestCase):
         self.assertNotIn('name="payment_method"', content)
 
     def test_precision(self):
-        from .payments import state, uuid4
+        from uuid import uuid4
         job=self.job
         job.amount_paid=0
         job.payment_status='unpaid'
@@ -178,16 +178,6 @@ class JobCollectPaymentAccountsTestCase(TestCase):
         self.assertEqual(job.payment_audits.count(),2)
         self.cash_acc.refresh_from_db()
         self.assertEqual(self.cash_acc.current_balance,1700)
-        self.user.is_superuser=True
-        self.user.save()
-        self.assertEqual(self.client.get(reverse('job_payment_report')).status_code,200)
-        self.client.post(reverse('job_payment_correct',args=[job.job_code]),dict(action='Refund',amount='100',
-            reason='Return',payment=job.payment_audits.first().payment_id,payment_state=state(job),payment_key=uuid4()))
-        job.refresh_from_db()
-        self.assertEqual(job.amount_paid,1100)
-        self.cash_acc.refresh_from_db()
-        self.assertEqual(self.cash_acc.current_balance,1600)
-
     def test_credit_preserves_installment_and_zero_bill(self):
         url=reverse('close_job',args=[self.job.job_code])
         self.assertEqual(self.client.get(reverse('job_billing_staff',args=[self.job.job_code])).status_code,200)
@@ -208,26 +198,8 @@ class JobCollectPaymentAccountsTestCase(TestCase):
         self.assertEqual(self.job.status,'Closed')
         self.assertFalse(self.job.account_transactions.exists())
 
-    def test_overpayment_correction_and_replay(self):
-        from .payments import state, uuid4, summary
-        job=self.job
-        job.amount_paid=0
-        job.save()
-        url=reverse('close_job',args=[job.job_code])
-        self.client.post(url,dict(payment_status='paid',financial_account=self.cash_acc.pk))
-        job.refresh_from_db()
-        job.amount_paid=1300
-        job.save()
-        correction=reverse('job_payment_correct',args=[job.job_code])
-        data=dict(payment_state=state(job),payment_key=uuid4(),action='Correct job total',reason='Restore from receipts')
-        self.assertEqual(self.client.post(correction,data).status_code,403)
-        self.user.is_superuser=True
-        self.user.save()
-        self.client.post(correction,data)
-        self.client.post(correction,data)
-        job.refresh_from_db()
-        self.assertEqual(job.amount_paid,1200)
-        self.assertEqual(job.payment_audits.count(),2)
-        self.assertFalse(summary(job)['issue'])
-        self.cash_acc.refresh_from_db()
-        self.assertEqual(self.cash_acc.current_balance,1700)
+    def test_removed_payment_routes(self):
+        from django.urls import Resolver404, resolve
+        for path in ('/staff/payments/reconcile/', f'/staff/payments/{self.job.job_code}/correct/'):
+            with self.assertRaises(Resolver404):
+                resolve(path)

@@ -1,3 +1,4 @@
+from .. import security
 from .helpers import *  # noqa: F401,F403
 from .helpers import (
     _get_permitted_next_url,
@@ -50,11 +51,10 @@ def login_view(request):
         username = request.POST.get('username', '').strip()
         password = request.POST.get('password', '')
 
-        client_ip = request.META.get('REMOTE_ADDR')
-        cache_key = f'login_attempts_{client_ip}'
-        attempts = cache.get(cache_key, 0)
-
-        if attempts >= 5:
+        candidate=security.resolve(username)
+        cache_key=security.account_key(candidate,username)
+        attempts=cache.get(cache_key,0)
+        if security.blocked(request,candidate,username):
             return render(request, 'job_tickets/login.html', {
                 'error': 'Too many failed attempts. Please try again in 15 minutes.',
                 'locked': True,
@@ -62,7 +62,10 @@ def login_view(request):
                 'logout_notice_level': logout_notice_level,
             })
 
-        user = authenticate(request, username=username, password=password)
+        user = authenticate(request, username=candidate.username if candidate else username, password=password)
+        if user and not security.factor(user,request.POST.get('factor')):
+            security.fail(request,user,username)
+            return render(request,'job_tickets/login.html',dict(error='Enter your current authenticator code and password.',username=username,next=next_url))
         if user is not None:
             if not user.is_active:
                 return render(request, 'job_tickets/login.html', {
@@ -81,21 +84,12 @@ def login_view(request):
                 return redirect(permitted_next_url)
             return _get_post_login_redirect(user)
 
-        # Check if the account exists and is disabled
-        candidate_user = User.objects.filter(username__iexact=username).first()
-        if candidate_user and not candidate_user.is_active:
-            return render(request, 'job_tickets/login.html', {
-                'error': 'This user account is disabled. Please contact your administrator.',
-                'is_disabled': True,
-                'username': username,
-                'next': next_url,
-                'logout_notice': logout_notice,
-                'logout_notice_level': logout_notice_level,
-            })
-
-        cache.set(cache_key, attempts + 1, 900)
+        security.fail(request,candidate,username)
+        locked = security.blocked(request,candidate,username)
         return render(request, 'job_tickets/login.html', {
-            'error': 'Invalid username or password',
+            'error': ('Too many failed attempts. Try again later or use password recovery.'
+                      if locked else 'Invalid username or password'),
+            'locked': locked,
             'username': username,
             'next': next_url,
             'attempts_left': 4 - attempts,
@@ -130,14 +124,17 @@ def _issue_password_reset_otp(user, workspace=None):
     from ..models import PasswordResetOTP
     from ..utils.email_service import mask_email, send_password_reset_otp_email
 
+    if not security.verified(user):
+        return False,'Verify this email before requesting recovery.',''
     email = (user.email or '').strip()
     if not email:
         return False, 'No email address is registered on this account. Please contact your administrator.', ''
 
     now = timezone.now()
+    if PasswordResetOTP.objects.filter(user=user,created_at__gte=now-timedelta(minutes=15)).count()>=3:
+        return False,'Recovery request limit reached. Try again later.',''
     recent = PasswordResetOTP.objects.filter(
         user=user,
-        is_used=False,
         created_at__gte=now - timedelta(seconds=60),
     ).first()
     if recent:
@@ -150,13 +147,14 @@ def _issue_password_reset_otp(user, workspace=None):
         user=user,
         email=email,
         otp_hash=make_password(otp_code),
-        expires_at=now + timedelta(minutes=10),
+        expires_at=now + timedelta(minutes=5),
     )
 
     ok, msg = send_password_reset_otp_email(user, otp_code, workspace=workspace)
     if not ok:
         record.delete()
         return False, msg, mask_email(email)
+    security.log(user,'Recovery code sent')
     return True, msg, mask_email(email)
 
 
@@ -173,28 +171,18 @@ def forgot_password_view(request):
         if not identifier:
             error = 'Please enter your username or registered email address.'
         else:
-            user = (
-                User.objects.filter(is_active=True)
-                .filter(Q(username__iexact=identifier) | Q(email__iexact=identifier))
-                .first()
-            )
-            if not user:
-                error = 'No active user account found with that username or email.'
-            elif not (user.email or '').strip():
-                error = 'No email address is linked to this account. Please contact your administrator.'
+            user=security.resolve(identifier)
+            for key in ('pwd_reset_token','pwd_reset_user_id','pwd_reset_masked_email'):
+                request.session.pop(key,None)
+            if user and user.is_active and security.verified(user):
+                membership=user.workspace_memberships.filter(is_active=True).first()
+                _issue_password_reset_otp(user,membership.workspace if membership else None)
+                request.session['pwd_reset_user_id']=user.pk
             else:
-                workspace = getattr(request, 'current_workspace', None)
-                if not workspace:
-                    membership = CompanyUserMembership.objects.filter(user=user).select_related('workspace').first()
-                    workspace = membership.workspace if membership else None
-                ok, msg, masked = _issue_password_reset_otp(user, workspace=workspace)
-                if ok:
-                    request.session['pwd_reset_user_id'] = user.id
-                    request.session['pwd_reset_masked_email'] = masked
-                    request.session.pop('pwd_reset_token', None)
-                    messages.success(request, f'A 6-digit OTP has been sent to {masked}.')
-                    return redirect('forgot_password_verify')
-                error = msg
+                request.session['pwd_reset_user_id']=-1
+            request.session['pwd_reset_masked_email']='your verified email'
+            messages.info(request,'If eligible, a recovery code will arrive at your verified address. The code expires in five minutes.')
+            return redirect('forgot_password_verify')
 
     return render(request, 'job_tickets/forgot_password.html', {
         'identifier': identifier,
@@ -203,6 +191,7 @@ def forgot_password_view(request):
 
 
 @never_cache
+@security.transaction.atomic
 def forgot_password_verify_view(request):
     """Step 2: Verify the 6-digit OTP sent to the user's masked email."""
     from django.contrib.auth.hashers import check_password
@@ -214,10 +203,9 @@ def forgot_password_verify_view(request):
         return redirect('forgot_password')
 
     user = User.objects.filter(pk=user_id, is_active=True).first()
-    if not user:
-        request.session.pop('pwd_reset_user_id', None)
-        request.session.pop('pwd_reset_masked_email', None)
-        return redirect('forgot_password')
+    if not security.verified(user):
+        return render(request,'job_tickets/forgot_password_verify.html',dict(masked_email='your verified email',
+            error='Unable to verify. Request a new code or contact your administrator.' if request.method=='POST' else ''))
 
     error = ''
     if request.method == 'POST':
@@ -227,13 +215,12 @@ def forgot_password_verify_view(request):
             workspace = membership.workspace if membership else getattr(request, 'current_workspace', None)
             ok, msg, masked = _issue_password_reset_otp(user, workspace=workspace)
             if ok:
-                request.session['pwd_reset_masked_email'] = masked
-                messages.success(request, f'A new OTP has been sent to {masked}.')
+                messages.success(request, 'Check your verified email for a new code.')
                 return redirect('forgot_password_verify')
             error = msg
         else:
             otp_input = ''.join(ch for ch in (request.POST.get('otp') or '') if ch.isdigit())
-            record = PasswordResetOTP.objects.filter(user=user, is_used=False).order_by('-created_at').first()
+            record = PasswordResetOTP.objects.select_for_update().filter(user=user, email=user.email, verified_at=None, is_used=False).order_by('-created_at').first()
             if not record:
                 error = 'No active OTP found. Please resend a new OTP.'
             elif record.is_expired:
@@ -247,6 +234,7 @@ def forgot_password_verify_view(request):
             elif len(otp_input) != 6:
                 error = 'Please enter the 6-digit OTP.'
             elif not check_password(otp_input, record.otp_hash):
+                security.log(user,'Recovery code rejected',request)
                 record.attempts += 1
                 if record.attempts >= PasswordResetOTP.MAX_ATTEMPTS:
                     record.is_used = True
@@ -271,6 +259,7 @@ def forgot_password_verify_view(request):
 
 
 @never_cache
+@security.transaction.atomic
 def forgot_password_reset_view(request):
     """Step 3: Set a new password after OTP verification."""
     from django.contrib.auth.password_validation import validate_password
@@ -283,13 +272,13 @@ def forgot_password_reset_view(request):
     if not user_id or not reset_token:
         return redirect('forgot_password')
 
-    record = PasswordResetOTP.objects.filter(
+    record = PasswordResetOTP.objects.select_for_update().filter(
         user_id=user_id,
         reset_token=reset_token,
         is_used=False,
         verified_at__isnull=False,
     ).select_related('user').first()
-    if not record or record.is_expired or not record.user.is_active:
+    if not record or record.is_expired or not record.user.is_active or not security.verified(record.user) or record.email != record.user.email:
         request.session.pop('pwd_reset_token', None)
         messages.error(request, 'Your password reset session has expired. Please start again.')
         return redirect('forgot_password')
@@ -309,6 +298,8 @@ def forgot_password_reset_view(request):
                 error = ' '.join(exc.messages)
             else:
                 user = record.user
+                cache.delete(security.account_key(user,''))
+                security.revoke(user,None,'others',request)
                 user.set_password(new_password)
                 user.save(update_fields=['password'])
                 record.is_used = True

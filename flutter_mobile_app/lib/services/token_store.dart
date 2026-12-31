@@ -1,22 +1,30 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class TokenStore {
+  static const _secure = FlutterSecureStorage();
   static const String _tokenKey = 'jwt_access_token';
   static const String _userKey = 'cached_user_profile_json';
   static const String _keepSignedInKey = 'keep_signed_in';
 
   Future<void> saveToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_tokenKey, token);
+    await _secure.write(key: _tokenKey, value: token);
+    await prefs.remove(_tokenKey);
   }
 
   Future<String?> readToken() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_tokenKey);
+    final token = await _secure.read(key: _tokenKey);
+    if (token != null) return token;
+    final legacy = prefs.getString(_tokenKey);
+    if (legacy != null) await saveToken(legacy);
+    return legacy;
   }
 
   Future<void> clearToken() async {
+    await _secure.delete(key: _tokenKey);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
   }

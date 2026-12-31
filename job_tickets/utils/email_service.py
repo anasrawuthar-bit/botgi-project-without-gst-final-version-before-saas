@@ -83,7 +83,7 @@ def send_password_reset_otp_email(user, otp_code: str, workspace=None) -> tuple[
         f"Hello {display_name},\n\n"
         f"We received a request to reset the password for your {company_name} account ({user.username}).\n\n"
         f"Your 6-digit verification OTP is: {otp_code}\n\n"
-        f"This code will expire in 10 minutes. Do not share this code with anyone.\n\n"
+        f"This code will expire in 5 minutes. Do not share this code with anyone.\n\n"
         f"If you did not request a password reset, you can safely ignore this email.\n\n"
         f"— {company_name}"
     )
@@ -93,7 +93,7 @@ def send_password_reset_otp_email(user, otp_code: str, workspace=None) -> tuple[
         f"<p style=\"color:#334155;font-size:14px;line-height:1.5;\">Hello <strong>{display_name}</strong>,</p>"
         f"<p style=\"color:#334155;font-size:14px;line-height:1.5;\">Use the 6-digit OTP below to reset the password for account <strong>{user.username}</strong>:</p>"
         f"<div style=\"margin:20px 0;padding:16px;text-align:center;background:#f8fafc;border:1px dashed #94a3b8;border-radius:10px;font-size:28px;font-weight:700;letter-spacing:8px;color:#1d4ed8;\">{otp_code}</div>"
-        f"<p style=\"color:#64748b;font-size:12px;line-height:1.5;\">This OTP expires in <strong>10 minutes</strong>. Do not share it with anyone. If you did not request this reset, please ignore this email.</p>"
+        f"<p style=\"color:#64748b;font-size:12px;line-height:1.5;\">This OTP expires in <strong>5 minutes</strong>. Do not share it with anyone. If you did not request this reset, please ignore this email.</p>"
         f"</div>"
     )
     try:

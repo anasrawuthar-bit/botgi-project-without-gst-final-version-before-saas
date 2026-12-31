@@ -217,9 +217,6 @@
 {% endblock %}
 
 {% block content %}
-{% if user.is_superuser or staff_access.reports_financial %}
-<a class="btn btn-outline-primary btn-sm mb-2" href="{% url 'job_payment_report' %}?job={{ job.job_code|urlencode }}">Payment history &amp; reconciliation</a>
-{% endif %}
 <div class="section-container">
     <div class="mb-3">
         <a href="{% url 'staff_dashboard' %}" class="btn btn-outline-secondary btn-sm">
@@ -943,7 +940,7 @@
                         </div>
 
                         <p>Previously received ₹{{ job.amount_paid|floatformat:2 }} · Outstanding <strong>₹{{ job.balance_due|floatformat:2 }}</strong></p>
- {% if job.amount_paid > grand_total %}<p class="alert alert-danger">Overpayment detected. Reconcile before closing.</p>{% endif %}
+ {% if job.amount_paid > grand_total %}<p class="alert alert-danger">Overpayment detected. Check the job payment history and contact an administrator before closing.</p>{% endif %}
                         <div class="mb-3">
                             <label class="form-label fw-bold small text-muted text-uppercase">Payment Settlement <span class="text-danger">*</span></label>
                             <div class="btn-group w-100" role="group" aria-label="Payment Status">

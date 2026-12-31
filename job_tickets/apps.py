@@ -10,7 +10,7 @@ class JobTicketsConfig(AppConfig):
     name = 'job_tickets'
 
     def ready(self):
-        from . import signals  # noqa: F401
+        from . import security, signals  # noqa: F401
 
         if not any(arg.endswith('runserver') or arg == 'runserver' for arg in sys.argv):
             return

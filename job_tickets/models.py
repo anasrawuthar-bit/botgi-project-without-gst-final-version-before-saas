@@ -3998,7 +3998,7 @@ class SMTPSettings(models.Model):
 
 class PasswordResetOTP(models.Model):
     """Stores hashed 6-digit email OTPs for forgot-password resets."""
-    MAX_ATTEMPTS = 5
+    MAX_ATTEMPTS = 3
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='password_reset_otps')
     email = models.EmailField()
@@ -4234,6 +4234,31 @@ class JobPaymentAudit(models.Model):
     tendered = models.DecimalField(max_digits=12, decimal_places=2, null=True)
     request_id = models.UUIDField(null=True, unique=True)
     payment = models.OneToOneField(InventoryCreditPayment, null=True, on_delete=models.PROTECT)
+
+    class Meta:
+        ordering = ['-pk']
+
+
+class AccountSecurity(models.Model):
+    user = models.OneToOneField(User, related_name='security_profile', on_delete=models.CASCADE)
+    address = models.EmailField(unique=True, null=True)
+    verified_at = models.DateTimeField(null=True)
+    challenge = models.CharField(max_length=64, blank=True)
+    sent_at = models.DateTimeField(null=True)
+    authenticator = models.TextField(blank=True)
+    last_step = models.BigIntegerField(default=0)
+
+    @property
+    def verified(self):
+        return bool(self.verified_at and self.address and self.address == self.user.email.strip().lower())
+
+
+class SecurityEvent(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='security_events')
+    event = models.CharField(max_length=80)
+    created = models.DateTimeField(auto_now_add=True)
+    ip = models.GenericIPAddressField(null=True)
+    device = models.CharField(max_length=240, blank=True)
 
     class Meta:
         ordering = ['-pk']

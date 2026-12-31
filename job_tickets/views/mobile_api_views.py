@@ -1,3 +1,4 @@
+from .. import security
 import os
 import uuid
 from job_tickets.workspaces import collaboration_workspace, collaboration_users
@@ -112,20 +113,21 @@ def mobile_api_login(request):
         payload = request.POST
 
     username = (payload.get('username') or '').strip()
-    password = (payload.get('password') or '').strip()
+    password = payload.get('password') or ''
     if not username or not password:
         return JsonResponse(
             {'error': 'missing_credentials', 'message': 'Username and password are required.'},
             status=400,
         )
 
-    rate_limit_resp = _check_mobile_rate_limit(request, username)
-    if rate_limit_resp:
-        return rate_limit_resp
-
-    user = authenticate(request, username=username, password=password)
+    candidate=security.resolve(username)
+    if security.blocked(request,candidate,username):
+        return JsonResponse({'error':'rate_limited','message':'Use verified email recovery or retry in 15 minutes.'},status=429)
+    user=authenticate(request,username=candidate.username if candidate else username,password=password)
+    if user and not security.factor(user,payload.get('factor')):
+        user=None
     if not user:
-        _record_mobile_login_failure(request, username)
+        security.fail(request,candidate,username)
         candidate_user = User.objects.filter(username__iexact=username).first()
         if candidate_user and candidate_user.check_password(password) and not candidate_user.is_active:
             return JsonResponse({
@@ -135,14 +137,14 @@ def mobile_api_login(request):
         return JsonResponse({'error': 'invalid_credentials', 'message': 'Invalid username or password.'}, status=401)
 
     if not user.is_active:
-        _record_mobile_login_failure(request, username)
+        security.fail(request,candidate,username)
         return JsonResponse({
             'error': 'account_disabled',
             'message': 'This user account is disabled. Please contact your administrator.',
         }, status=403)
 
-    if not user.groups.filter(name='Technicians').exists():
-        _record_mobile_login_failure(request, username)
+    if user.is_superuser or not user.groups.filter(name='Technicians').exists():
+        security.fail(request,candidate,username)
         return JsonResponse(
             {'error': 'technician_only', 'message': 'The mobile app is for technicians only.'},
             status=403,
@@ -169,6 +171,7 @@ def mobile_api_login(request):
         expires_at=timezone.now() + timezone.timedelta(seconds=MOBILE_JWT_EXP_SECONDS),
     )
 
+    security.success(request,user)
     access_token = issue_mobile_jwt(user, session_id=session_id)
     role = 'staff' if user.is_staff else 'technician'
     tech_id = ''
@@ -236,7 +239,7 @@ def mobile_api_qr_login(request):
         _record_mobile_login_failure(request)
         return JsonResponse({'error': 'inactive_user', 'message': 'This account is inactive.'}, status=403)
 
-    if not user.groups.filter(name='Technicians').exists():
+    if user.is_superuser or not user.groups.filter(name='Technicians').exists():
         _record_mobile_login_failure(request)
         return JsonResponse(
             {'error': 'technician_only', 'message': 'The mobile app is for technicians only.'},
@@ -251,6 +254,8 @@ def mobile_api_qr_login(request):
     if device_name:
         ua = f"{device_name} ({ua})"
 
+    if not MobileQrLoginToken.objects.filter(pk=qr_token.pk,is_used=False).update(is_used=True):
+        return JsonResponse({'error':'used_token','message':'QR already used.'},status=400)
     qr_token.is_used = True
     qr_token.used_at = timezone.now()
     qr_token.device_info = device_name or ua[:250]
@@ -270,6 +275,7 @@ def mobile_api_qr_login(request):
         expires_at=timezone.now() + timezone.timedelta(seconds=MOBILE_JWT_EXP_SECONDS),
     )
 
+    security.success(request,user)
     access_token = issue_mobile_jwt(user, session_id=session_id)
     role = 'staff' if user.is_staff else 'technician'
     tech_id = ''

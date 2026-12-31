@@ -225,6 +225,7 @@
             } catch (e) {}
         })();
     </script>
+{% include 'job_tickets/_mobile_layout.html' %}
 </head>
 
 <body{% if user.is_authenticated %} class="{% if request.COOKIES.botgi_sidebar_collapsed == '1' %}sidebar-collapsed{% endif %}{% if request.resolver_match.url_name|slice:":10" == "inventory_" or request.resolver_match.url_name == "product_dashboard" %} inventory-workspace{% endif %}"{% endif %}
@@ -632,6 +633,7 @@
                     <i class="fa-solid fa-chevron-up user-caret"></i>
                 </button>
                 <div class="dropdown-menu user-profile-menu shadow" aria-labelledby="userProfileTrigger">
+                    <a href="{% url 'account_security' %}" class="user-menu-link">Account security{% if user.email and not user.security_profile.verified %} · Email pending{% endif %}</a>
                     <div class="user-menu-header">
                         <span class="user-menu-email" title="{{ user.email|default:user.username }}">{{ user.email|default:user.username }}</span>
                         <a href="{% url 'logout' %}" class="user-menu-logout">Log out</a>

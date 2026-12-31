@@ -110,7 +110,7 @@
                 
                 <div class="mb-3">
                     <label for="username" class="form-label">
-                        <i class="fas fa-user"></i> Username:
+                        <i class="fas fa-user"></i> Username or verified email
                     </label>
                     <input 
                         type="text" 
@@ -119,7 +119,7 @@
                         class="form-control" 
                         value="{{ username|default:'' }}" 
                         autocomplete="username"
-                        placeholder="Enter your username"
+                        placeholder="Username or verified email"
                         required
                         autofocus
                     >
@@ -169,10 +169,20 @@
                     </div>
                 {% endif %}
                 
+                <div id="caps" hidden>Caps Lock is on</div>
+                <label><input id="remember-id" type="checkbox"> Remember username on this device</label>
+                <details class="my-2" {% if error %}open{% endif %}><summary>Authenticator code (if enabled)</summary>
+                <input name="factor" class="form-control" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></details>
+                <script>
+                const savedId=document.getElementById('username'), rememberId=document.getElementById('remember-id');
+                try {if(!savedId.value)savedId.value=localStorage.getItem('zynLogin')||'';rememberId.checked=!!localStorage.getItem('zynLogin')}catch{}
+                savedId.form.addEventListener('submit',()=>{if(rememberId.checked)localStorage.setItem('zynLogin',savedId.value);else localStorage.removeItem('zynLogin')});
+                document.addEventListener('keyup',event=>document.getElementById('caps').hidden=!event.getModifierState('CapsLock'));
+                </script>
                 {% if locked %}
                     <div class="alert alert-warning">
                         <i class="fas fa-shield-alt"></i> <strong>Account Protection Active</strong><br>
-                        Multiple failed login attempts detected. Please wait before trying again.
+                        Multiple failed login attempts detected. Use Forgot Password with your verified email or retry after 15 minutes.
                     </div>
                 {% endif %}
                 

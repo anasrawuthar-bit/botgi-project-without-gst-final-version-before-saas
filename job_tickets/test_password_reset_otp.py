@@ -45,6 +45,8 @@ class PasswordResetOTPAndWhatsAppFormTests(TestCase):
             user=self.user,
             role=CompanyUserMembership.ROLE_STAFF,
         )
+        self.user.security_profile.verified_at = timezone.now()
+        self.user.security_profile.save(update_fields=['verified_at'])
         self.smtp = SMTPSettings.objects.create(
             workspace=self.workspace,
             host='smtp.example.com',
@@ -78,7 +80,7 @@ class PasswordResetOTPAndWhatsAppFormTests(TestCase):
         # Verify masked email shown on verify page
         verify_get = self.client.get(reverse('forgot_password_verify'))
         self.assertEqual(verify_get.status_code, 200)
-        self.assertContains(verify_get, mask_email('anasrawuthar@gmail.com'))
+        self.assertContains(verify_get, 'your verified email')
 
         # Wrong OTP increments attempts
         bad_verify = self.client.post(reverse('forgot_password_verify'), {'action': 'verify', 'otp': '000000' if sent_otp != '000000' else '111111'})

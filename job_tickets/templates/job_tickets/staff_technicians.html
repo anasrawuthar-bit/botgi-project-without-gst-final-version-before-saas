@@ -50,7 +50,7 @@
                                     {% endif %}
                                 </td>
                                 <td>{{ member.display_unique_id|default:"-" }}</td>
-                                <td>{{ member.email|default:"-" }}</td>
+                                <td>{{ member.email|default:"-" }}{% if member.email %}<br>{% if member.security_profile.verified %}<small class="text-success">Verified</small>{% else %}<small class="text-warning-emphasis">Verification pending</small>{% endif %}{% endif %}</td>
                                 <td>
                                     {% if member.is_staff %}
                                         <span class="badge bg-info">Staff</span>

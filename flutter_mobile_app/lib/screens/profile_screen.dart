@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'security_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_config.dart';
@@ -74,6 +75,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
+            ListTile(
+              leading: const Icon(Icons.security),
+              title: const Text('Account security'),
+              subtitle: const Text('Email verification, devices and app lock'),
+              onTap: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => SecurityScreen(auth: widget.authService))),
+            ),
             if (!canPop)
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,

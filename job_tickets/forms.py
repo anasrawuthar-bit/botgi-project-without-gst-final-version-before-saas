@@ -53,6 +53,13 @@ class TechnicianCreationForm(UserCreationForm):
         super().__init__(*args, **kwargs)
         self.order_fields(['username', 'full_name', 'email', 'unique_id', 'role'])
 
+    def clean(self):
+        data = super().clean()
+        from .security import unique
+        if data.get('username'):
+            unique(self.instance,data.get('email') or '',data['username'])
+        return data
+
     def save(self, commit=False):
         user = super().save(commit=False)
         full_name = (self.cleaned_data.get('full_name') or '').strip()

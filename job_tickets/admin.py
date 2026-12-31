@@ -1420,8 +1420,35 @@ class UserSessionActivityAdmin(ImmutableAuditAdminMixin, admin.ModelAdmin):
         return obj.device_label
 
 
-class SecureUserAdmin(SuperAdminOnlyMixin, DjangoUserAdmin):
+class ValidateIdentity:
+    def clean(self):
+        from . import security
+        data = super().clean()
+        if data.get('username'):
+            security.unique(self.instance, data.get('email') or '', data['username'])
+        return data
+
+
+class AccountChangeForm(ValidateIdentity, DjangoUserAdmin.form):
     pass
+
+
+class AccountAddForm(ValidateIdentity, DjangoUserAdmin.add_form):
+    pass
+
+
+class SecureUserAdmin(SuperAdminOnlyMixin, DjangoUserAdmin):
+    form = AccountChangeForm
+    add_form = AccountAddForm
+    list_display = (*DjangoUserAdmin.list_display, 'email_status')
+
+    @admin.display(description='Email verification')
+    def email_status(self, obj):
+        from . import security
+        if not obj.email:
+            return 'No email'
+        return 'Verified' if security.verified(obj) else 'Pending'
+
 
 
 class SecureGroupAdmin(SuperAdminOnlyMixin, DjangoGroupAdmin):
@@ -1445,6 +1472,30 @@ admin.site.site_header = "GI Hostings | Service Billing Administration"
 admin.site.site_title = "GI Hostings Admin"
 admin.site.index_title = "Operations Control Panel"
 admin.site.site_url = "/"
+from django.contrib.admin.forms import AdminAuthenticationForm
+
+
+class SecureAdminLogin(AdminAuthenticationForm):
+    def clean(self):
+        from . import security
+        from django.core.exceptions import ValidationError
+        name = self.cleaned_data.get('username','')
+        account = security.resolve(name)
+        if security.blocked(self.request,account,name):
+            raise ValidationError('Too many attempts. Use account recovery.')
+        if account:
+            self.cleaned_data['username']=account.username
+        try:
+            data=super().clean()
+        except ValidationError:
+            security.fail(self.request,account,name)
+            raise
+        if account and security.AccountSecurity.objects.filter(user=account).exclude(authenticator='').exists():
+            raise ValidationError('Sign in at /login/ with your authenticator first.')
+        return data
+
+
+admin.site.login_form=SecureAdminLogin
 admin.site.disable_action('delete_selected')
 
 

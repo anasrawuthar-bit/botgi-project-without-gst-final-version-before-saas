@@ -43,6 +43,7 @@ def _has_selected_crm_department(company, post_data):
 
 
 @login_required
+@transaction.atomic
 def staff_technicians(request):
     denied = _staff_access_required(request, "team_management")
     if denied:
@@ -228,6 +229,13 @@ def edit_user(request, user_id):
             return redirect('staff_technicians')
         user.username = new_username
     
+    from ..security import unique
+    from django.core.exceptions import ValidationError as EmailValidationError
+    try:
+        unique(user,request.POST.get('email',user.email),user.username)
+    except EmailValidationError as exc:
+        messages.error(request,exc.messages[0])
+        return redirect('staff_technicians')
     user.email = (request.POST.get('email', user.email) or '').strip()
 
     unique_id = (request.POST.get('unique_id', '') or '').strip()
@@ -371,6 +379,8 @@ def staff_generate_qr_token(request, user_id):
         return denied
 
     target_user = get_object_or_404(User, id=user_id)
+    if not _may_manage_device(request,target_user):
+        return JsonResponse({'error':'Forbidden'},status=403)
     if not target_user.is_active:
         return JsonResponse({'ok': False, 'message': 'Cannot generate login QR for inactive user.'}, status=400)
 
@@ -411,6 +421,8 @@ def staff_user_active_devices(request, user_id):
         return denied
 
     target_user = get_object_or_404(User, id=user_id)
+    if not _may_manage_device(request,target_user):
+        return JsonResponse({'error':'Forbidden'},status=403)
     if not target_user.groups.filter(name='Technicians').exists():
         return JsonResponse({'ok': True, 'username': target_user.username, 'devices': []})
 
@@ -441,7 +453,9 @@ def staff_logout_device(request, session_id):
     if denied:
         return denied
 
-    session = get_object_or_404(UserSessionActivity, id=session_id)
+    session = get_object_or_404(UserSessionActivity, id=session_id,channel='api')
+    if not _may_manage_device(request,session.user):
+        return JsonResponse({'error':'Forbidden'},status=403)
     session.status = UserSessionActivity.STATUS_LOGGED_OUT
     session.logout_at = timezone.now()
     session.logout_reason = f'staff_revoked_by_{request.user.username}'
@@ -463,6 +477,8 @@ def staff_logout_all_devices(request, user_id):
         return denied
 
     target_user = get_object_or_404(User, id=user_id)
+    if not _may_manage_device(request,target_user):
+        return JsonResponse({'error':'Forbidden'},status=403)
     count = UserSessionActivity.objects.filter(
         user=target_user,
         channel=UserSessionActivity.CHANNEL_API,
@@ -479,3 +495,13 @@ def staff_logout_all_devices(request, user_id):
     messages.success(request, f'{count} active device(s) logged out for "{target_user.username}".')
     return redirect('staff_technicians')
 
+
+
+def _may_manage_device(request,target):
+    if request.user.is_superuser:
+        return True
+    if target.is_superuser:
+        return False
+    if request.current_workspace:
+        return target.workspace_memberships.filter(workspace=request.current_workspace,is_active=True).exists()
+    return not target.workspace_memberships.exists()

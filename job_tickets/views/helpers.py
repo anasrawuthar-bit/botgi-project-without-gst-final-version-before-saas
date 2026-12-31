@@ -473,8 +473,8 @@ def _b64url_decode(encoded_text):
 
 def get_client_ip(request):
     """Extract client IP address from X-Forwarded-For or REMOTE_ADDR."""
-    forwarded_for = (request.META.get('HTTP_X_FORWARDED_FOR') or '').split(',')[0].strip()
-    return forwarded_for or request.META.get('REMOTE_ADDR') or ''
+    from ..security import ip
+    return ip(request) or ''
 
 def generate_qr_base64(data_text):
     """Generates a high-resolution base64 PNG data URI for a QR code."""
@@ -579,9 +579,11 @@ def authenticate_mobile_request(request):
     # Check if device session was remotely logged out / revoked
     jti = payload.get('jti')
     if jti:
-        session = UserSessionActivity.objects.filter(session_key=jti).first()
+        session = UserSessionActivity.objects.filter(session_key=jti,user=user,channel='api').first()
+        if not session:
+            return None, JsonResponse({'error':'session_revoked'},status=401)
         if session:
-            if session.status == UserSessionActivity.STATUS_LOGGED_OUT:
+            if session.status != 'active' or (session.expires_at and session.expires_at <= timezone.now()):
                 return None, JsonResponse(
                     {'error': 'session_revoked', 'message': 'This device has been logged out from the panel.'},
                     status=401,
